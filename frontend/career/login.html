@@ -415,6 +415,18 @@
           <div class="dashboard-card-header"><h2>My job search</h2></div>
           <div class="stat-row" id="activity-stat-row"></div>
 
+          <section class="next-step" id="next-step" aria-labelledby="next-step-title" hidden>
+            <div class="next-step-body">
+              <div class="next-step-copy">
+                <h2 id="next-step-title"></h2>
+                <p id="next-step-text"></p>
+              </div>
+              <div class="next-step-actions">
+                <button type="button" id="next-step-btn" class="next-step-btn"></button>
+                <button type="button" id="next-step-secondary-btn" class="next-step-btn next-step-btn-secondary" hidden></button>
+              </div>
+            </div>
+          </section>
           <div id="activity-panels">
             <section class="snapshot-panel" id="panel-history" hidden>
         <h3 id="panel-history-heading" tabindex="-1">Job scan history</h3>
@@ -996,6 +1008,7 @@
   <script src="js/applications.js"></script>
   <script src="js/opportunities.js"></script>
   <script src="js/generalResume.js"></script>
+  <script src="js/nextStep.js"></script>
   <script src="js/exportMenu.js"></script>
   <script src="js/deleteAccount.js"></script>
 </body>
