@@ -226,7 +226,7 @@ body.chrome-v6.dashboard-v4 .skill-tone-1 { --tone: var(--c6-gold-hover); }
 /* ---------- gold section lines at every width (phones, iPads and laptops): the dashboard's section dividers and the next-step band use the site's gold. The General Resume card is coloured by its id in the main stylesheet, so it is targeted by id too. ---------- */
 body.chrome-v6.dashboard-v4 .dashboard-grid > .card { border-top: 1.5px solid var(--c6-gold); }
 body.chrome-v6.dashboard-v4 .dashboard-grid > .card#general-resume-card { border-top-color: var(--c6-gold); }
-body.chrome-v6.dashboard-v4 .next-step { border-top: 1.5px solid var(--c6-gold); border-bottom: 1.5px solid var(--c6-gold); }
+body.chrome-v6.dashboard-v4 .next-step { border-top: 0; border-bottom: 0; }
 
 /* ---------- the privacy link sits under the hero on the right, with the same space the home page gives its Privacy line ---------- */
 body.chrome-v6.dashboard-v4 .dash-panel > .privacy-mark { display: block; text-align: right; margin: 0.5rem 0 1.25rem; padding: 0 0.5rem; font-size: 1rem; }
