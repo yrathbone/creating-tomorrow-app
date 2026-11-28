@@ -1,5 +1,5 @@
 // Draft D layout: My job search, then My career details (professional experience, with Showcase), then Your tools
-// (the things we provide: Discover your fit, Job matches, Refine my LinkedIn).
+// (the things we provide: Discover your fit, Refine my LinkedIn, Job matches).
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
@@ -29,7 +29,7 @@ test("Your tools holds three tiles; the next step sits under My job search", () 
   assert.match(html.slice(html.indexOf("<h2>My job search</h2>"), tools), /<section class="next-step" id="next-step"/);
   assert.ok(!block.includes('id="next-step"'), "the next step is no longer inside Your tools");
   assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 3);
-  for (const name of ["Discover your fit", "Job matches", "Refine my LinkedIn"]) {
+  for (const name of ["Discover your fit", "Refine my LinkedIn", "Job matches"]) {
     assert.ok(block.includes(`<span class="stat-number">${name}</span>`), name);
   }
   assert.strictEqual((block.match(/Coming next/g) || []).length, 1);
