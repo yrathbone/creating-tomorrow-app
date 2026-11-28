@@ -1,5 +1,5 @@
 // Draft D layout: My job search, then My career details (professional experience, with Showcase), then Your tools
-// (the things we provide: Discover your fit, Career matches, Job tracking, Job notifications, Refine my LinkedIn).
+// (the things we provide: Discover your fit, Job matches, Refine my LinkedIn).
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
@@ -22,17 +22,17 @@ test("the page order is My career profile, My job search, Your tools, then the w
   assert.ok(profile > 0 && profile < general && general < search && search < tools && tools < job && job < opp && opp < feedback);
 });
 
-test("Your tools holds four tiles; the next step sits under My job search", () => {
+test("Your tools holds three tiles; the next step sits under My job search", () => {
   const tools = html.indexOf('id="tools-card"');
   const job = html.indexOf('class="card span-2 job-card"');
   const block = html.slice(tools, job);
   assert.match(html.slice(html.indexOf("<h2>My job search</h2>"), tools), /<section class="next-step" id="next-step"/);
   assert.ok(!block.includes('id="next-step"'), "the next step is no longer inside Your tools");
-  assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 4);
-  for (const name of ["Discover your fit", "Career matches", "Job notifications", "Refine my LinkedIn"]) {
-    assert.ok(block.includes(`<p class="tool-name">${name}</p>`), name);
+  assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 3);
+  for (const name of ["Discover your fit", "Job matches", "Refine my LinkedIn"]) {
+    assert.ok(block.includes(`<span class="stat-number">${name}</span>`), name);
   }
-  assert.strictEqual((block.match(/Coming next/g) || []).length, 2);
+  assert.strictEqual((block.match(/Coming next/g) || []).length, 1);
   assert.match(block, /<a class="btn-secondary" href="\.\.\/spotlight\.html">Open<\/a>/);
   assert.match(block, /data-tool-target="job-target-add-btn"/);
 });
