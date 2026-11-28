@@ -68,7 +68,7 @@ test("the ready message has a persistent polite status region, not an alert", ()
   assert.match(region[0], /aria-atomic="true"/);
   assert.doesNotMatch(region[0], /\bhidden\b/); // always on the page, so a later change is announced
   assert.doesNotMatch(region[0], /role="alert"|aria-live="assertive"/);
-  const card = html.slice(html.indexOf('id="general-resume-card"'), html.indexOf('class="card span-2 feedback-card"'));
+  const card = html.slice(html.indexOf('id="general-resume-card"'), html.indexOf('class="card span-2 snapshot-card activity-card"'));
   assert.ok(card.indexOf("general-resume-status") < card.indexOf('id="general-resume-done"'), "the region must sit outside the panel that is shown and hidden");
   assert.strictEqual((card.match(/role="alert"/g) || []).length, 2); // only the two error messages are alerts
 });
