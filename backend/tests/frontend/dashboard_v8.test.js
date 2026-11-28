@@ -74,7 +74,7 @@ test("the signed-in dashboard uses the founder-approved copy, word for word", ()
     '<h2 id="general-resume-heading" tabindex="-1">Showcase your experience</h2>',
     '<h2 id="job-card-heading" tabindex="-1">Discover Your Fit</h2>',
     '<p class="hint export-hint" hidden>Readable Copy: Read, print, or share.</p>',
-    '<h2>My job search</h2>',
+    '<h2>My Job Search</h2>',
     '<h2>Your Data</h2>',
     '<p class="hint">Download your information or delete your account anytime.</p>',
   ]) assert.ok(html.includes(line), line);
@@ -85,7 +85,7 @@ test("the signed-in dashboard uses the founder-approved copy, word for word", ()
   // the My Career card is its heading and the tiles, with no sentence between them (founder, 2026-11-03)
   assert.ok(!html.includes("Your Experience Matters."));
   // the headings and controls are unchanged
-  for (const keep of ["Your Career,", "Build a general resume", "My career profile", "My job search", "Your Data",
+  for (const keep of ["Your Career,", "Build a general resume", "My Career Profile", "My Job Search", "Your Data",
     'id="export-readable-btn"', 'id="export-profile-btn"', 'id="delete-account-start-btn"']) {
     assert.ok(html.includes(keep), keep);
   }

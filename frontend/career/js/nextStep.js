@@ -69,7 +69,7 @@ function pickNextStep(f) {
   const unfinished = scans.find((s) => !built.has(s.id));
   if (unfinished) {
     return { key: "finish-resume", title: unfinished.job_title ? "Finish your resume for " + unfinished.job_title : "Finish your tailored resume",
-      button: "Continue application", targets: ["#job-resume-last-btn"] };
+      button: "Continue Application", targets: ["#job-resume-last-btn"] };
   }
 
   const apps = f.applications;
