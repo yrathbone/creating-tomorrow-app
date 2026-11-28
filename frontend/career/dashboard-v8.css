@@ -262,3 +262,9 @@ body.chrome-v6.dashboard-v4 .tools-card .tool-text .hint { margin-top: 0.15rem; 
 @media (max-width: 620px) {
   body.chrome-v6.dashboard-v4 .tools-card .tool-links > button { width: 100%; }
 }
+
+/* Draft A: My career profile comes first, the Your tools header carries Refine my LinkedIn, and two placeholders wait for job tracking and career matches. */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .tools-card .tools-head { justify-content: space-between; flex-wrap: wrap; gap: 0.6rem 1rem; }
+body.chrome-v6.dashboard-v4 .tools-card .tools-linkedin { min-height: 44px; }
+body.chrome-v6.dashboard-v4 .dashboard-grid > .placeholder-card { grid-column: 1 / -1; border-style: dashed; }
+body.chrome-v6.dashboard-v4 .placeholder-card .hint { margin: 0.3rem 0 0; }
