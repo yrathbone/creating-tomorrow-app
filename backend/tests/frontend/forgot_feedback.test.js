@@ -120,21 +120,9 @@ test("login.js: the reset flow never stores the code or the passwords anywhere",
 });
 
 // ---- feedback ----
-test("the dashboard has a feedback card with an email link that carries no personal data", () => {
-  assert.match(loginHtml, /<div class="card span-2 feedback-card" id="feedback-card">/);
-  const link = loginHtml.match(/<a id="feedback-link"[^>]*href="([^"]+)"/)[1].replace(/&amp;/g, "&");
-  assert.match(link, /^mailto:yovanarathbone@creatingtomorrow\.net\?subject=Career%20Profile%20beta%20feedback&body=/);
-  const body = decodeURIComponent(link.split("&body=")[1]);
-  assert.match(body, /What were you trying to do\?/);
-  assert.match(body, /What happened\?/);
-  assert.match(body, /What did you expect\?/);
-  assert.ok(!/@|password/i.test(body), "the pre-filled message holds no email address or password");
-});
-
-test("the feedback card sits above Your Data, inside the dashboard, and asks people not to send private information", () => {
-  assert.ok(loginHtml.indexOf('id="feedback-card"') < loginHtml.indexOf('id="your-data-card"'));
-  // founder-approved wording (2026-11-03); "private information" covers passwords and private details
-  assert.match(loginHtml, /Help us grow\. Share your experience, not your private information\./);
+test("the Tell us how it went card is gone; the Contact page is where people reach us", () => {
+  assert.ok(!loginHtml.includes('id="feedback-card"'), "no feedback card on the dashboard");
+  assert.ok(!loginHtml.includes('id="feedback-link"'), "no feedback email link on the dashboard");
 });
 
 test("the address used for feedback and help is the one on the Contact page", () => {

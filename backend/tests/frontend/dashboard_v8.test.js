@@ -73,9 +73,9 @@ test("the signed-in dashboard uses the founder-approved copy, word for word", ()
     "<p>See Your Value. Build Your Tomorrow.</p>",
     '<h2 id="general-resume-heading" tabindex="-1">Showcase your experience</h2>',
     '<h2 id="job-card-heading" tabindex="-1">Discover Your Fit</h2>',
-    '<p class="hint export-hint">Readable Copy: Read, print, or share.</p>',
+    '<p class="hint export-hint" hidden>Readable Copy: Read, print, or share.</p>',
     '<h2>My job search</h2>',
-    '<p class="hint">Help us grow. Share your experience, not your private information.</p>',
+    '<h2>Your Data</h2>',
     '<p class="hint">Download your information or choose to delete your account anytime.</p>',
   ]) assert.ok(html.includes(line), line);
   // the application tracker step is one line: a title only (founder-approved "Track Your Applications"), no sentence under it
@@ -85,8 +85,8 @@ test("the signed-in dashboard uses the founder-approved copy, word for word", ()
   // the My Career card is its heading and the tiles, with no sentence between them (founder, 2026-11-03)
   assert.ok(!html.includes("Your Experience Matters."));
   // the headings and controls are unchanged
-  for (const keep of ["Your Career,", "Build a general resume", "My career profile", "My job search", "Tell us how it went", "Your Data",
-    'id="export-readable-btn"', 'id="export-profile-btn"', 'id="delete-account-start-btn"', 'id="feedback-link"']) {
+  for (const keep of ["Your Career,", "Build a general resume", "My career profile", "My job search", "Your Data",
+    'id="export-readable-btn"', 'id="export-profile-btn"', 'id="delete-account-start-btn"']) {
     assert.ok(html.includes(keep), keep);
   }
 });

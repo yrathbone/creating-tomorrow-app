@@ -127,7 +127,7 @@
       <h3 id="pilot-notice-heading">Please read: this is a pilot</h3>
       <ul id="pilot-notice">
         <li>The Career Profile pilot is for adults. By continuing you confirm that you are 18 or older.</li>
-        <li>Read every line of any resume we build before you use it. If something is wrong or missing, tell us in your dashboard under “Tell us how it went”.</li>
+        <li>Read every line of any resume we build before you use it. If something is wrong or missing, tell us through the Contact page.</li>
         <li>When you build a resume, the career text you provide is sent to our AI provider (Anthropic) to write it. Please don’t enter ID numbers, bank details, or other people’s private information.</li>
         <li>If you delete your account, we delete your saved information straight away. Our hosting provider does not keep backup copies of your information.</li>
       </ul>
@@ -767,22 +767,17 @@
         </div>
 
 
-        <div class="card span-2 feedback-card" id="feedback-card">
-          <div class="dashboard-card-header"><h2>Tell us how it went</h2></div>
-          <p class="hint">Help us grow. Share your experience, not your private information.</p>
-          <a id="feedback-link" class="btn-secondary feedback-btn" href="mailto:yovanarathbone@creatingtomorrow.net?subject=Career%20Profile%20beta%20feedback&amp;body=What%20were%20you%20trying%20to%20do%3F%0A%0A%0AWhat%20happened%3F%0A%0A%0AWhat%20did%20you%20expect%3F%0A%0A">Send feedback by email</a>
-        </div>
 
         <div class="card span-2 data-card" id="your-data-card">
           <div class="dashboard-card-header"><h2>Your Data</h2></div>
-          <div class="export-row export-menu-wrap">
+          <div class="export-row export-menu-wrap" hidden>
             <button type="button" id="export-menu-btn" class="btn-secondary" aria-expanded="false" aria-controls="export-menu">Download my information</button>
             <div id="export-menu" class="export-menu" role="group" aria-label="Choose a download" hidden>
               <button type="button" id="export-readable-btn" class="btn-secondary">Download a readable copy (Word)</button>
               <button type="button" id="export-profile-btn" class="btn-secondary">Download data backup (.json)</button>
             </div>
           </div>
-          <p class="hint export-hint">Readable Copy: Read, print, or share.</p>
+          <p class="hint export-hint" hidden>Readable Copy: Read, print, or share.</p>
           <div id="export-profile-error" class="error" role="alert" hidden></div>
           <p class="hint">Download your information or choose to delete your account anytime.</p>
           <button type="button" id="delete-account-start-btn" class="btn-secondary btn-danger-outline" aria-expanded="false" aria-controls="delete-account-panel">Delete my data and account</button>
