@@ -56,22 +56,9 @@ body.chrome-v6.dashboard-v4 .nav-links a.nav-signout:hover { background: var(--c
 body.chrome-v6.dashboard-v4 * { font-weight: 400 !important; }
 body.chrome-v6.dashboard-v4 button, body.chrome-v6.dashboard-v4 .btn-primary, body.chrome-v6.dashboard-v4 .btn-secondary,
 body.chrome-v6.dashboard-v4 .btn-green, body.chrome-v6.dashboard-v4 .btn-crimson, body.chrome-v6.dashboard-v4 .btn-danger,
-body.chrome-v6.dashboard-v4 .nav-links a, body.chrome-v6.dashboard-v4 .next-step-btn { font-weight: 500 !important; }
+body.chrome-v6.dashboard-v4 .nav-links a { font-weight: 500 !important; }
 body.chrome-v6.dashboard-v4 p b, body.chrome-v6.dashboard-v4 p strong, body.chrome-v6.dashboard-v4 li b, body.chrome-v6.dashboard-v4 li strong { font-weight: 500 !important; }
 body.chrome-v6.dashboard-v4 .nav-wordmark, body.chrome-v6.dashboard-v4 .nav-wordmark * { font-weight: 700 !important; }
-
-/* ---------- "Your next step": a calm white band (no yellow wash or gold edge) with a smaller supporting sentence ---------- */
-body.chrome-v6.dashboard-v4 .next-step { background: #ffffff; background-image: none; box-shadow: none; border-bottom: 1px solid var(--v4-line-soft); }
-body.chrome-v6.dashboard-v4 .next-step p#next-step-text { font-size: 0.84rem; line-height: 1.4; }
-
-/* ---------- the next-step band can carry a second button (Continue comparison beside Open my applications) ---------- */
-body.chrome-v6.dashboard-v4 .next-step-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
-body.chrome-v6.dashboard-v4 .next-step-btn-secondary { background: #ffffff; color: var(--v4-blue); border: 2px solid var(--v4-blue); box-shadow: none; }
-body.chrome-v6.dashboard-v4 .next-step-btn-secondary:hover { background: #ffffff; color: var(--v4-blue-deep); border-color: var(--v4-blue-deep); }
-body.chrome-v6.dashboard-v4 .next-step-btn-secondary[hidden] { display: none; }
-@media (max-width: 640px) {
-  body.chrome-v6.dashboard-v4 .next-step-actions { width: 100%; flex-direction: column; align-items: stretch; }
-}
 
 /* ---------- the Discover Your Fit card shows only "+ Add a job": Continue comparison lives in the next-step band ----------
    The card's own Continue button stays in the page (hidden) because the band's button presses it, so there is one reopen flow. */
@@ -208,9 +195,6 @@ body.chrome-v6.dashboard-v4 .btn-danger-outline { border-radius: 10px; }
 /* ---------- type: the dashboard matches the public site: 36px page title (30px on phones), 24px section heading, 20px card title, 16px body text in near-black ---------- */
 body.chrome-v6.dashboard-v4 .dashboard-hero h1 { font-size: 36px; }
 body.chrome-v6.dashboard-v4 .dashboard-hero > p { font-size: 16px; font-weight: 400; color: var(--v4-ink); }
-body.chrome-v6.dashboard-v4 .next-step-copy h2 { font-size: 18px; }
-body.chrome-v6.dashboard-v4 .next-step-body { justify-content: flex-start; }
-body.chrome-v6.dashboard-v4 .next-step-actions { order: -1; }
 body.chrome-v6.dashboard-v4 .dashboard-grid > .card .dashboard-card-header h2 { font-size: 20px; }
 @media (max-width: 620px) {
   body.chrome-v6.dashboard-v4 .dashboard-hero h1 { font-size: 30px; }
@@ -225,18 +209,13 @@ body.chrome-v6.dashboard-v4 .mc-progress-bar span.done { background: linear-grad
 body.chrome-v6.dashboard-v4 .mc-progress.complete .mc-progress-bar span.done { background: linear-gradient(90deg, var(--c6-gold), var(--c6-gold-hover)); }
 body.chrome-v6.dashboard-v4 .skill-tone-1 { --tone: var(--c6-gold-hover); }
 
-/* ---------- gold section lines at every width (phones, iPads and laptops): the dashboard's section dividers and the next-step band use the site's gold. The General Resume card is coloured by its id in the main stylesheet, so it is targeted by id too. ---------- */
+/* ---------- gold section lines at every width (phones, iPads and laptops): the dashboard's section dividers use the site's gold. The General Resume card is coloured by its id in the main stylesheet, so it is targeted by id too. ---------- */
 body.chrome-v6.dashboard-v4 .dashboard-grid > .card { border-top: 1.5px solid var(--c6-gold); }
 body.chrome-v6.dashboard-v4 .dashboard-grid > .card#general-resume-card { border-top-color: var(--c6-gold); }
-body.chrome-v6.dashboard-v4 .next-step { border-top: 0; border-bottom: 0; }
 
 /* ---------- the privacy link sits under the hero on the right, with the same space the home page gives its Privacy line ---------- */
 body.chrome-v6.dashboard-v4 .dash-panel > .privacy-mark { display: block; text-align: right; margin: 0.5rem 0 1.25rem; padding: 0 0.5rem; font-size: 1rem; }
 
-/* ---------- phones: the order matches desktop, so the Career Profile strip sits above "Your next step" and both sit below the hero ---------- */
-@media (max-width: 640px) {
-  body.chrome-v6.dashboard-v4 .dash-panel > .next-step { order: 0; }
-}
 
 /* ---------- Discover Your Fit and Showcase your experience: their headings and empty-state buttons are centred, and the grey lines beside them are gold (the line above the Career Profile strip, and the divider between the two cards on laptops) ---------- */
 body.chrome-v6.dashboard-v4 .dashboard-grid > .resume-card .dashboard-card-header { justify-content: flex-start; }
@@ -314,4 +293,4 @@ body.chrome-v6.dashboard-v4 .export-row[hidden], body.chrome-v6.dashboard-v4 .ex
 
 /* Your tools tiles: the same top colour bar, one font and one size as the stat tiles above. */
 body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { border-top: 3px solid var(--edge); min-height: 12rem; justify-content: center; }
-body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .tool-tiles .stat-number { font-style: normal; color: var(--v4-ink); font-size: 1.4rem; font-weight: 750; }
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .tool-tiles .stat-number { font-style: normal; color: var(--v4-ink); font-size: 0.98rem; font-weight: 750; }
