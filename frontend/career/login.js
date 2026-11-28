@@ -634,7 +634,7 @@ function updateDashboardSummary() {
     const activityStats = [
       { key: "history", number: scans, label: scans === 1 ? "Job scan" : "Job scans" },
       { key: "resumes", number: resumes, label: resumes === 1 ? "Resume Built" : "Resumes Built" },
-      { key: "applications", number: applied, label: applied === 1 ? "Application" : "Applications" },
+      { key: "applications", number: applied, label: "Application tracking" },
     ];
     const addTiles = (row, stats) => {
       for (const s of stats) {
