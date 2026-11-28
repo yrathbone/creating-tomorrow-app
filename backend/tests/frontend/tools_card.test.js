@@ -17,8 +17,9 @@ test("the page order is My career profile, My job search, Your tools, then the w
   const tools = html.indexOf('id="tools-card"');
   const job = html.indexOf('class="card span-2 job-card"');
   const general = html.indexOf('id="general-resume-card"');
+  const opp = html.indexOf('class="card span-2 opportunities-card"');
   const feedback = html.indexOf('id="feedback-card"');
-  assert.ok(profile > 0 && profile < search && search < tools && tools < job && job < general && general < feedback);
+  assert.ok(profile > 0 && profile < general && general < search && search < tools && tools < job && job < opp && opp < feedback);
 });
 
 test("Your tools holds five tiles; the next step sits under My job search", () => {

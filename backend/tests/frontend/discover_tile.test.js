@@ -13,7 +13,7 @@ const css = read("career", "dashboard-v8.css");
 test("the Discover card starts hidden, with a Close button, and sits right after Your tools", () => {
   assert.match(html, /<div class="card span-2 job-card" id="job-card" hidden>/);
   assert.match(html, /<button type="button" id="job-close-btn" class="btn-secondary job-close">Close<\/button>/);
-  assert.ok(html.indexOf('id="tools-card"') < html.indexOf('id="job-card"') && html.indexOf('id="job-card"') < html.indexOf('id="general-resume-card"'));
+  assert.ok(html.indexOf('id="tools-card"') < html.indexOf('id="job-card"') && html.indexOf('id="job-card"') < html.indexOf('class="card span-2 opportunities-card"'));
 });
 
 test("the Discover tile's button opens the card before pressing the real button, and Close hides it again", () => {
