@@ -577,6 +577,9 @@ function openSnapshotPanel(key, toggle) {
   }
 }
 
+// Showcase your experience (in My career details) opens the same builder as the Showcase card.
+document.getElementById("showcase-open-btn").addEventListener("click", () => document.getElementById("general-resume-start-btn").click());
+
 // Your tools: each link presses the existing control for that tool, so the tool runs its own flow.
 document.getElementById("tools-card").addEventListener("click", (e) => {
   // A link whose control is not on screen (no saved comparison yet) is hidden.
@@ -614,13 +617,13 @@ function updateDashboardSummary() {
       { key: "roles", number: allExperiences.length, label: allExperiences.length === 1 ? "Role" : "Roles" },
       { key: "education", number: allEducation.length, label: "Education" },
       { key: "certifications", number: allCertifications.length, label: allCertifications.length === 1 ? "Certification" : "Certifications" },
+      { key: "skills", number: allSkills.length, label: allSkills.length === 1 ? "Skill" : "Skills" },
       { key: "languages", number: typeof allLanguages !== "undefined" ? allLanguages.length : 0, label: typeof allLanguages !== "undefined" && allLanguages.length === 1 ? "Language" : "Languages" },
     ];
     const activityStats = [
       { key: "history", number: scans, label: scans === 1 ? "Job scan" : "Job scans" },
       { key: "resumes", number: resumes, label: resumes === 1 ? "Resume Built" : "Resumes Built" },
       { key: "applications", number: applied, label: applied === 1 ? "Application" : "Applications" },
-      { key: "skills", number: allSkills.length, label: allSkills.length === 1 ? "Skill" : "Skills" },
     ];
     const addTiles = (row, stats) => {
       for (const s of stats) {

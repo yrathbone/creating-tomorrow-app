@@ -1,4 +1,4 @@
-// See your progress: Job scans, Resumes built, Applications and Skills, in that order. Skills is no longer a My Career tile.
+// My job search has Job scans, Resumes built and Applications. Skills belongs to My career details, with its panel there.
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
@@ -9,22 +9,22 @@ const read = (...p) => fs.readFileSync(path.join(FRONTEND, ...p), "utf8");
 const html = read("career", "login.html");
 const loginJs = read("career", "login.js");
 
-test("See your progress lists Job scans, Resumes built, Applications and Skills, in that order", () => {
-  const profile = loginJs.slice(loginJs.indexOf("const profileStats = ["), loginJs.indexOf("];", loginJs.indexOf("const profileStats = [")));
-  const activity = loginJs.slice(loginJs.indexOf("const activityStats = ["), loginJs.indexOf("];", loginJs.indexOf("const activityStats = [")));
-  assert.ok(!profile.includes('key: "skills"'), "Skills is no longer a My Career tile");
+test("My job search lists Job scans, Resumes built and Applications; Skills is in My career details", () => {
+  const block = (name) => loginJs.slice(loginJs.indexOf(`const ${name} = [`), loginJs.indexOf("];", loginJs.indexOf(`const ${name} = [`)));
+  const activity = block("activityStats");
+  const profile = block("profileStats");
   const keys = [...activity.matchAll(/key: "([a-z]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(keys, ["history", "resumes", "applications", "skills"]);
+  assert.deepStrictEqual(keys, ["history", "resumes", "applications"]);
+  assert.ok(profile.includes('key: "skills"'), "Skills is a My career details tile");
   assert.match(activity, /"Job scan" : "Job scans"/);
   assert.ok(!loginJs.includes("Job & Skill Scan"), "the old scan label is gone");
 });
 
-test("the Skills panel sits in See your progress, after the Applications panel, and the scan heading is renamed", () => {
-  const panels = html.indexOf('id="activity-panels"');
+test("the Skills panel sits in My career details, and the scan heading is Job scan history", () => {
+  const snapshot = html.indexOf('id="snapshot-panels"');
   const skills = html.indexOf('id="panel-skills"');
-  const feedback = html.indexOf('id="feedback-card"');
-  assert.ok(panels > 0 && panels < skills && skills < feedback, "the Skills panel is inside See your progress");
-  assert.ok(html.indexOf('id="panel-applications"') < skills, "after Applications");
+  const yourData = html.indexOf('id="your-data-card"');
+  assert.ok(snapshot > 0 && snapshot < skills && skills < yourData, "the Skills panel is inside My career details");
   assert.ok(html.includes("Job scan history"), "the scan panel heading says Job scan history");
   assert.ok(!html.includes("Job &amp; Skill Scan History"));
 });
