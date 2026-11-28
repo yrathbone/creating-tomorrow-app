@@ -300,3 +300,8 @@ body.chrome-v6.dashboard-v4 .profile-card .resume-card {
 }
 body.chrome-v6.dashboard-v4 .tools-card .job-card .dashboard-card-header,
 body.chrome-v6.dashboard-v4 .profile-card .resume-card .dashboard-card-header { padding: 0; }
+
+/* Your tools tiles: the same look as the stat tiles above, with the title only. */
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { align-items: center; justify-content: center; text-align: center; gap: 0.5rem; padding: 14px 10px 12px; border: 1px solid var(--v4-line); border-radius: 12px; margin: 0; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item.tool-next { border: 1px solid var(--v4-line); }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item .soon { margin-top: 0; }

@@ -30,7 +30,7 @@ test("Your tools holds four tiles; the next step sits under My job search", () =
   assert.ok(!block.includes('id="next-step"'), "the next step is no longer inside Your tools");
   assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 4);
   for (const name of ["Discover your fit", "Career matches", "Job notifications", "Refine my LinkedIn"]) {
-    assert.ok(block.includes(`<p class="tool-name">${name}</p>`), name);
+    assert.ok(block.includes(`<span class="stat-number">${name}</span>`), name);
   }
   assert.strictEqual((block.match(/Coming next/g) || []).length, 2);
   assert.match(block, /<a class="btn-secondary" href="\.\.\/spotlight\.html">Open<\/a>/);
