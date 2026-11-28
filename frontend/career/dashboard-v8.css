@@ -268,3 +268,11 @@ body.chrome-v6.dashboard-v4 .dashboard-grid > .tools-card .tools-head { justify-
 body.chrome-v6.dashboard-v4 .tools-card .tools-linkedin { min-height: 44px; }
 body.chrome-v6.dashboard-v4 .dashboard-grid > .placeholder-card { grid-column: 1 / -1; border-style: dashed; }
 body.chrome-v6.dashboard-v4 .placeholder-card .hint { margin: 0.3rem 0 0; }
+
+/* Your tools: five tool tiles, each with a short line and one action. Coming-next tools show a tag instead. */
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 0.5rem; border: 1px solid var(--v4-line-soft); border-radius: 12px; padding: 0.9rem 1rem; margin: 0; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item.tool-next { border: 1.5px solid #003395; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item .tool-text { flex: none; min-width: 0; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item .tool-text .hint { margin-top: 0.15rem; }
+body.chrome-v6.dashboard-v4 .tools-card .soon { font-size: 0.8rem; color: var(--v4-muted); border: 1px dashed var(--v4-line); border-radius: 6px; padding: 2px 8px; }

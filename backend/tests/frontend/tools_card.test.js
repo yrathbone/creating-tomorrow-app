@@ -1,5 +1,5 @@
-// Draft A layout: My career profile first, then Your tools (the next step and the workspace cards), then My career details,
-// then the job tracking and career matches placeholders. Refine my LinkedIn sits in the Your tools header.
+// Draft D layout: My job search, then My career details (professional experience, with Showcase), then Your tools
+// (the things we provide: Discover your fit, Career matches, Job tracking, Job notifications, Refine my LinkedIn).
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
@@ -11,18 +11,28 @@ const html = read("career", "login.html");
 const loginJs = read("career", "login.js");
 const nextStepJs = read("career", "js", "nextStep.js");
 
-test("Your tools sits under My career profile and above the workspace cards, and holds the next step", () => {
-  const progress = html.indexOf("<h2>My career profile</h2>");
+test("the page order is My job search, My career details, Your tools, then the workspace cards and feedback", () => {
+  const search = html.indexOf("<h2>My job search</h2>");
+  const details = html.indexOf("<h2>My career details</h2>");
   const tools = html.indexOf('id="tools-card"');
   const job = html.indexOf('class="card span-2 job-card"');
-  assert.ok(progress > 0 && progress < tools && tools < job, "order: My career profile, Your tools, then the workspace cards");
-  assert.match(html.slice(tools, job), /<section class="next-step" id="next-step"/);
+  const general = html.indexOf('id="general-resume-card"');
+  const feedback = html.indexOf('id="feedback-card"');
+  assert.ok(search > 0 && search < details && details < tools && tools < job && job < general && general < feedback);
 });
 
-test("the Your tools header links to Refine my LinkedIn, and the old tile rows are gone", () => {
-  assert.match(html, /<a class="btn-secondary tools-linkedin" href="\.\.\/spotlight\.html">Refine my LinkedIn<\/a>/);
-  assert.ok(!html.includes('id="tools-stat-row"') && !html.includes('id="tools-panels"'), "no tiles or copied link panels");
-  assert.ok(!loginJs.includes("stat-linkedin"), "login.js does not add a LinkedIn tile");
+test("Your tools holds the next step and five tiles: four tools that are coming, and the LinkedIn review", () => {
+  const tools = html.indexOf('id="tools-card"');
+  const job = html.indexOf('class="card span-2 job-card"');
+  const block = html.slice(tools, job);
+  assert.match(block, /<section class="next-step" id="next-step"/);
+  assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 5);
+  for (const name of ["Discover your fit", "Career matches", "Job tracking", "Job notifications", "Refine my LinkedIn"]) {
+    assert.ok(block.includes(`<p class="tool-name">${name}</p>`), name);
+  }
+  assert.strictEqual((block.match(/Coming next/g) || []).length, 3);
+  assert.match(block, /<a class="btn-secondary" href="\.\.\/spotlight\.html">Open<\/a>/);
+  assert.match(block, /data-tool-target="job-target-add-btn"/);
 });
 
 test("the upload button and its next step share the name Manage career profile, and Showcase's button is gold", () => {
@@ -33,15 +43,11 @@ test("the upload button and its next step share the name Manage career profile, 
   assert.ok(!html.includes('id="general-resume-hero-btn"'), "the hero no longer has a general resume button");
 });
 
-test("My career details sits between My career profile and Your tools, and the placeholders follow the workspace cards", () => {
-  const progress = html.indexOf("<h2>My career profile</h2>");
-  const details = html.indexOf("<h2>My career details</h2>");
-  const tools = html.indexOf('id="tools-card"');
-  const general = html.indexOf('id="general-resume-card"');
-  const jobs = html.indexOf('id="job-tracking-card"');
-  const matches = html.indexOf('id="career-matches-card"');
-  const feedback = html.indexOf('id="feedback-card"');
-  assert.ok(progress < details && details < tools && tools < general && general < jobs && jobs < matches && matches < feedback);
-  assert.match(html, /Coming next: your applications board/);
-  assert.match(html, /Coming next: roles that fit your profile/);
+test("Showcase your experience sits in My career details and opens the same builder; Download moves to Your Data", () => {
+  const details = html.slice(html.indexOf("<h2>My career details</h2>"), html.indexOf('id="tools-card"'));
+  assert.match(details, /<button type="button" id="showcase-open-btn" class="btn-gold">Showcase your experience<\/button>/);
+  assert.ok(!details.includes('id="export-menu-btn"'), "no download in My career details");
+  const data = html.slice(html.indexOf('id="your-data-card"'));
+  assert.ok(data.includes('id="export-menu-btn"'), "the download is in Your Data");
+  assert.match(loginJs, /getElementById\("showcase-open-btn"\)\.addEventListener\("click", \(\) => document\.getElementById\("general-resume-start-btn"\)\.click\(\)\)/);
 });
