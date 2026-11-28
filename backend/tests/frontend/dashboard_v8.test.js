@@ -76,7 +76,7 @@ test("the signed-in dashboard uses the founder-approved copy, word for word", ()
     '<p class="hint export-hint" hidden>Readable Copy: Read, print, or share.</p>',
     '<h2>My job search</h2>',
     '<h2>Your Data</h2>',
-    '<p class="hint">Download your information or choose to delete your account anytime.</p>',
+    '<p class="hint">Download your information or delete your account anytime.</p>',
   ]) assert.ok(html.includes(line), line);
   // the application tracker step is one line: a title only (founder-approved "Track Your Applications"), no sentence under it
   assert.ok(next.includes('title: "Track Your Applications",'));
