@@ -346,6 +346,19 @@
           <div class="dashboard-card-header"><h2>My job search</h2></div>
           <div class="stat-row" id="activity-stat-row"></div>
 
+          <section class="next-step" id="next-step" aria-labelledby="next-step-title" hidden>
+            <p class="next-step-eyebrow">Your next step</p>
+            <div class="next-step-body">
+              <div class="next-step-copy">
+                <h2 id="next-step-title"></h2>
+                <p id="next-step-text"></p>
+              </div>
+              <div class="next-step-actions">
+                <button type="button" id="next-step-btn" class="next-step-btn"></button>
+                <button type="button" id="next-step-secondary-btn" class="next-step-btn next-step-btn-secondary" hidden></button>
+              </div>
+            </div>
+          </section>
           <div id="activity-panels">
             <section class="snapshot-panel" id="panel-history" hidden>
         <h3 id="panel-history-heading" tabindex="-1">Job scan history</h3>
@@ -383,19 +396,6 @@
 
         <div class="card span-2 snapshot-card tools-card" id="tools-card">
           <div class="dashboard-card-header"><h2>Your tools</h2></div>
-          <section class="next-step" id="next-step" aria-labelledby="next-step-title" hidden>
-            <p class="next-step-eyebrow">Your next step</p>
-            <div class="next-step-body">
-              <div class="next-step-copy">
-                <h2 id="next-step-title"></h2>
-                <p id="next-step-text"></p>
-              </div>
-              <div class="next-step-actions">
-                <button type="button" id="next-step-btn" class="next-step-btn"></button>
-                <button type="button" id="next-step-secondary-btn" class="next-step-btn next-step-btn-secondary" hidden></button>
-              </div>
-            </div>
-          </section>
           <div class="tool-tiles">
             <div class="tool-links tool-tile-item"><div class="tool-text"><p class="tool-name">Discover your fit</p><p class="hint">Compare a job to your details.</p></div><button type="button" class="btn-primary" data-tool-target="job-target-add-btn">+ Add a job</button></div>
             <div class="tool-links tool-tile-item"><div class="tool-text"><p class="tool-name">Career matches</p><p class="hint">Roles that fit your details. These feed job tracking and notifications.</p></div><span class="soon">Coming next</span></div>
