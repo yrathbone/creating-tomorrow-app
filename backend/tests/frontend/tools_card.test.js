@@ -12,8 +12,8 @@ const loginJs = read("career", "login.js");
 const nextStepJs = read("career", "js", "nextStep.js");
 
 test("the page order is My career profile, My job search, Your tools, then the workspace cards and feedback", () => {
-  const profile = html.indexOf("<h2>My career profile</h2>");
-  const search = html.indexOf("<h2>My job search</h2>");
+  const profile = html.indexOf("<h2>My Career Profile</h2>");
+  const search = html.indexOf("<h2>My Job Search</h2>");
   const tools = html.indexOf('id="tools-card"');
   const job = html.indexOf('class="card span-2 job-card"');
   const general = html.indexOf('id="general-resume-card"');
@@ -26,10 +26,10 @@ test("Your tools holds three tiles; the next step sits under My job search", () 
   const tools = html.indexOf('id="tools-card"');
   const job = html.indexOf('class="card span-2 job-card"');
   const block = html.slice(tools, job);
-  assert.match(html.slice(html.indexOf("<h2>My job search</h2>"), tools), /<section class="next-step" id="next-step"/);
+  assert.match(html.slice(html.indexOf("<h2>My Job Search</h2>"), tools), /<section class="next-step" id="next-step"/);
   assert.ok(!block.includes('id="next-step"'), "the next step is no longer inside Your tools");
   assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 3);
-  for (const name of ["Discover your fit", "Refine my LinkedIn", "Job matches"]) {
+  for (const name of ["Discover Your Fit", "Refine My LinkedIn", "Job Matches"]) {
     assert.ok(block.includes(`<span class="stat-number">${name}</span>`), name);
   }
   assert.strictEqual((block.match(/Coming next/g) || []).length, 1);
@@ -46,7 +46,7 @@ test("the upload button and its next step share the name Manage career profile, 
 });
 
 test("Showcase your experience sits in My career details and opens the same builder; Download moves to Your Data", () => {
-  const details = html.slice(html.indexOf("<h2>My career profile</h2>"), html.indexOf('id="tools-card"'));
+  const details = html.slice(html.indexOf("<h2>My Career Profile</h2>"), html.indexOf('id="tools-card"'));
   assert.match(details, /<button type="button" id="showcase-open-btn" class="btn-gold">Showcase your experience<\/button>/);
   assert.ok(!details.includes('id="export-menu-btn"'), "no download in My career details");
   const data = html.slice(html.indexOf('id="your-data-card"'));

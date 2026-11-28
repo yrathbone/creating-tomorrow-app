@@ -632,9 +632,9 @@ function updateDashboardSummary() {
       { key: "languages", number: typeof allLanguages !== "undefined" ? allLanguages.length : 0, label: typeof allLanguages !== "undefined" && allLanguages.length === 1 ? "Language" : "Languages" },
     ];
     const activityStats = [
-      { key: "history", number: scans, label: scans === 1 ? "Job scan" : "Job scans" },
+      { key: "history", number: scans, label: scans === 1 ? "Job Scan" : "Job Scans" },
       { key: "resumes", number: resumes, label: resumes === 1 ? "Resume Built" : "Resumes Built" },
-      { key: "applications", number: applied, label: "Application tracking" },
+      { key: "applications", number: applied, label: "Application Tracking" },
     ];
     const addTiles = (row, stats) => {
       for (const s of stats) {

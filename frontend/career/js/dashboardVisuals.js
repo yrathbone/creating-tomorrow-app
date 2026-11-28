@@ -94,7 +94,7 @@ function renderCareerProgress() {
   const lit = careerProgressFill(summary.doneCount, steps.length);
   Array.from(bar.children).forEach((cell, i) => cell.classList.toggle("done", !!lit[i]));
   sub.textContent = summary.text;
-  bar.setAttribute("aria-label", "Career foundation: " + summary.doneCount + " of " + summary.total + " steps started");
+  bar.setAttribute("aria-label", "Career Foundation: " + summary.doneCount + " of " + summary.total + " steps started");
   const box = document.getElementById("career-progress");
   if (box) box.classList.toggle("complete", summary.complete);
 }

@@ -16,7 +16,7 @@ test("My job search lists Job scans, Resumes built and Applications; Skills is i
   const keys = [...activity.matchAll(/key: "([a-z]+)"/g)].map((m) => m[1]);
   assert.deepStrictEqual(keys, ["history", "resumes", "applications"]);
   assert.ok(profile.includes('key: "skills"'), "Skills is a My career details tile");
-  assert.match(activity, /"Job scan" : "Job scans"/);
+  assert.match(activity, /"Job Scan" : "Job Scans"/);
   assert.ok(!loginJs.includes("Job & Skill Scan"), "the old scan label is gone");
 });
 
