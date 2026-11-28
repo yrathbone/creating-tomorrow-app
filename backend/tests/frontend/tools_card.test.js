@@ -18,7 +18,7 @@ test("the page order is My career profile, My job search, Your tools, then the w
   const job = html.indexOf('class="card span-2 job-card"');
   const general = html.indexOf('id="general-resume-card"');
   const opp = html.indexOf('class="card span-2 opportunities-card"');
-  const feedback = html.indexOf('id="feedback-card"');
+  const feedback = html.indexOf('id="your-data-card"');
   assert.ok(profile > 0 && profile < general && general < search && search < tools && tools < job && job < opp && opp < feedback);
 });
 

@@ -195,7 +195,7 @@ test("the page has the card hidden by default, with no approval or comparison co
   const card = html.match(/<div class="card span-2 opportunities-card" id="opportunities-card"[^>]*>/);
   assert.ok(card, "card markup present");
   assert.match(card[0], /\shidden>/);
-  const cardBlock = html.slice(html.indexOf('id="opportunities-card"'), html.indexOf('id="feedback-card"'));
+  const cardBlock = html.slice(html.indexOf('id="opportunities-card"'), html.indexOf('id="your-data-card"'));
   for (const removed of ["opportunities-context", "opportunities-tracker-btn", "job-target-add-btn", "approve", "record-application"]) {
     assert.strictEqual(cardBlock.includes(removed), false, removed);
   }

@@ -308,3 +308,6 @@ body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item .soon { marg
 
 /* Job matches: the Notify me setting sits under the tile title, small and muted, until notifications are built. */
 body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-setting { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--v4-muted); }
+
+/* The hidden Download my information row and its hint stay out of the page; the delete panel uses the buttons inside. */
+body.chrome-v6.dashboard-v4 .export-row[hidden], body.chrome-v6.dashboard-v4 .export-hint[hidden] { display: none; }
