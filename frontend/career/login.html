@@ -328,6 +328,67 @@
           </div>
         </div>
 
+        <div class="card span-2 snapshot-card profile-card">
+          <div class="dashboard-card-header">
+            <h2>My career details</h2>
+          </div>
+
+          <div class="stat-row" id="career-stat-row"></div>
+
+          <div id="snapshot-panels">
+            <section class="snapshot-panel" id="panel-roles" hidden>
+        <h3>Experience</h3>
+        <div style="display:flex; gap:0.75rem; margin-bottom:1rem;">
+          <button type="button" id="sort-newest-btn" class="btn-secondary">Newest first</button>
+          <button type="button" id="sort-oldest-btn" class="btn-secondary">Oldest first</button>
+        </div>
+        <div id="experience-detail-list"></div>
+            </section>
+
+            <section class="snapshot-panel" id="panel-education" hidden>
+        <h3>Education</h3>
+        <div id="education-detail-list"></div>
+            </section>
+
+            <section class="snapshot-panel" id="panel-certifications" hidden>
+        <h3>Certifications</h3>
+        <div id="certification-detail-list"></div>
+            </section>
+
+
+            <section class="snapshot-panel" id="panel-languages" hidden>
+              <h3>Languages</h3>
+              <p class="hint">Languages you speak, read, or write, and how well. Add only what is true for you.</p>
+              <form id="language-form">
+                <div class="field-row">
+                  <label class="field"><span>Language</span><input type="text" id="language-name" maxlength="60" placeholder="e.g. Spanish" autocomplete="off" required /></label>
+                  <label class="field"><span>Proficiency (optional)</span><input type="text" id="language-proficiency" maxlength="80" list="language-proficiency-options" placeholder="e.g. Professional working proficiency" autocomplete="off" /></label>
+                </div>
+                <datalist id="language-proficiency-options">
+                  <option value="Native or bilingual"></option>
+                  <option value="Full professional proficiency"></option>
+                  <option value="Professional working proficiency"></option>
+                  <option value="Limited working proficiency"></option>
+                  <option value="Elementary proficiency"></option>
+                </datalist>
+                <button type="submit" id="language-submit-btn">Add language</button>
+                <div id="language-error" class="error" role="alert" hidden></div>
+              </form>
+              <div id="language-detail-list"></div>
+            </section>
+          </div>
+
+        <div class="export-row export-menu-wrap">
+          <button type="button" id="export-menu-btn" class="btn-secondary" aria-expanded="false" aria-controls="export-menu">Download my information</button>
+          <div id="export-menu" class="export-menu" role="group" aria-label="Choose a download" hidden>
+            <button type="button" id="export-readable-btn" class="btn-secondary">Download a readable copy (Word)</button>
+            <button type="button" id="export-profile-btn" class="btn-secondary">Download data backup (.json)</button>
+          </div>
+        </div>
+        <p class="hint export-hint">Readable Copy: Read, print, or share.</p>
+        <div id="export-profile-error" class="error" role="alert" hidden></div>
+        </div>
+
         <div class="card span-2 snapshot-card tools-card" id="tools-card">
           <div class="dashboard-card-header tools-head"><h2>Your tools</h2><a class="btn-secondary tools-linkedin" href="../spotlight.html">Refine my LinkedIn</a></div>
           <section class="next-step" id="next-step" aria-labelledby="next-step-title" hidden>
@@ -707,67 +768,6 @@
             <p class="error resume-download-msg" id="general-download-msg" role="alert" hidden></p>
             <button type="button" id="general-resume-again-btn" class="btn-secondary">Build again</button>
           </div>
-        </div>
-
-        <div class="card span-2 snapshot-card profile-card">
-          <div class="dashboard-card-header">
-            <h2>My career details</h2>
-          </div>
-
-          <div class="stat-row" id="career-stat-row"></div>
-
-          <div id="snapshot-panels">
-            <section class="snapshot-panel" id="panel-roles" hidden>
-        <h3>Experience</h3>
-        <div style="display:flex; gap:0.75rem; margin-bottom:1rem;">
-          <button type="button" id="sort-newest-btn" class="btn-secondary">Newest first</button>
-          <button type="button" id="sort-oldest-btn" class="btn-secondary">Oldest first</button>
-        </div>
-        <div id="experience-detail-list"></div>
-            </section>
-
-            <section class="snapshot-panel" id="panel-education" hidden>
-        <h3>Education</h3>
-        <div id="education-detail-list"></div>
-            </section>
-
-            <section class="snapshot-panel" id="panel-certifications" hidden>
-        <h3>Certifications</h3>
-        <div id="certification-detail-list"></div>
-            </section>
-
-
-            <section class="snapshot-panel" id="panel-languages" hidden>
-              <h3>Languages</h3>
-              <p class="hint">Languages you speak, read, or write, and how well. Add only what is true for you.</p>
-              <form id="language-form">
-                <div class="field-row">
-                  <label class="field"><span>Language</span><input type="text" id="language-name" maxlength="60" placeholder="e.g. Spanish" autocomplete="off" required /></label>
-                  <label class="field"><span>Proficiency (optional)</span><input type="text" id="language-proficiency" maxlength="80" list="language-proficiency-options" placeholder="e.g. Professional working proficiency" autocomplete="off" /></label>
-                </div>
-                <datalist id="language-proficiency-options">
-                  <option value="Native or bilingual"></option>
-                  <option value="Full professional proficiency"></option>
-                  <option value="Professional working proficiency"></option>
-                  <option value="Limited working proficiency"></option>
-                  <option value="Elementary proficiency"></option>
-                </datalist>
-                <button type="submit" id="language-submit-btn">Add language</button>
-                <div id="language-error" class="error" role="alert" hidden></div>
-              </form>
-              <div id="language-detail-list"></div>
-            </section>
-          </div>
-
-        <div class="export-row export-menu-wrap">
-          <button type="button" id="export-menu-btn" class="btn-secondary" aria-expanded="false" aria-controls="export-menu">Download my information</button>
-          <div id="export-menu" class="export-menu" role="group" aria-label="Choose a download" hidden>
-            <button type="button" id="export-readable-btn" class="btn-secondary">Download a readable copy (Word)</button>
-            <button type="button" id="export-profile-btn" class="btn-secondary">Download data backup (.json)</button>
-          </div>
-        </div>
-        <p class="hint export-hint">Readable Copy: Read, print, or share.</p>
-        <div id="export-profile-error" class="error" role="alert" hidden></div>
         </div>
 
         <div class="card span-2 placeholder-card" id="job-tracking-card">
