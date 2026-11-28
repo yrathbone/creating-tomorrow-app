@@ -580,6 +580,9 @@ function openSnapshotPanel(key, toggle) {
 // Showcase your experience (in My career details) opens the same builder as the Showcase card.
 document.getElementById("showcase-open-btn").addEventListener("click", () => document.getElementById("general-resume-start-btn").click());
 
+// Close the Discover card again, back to the tile.
+document.getElementById("job-close-btn").addEventListener("click", () => { document.getElementById("job-card").hidden = true; });
+
 // Your tools: each link presses the existing control for that tool, so the tool runs its own flow.
 document.getElementById("tools-card").addEventListener("click", (e) => {
   // A link whose control is not on screen (no saved comparison yet) is hidden.
@@ -592,6 +595,9 @@ document.getElementById("tools-card").addEventListener("click", (e) => {
   const link = e.target.closest("[data-tool-target]");
   if (!link) return;
   const target = document.getElementById(link.dataset.toolTarget);
+  // The Discover card stays hidden until its tile opens it.
+  const card = target && target.closest(".job-card");
+  if (card) card.hidden = false;
   if (target && !target.hidden) target.click();
 });
 

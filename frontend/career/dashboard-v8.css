@@ -278,3 +278,11 @@ body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item.tool-next { border: 1.5p
 body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item .tool-text { flex: none; min-width: 0; }
 body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item .tool-text .hint { margin-top: 0.15rem; }
 body.chrome-v6.dashboard-v4 .tools-card .soon { font-size: 0.8rem; color: var(--v4-muted); border: 1px dashed var(--v4-line); border-radius: 6px; padding: 2px 8px; }
+
+/* Discover your fit: the card stays hidden until its tile opens it, then takes the full row with no divider. */
+body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card { grid-column: 1 / -1; }
+body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .job-card .job-close { margin-left: auto; }
+@media (min-width: 1000px) {
+  body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card { border-right: 0; }
+}
