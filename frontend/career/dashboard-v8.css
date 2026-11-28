@@ -286,3 +286,8 @@ body.chrome-v6.dashboard-v4 .job-card .job-close { margin-left: auto; }
 @media (min-width: 1000px) {
   body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card { border-right: 0; }
 }
+
+/* Showcase your experience: the card stays hidden until its button in My career profile opens it, then takes the full row. */
+body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .resume-card { grid-column: 1 / -1; }
+body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .resume-card[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .resume-card .general-close { margin-left: auto; }

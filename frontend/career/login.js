@@ -578,7 +578,12 @@ function openSnapshotPanel(key, toggle) {
 }
 
 // Showcase your experience (in My career details) opens the same builder as the Showcase card.
-document.getElementById("showcase-open-btn").addEventListener("click", () => document.getElementById("general-resume-start-btn").click());
+// The Showcase card stays hidden until its button in My career profile opens it.
+document.getElementById("showcase-open-btn").addEventListener("click", () => {
+  document.getElementById("general-resume-card").hidden = false;
+  document.getElementById("general-resume-start-btn").click();
+});
+document.getElementById("general-close-btn").addEventListener("click", () => { document.getElementById("general-resume-card").hidden = true; });
 
 // Close the Discover card again, back to the tile.
 document.getElementById("job-close-btn").addEventListener("click", () => { document.getElementById("job-card").hidden = true; });

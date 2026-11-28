@@ -50,5 +50,5 @@ test("Showcase your experience sits in My career details and opens the same buil
   assert.ok(!details.includes('id="export-menu-btn"'), "no download in My career details");
   const data = html.slice(html.indexOf('id="your-data-card"'));
   assert.ok(data.includes('id="export-menu-btn"'), "the download is in Your Data");
-  assert.match(loginJs, /getElementById\("showcase-open-btn"\)\.addEventListener\("click", \(\) => document\.getElementById\("general-resume-start-btn"\)\.click\(\)\)/);
+  assert.match(loginJs, /getElementById\("showcase-open-btn"\)\.addEventListener\("click", \(\) => \{\s*document\.getElementById\("general-resume-card"\)\.hidden = false;\s*document\.getElementById\("general-resume-start-btn"\)\.click\(\);/);
 });
