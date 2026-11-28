@@ -305,3 +305,6 @@ body.chrome-v6.dashboard-v4 .profile-card .resume-card .dashboard-card-header { 
 body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { align-items: center; justify-content: center; text-align: center; gap: 0.5rem; padding: 14px 10px 12px; border: 1px solid var(--v4-line); border-radius: 12px; margin: 0; }
 body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item.tool-next { border: 1px solid var(--v4-line); }
 body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item .soon { margin-top: 0; }
+
+/* Job matches: the Notify me setting sits under the tile title, small and muted, until notifications are built. */
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-setting { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--v4-muted); }
