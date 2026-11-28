@@ -33,12 +33,15 @@ test("the upload button and its next step share the name Manage career profile, 
   assert.ok(!html.includes('id="general-resume-hero-btn"'), "the hero no longer has a general resume button");
 });
 
-test("My career details comes after the workspace cards, followed by the job tracking and career matches placeholders", () => {
+test("My career details sits between My career profile and Your tools, and the placeholders follow the workspace cards", () => {
+  const progress = html.indexOf("<h2>My career profile</h2>");
   const details = html.indexOf("<h2>My career details</h2>");
+  const tools = html.indexOf('id="tools-card"');
+  const general = html.indexOf('id="general-resume-card"');
   const jobs = html.indexOf('id="job-tracking-card"');
   const matches = html.indexOf('id="career-matches-card"');
   const feedback = html.indexOf('id="feedback-card"');
-  assert.ok(html.indexOf('id="general-resume-card"') < details && details < jobs && jobs < matches && matches < feedback);
+  assert.ok(progress < details && details < tools && tools < general && general < jobs && jobs < matches && matches < feedback);
   assert.match(html, /Coming next: your applications board/);
   assert.match(html, /Coming next: roles that fit your profile/);
 });
