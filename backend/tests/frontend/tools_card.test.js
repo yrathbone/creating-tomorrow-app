@@ -1,5 +1,5 @@
-// The Your tools card: it sits under My Career and above the workspace cards, its three tiles open their own
-// link panels, and each link presses a control that already exists on the dashboard.
+// Draft A layout: My career profile first, then Your tools (the next step and the workspace cards), then My career details,
+// then the job tracking and career matches placeholders. Refine my LinkedIn sits in the Your tools header.
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
@@ -10,27 +10,19 @@ const read = (...p) => fs.readFileSync(path.join(FRONTEND, ...p), "utf8");
 const html = read("career", "login.html");
 const loginJs = read("career", "login.js");
 const nextStepJs = read("career", "js", "nextStep.js");
-const css = read("career", "dashboard-v8.css");
 
-test("Your tools sits under My Career, above See your progress and the workspace cards, and holds the next step", () => {
-  const my = html.indexOf('class="card span-2 snapshot-card profile-card"');
+test("Your tools sits under My career profile and above the workspace cards, and holds the next step", () => {
+  const progress = html.indexOf("<h2>My career profile</h2>");
   const tools = html.indexOf('id="tools-card"');
-  const activity = html.indexOf('class="card span-2 snapshot-card activity-card"');
   const job = html.indexOf('class="card span-2 job-card"');
-  assert.ok(my > 0 && my < tools && tools < activity && activity < job, "order: My Career, Your tools, See your progress, then the workspace cards");
-  assert.match(html.slice(tools, activity), /<section class="next-step" id="next-step"/);
+  assert.ok(progress > 0 && progress < tools && tools < job, "order: My career profile, Your tools, then the workspace cards");
+  assert.match(html.slice(tools, job), /<section class="next-step" id="next-step"/);
 });
 
-test("each tool tile opens its own panel, and each link presses a control that already exists", () => {
-  const tiles = [...html.matchAll(/class="stat-card[^"]*tool-tile"[^>]*data-panel="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(tiles, ["tools-profile", "tools-resumes", "tools-jobs"]);
-  for (const key of tiles) assert.ok(html.includes(`id="panel-${key}"`), `panel-${key}`);
-  const targets = [...html.matchAll(/data-tool-target="([^"]+)"/g)].map((m) => m[1]);
-  assert.ok(targets.length >= 5, "the panels carry their links");
-  for (const id of targets) assert.ok(html.includes(`id="${id}"`), `${id} exists`);
-  assert.ok(html.includes('data-open-panel="resumes"') && html.includes('id="panel-resumes"'), "View resumes opens the resumes list");
-  assert.match(loginJs, /"tools-stat-row"/);
-  assert.match(loginJs, /document\.getElementById\("tools-card"\)\.addEventListener\("click"/);
+test("the Your tools header links to Refine my LinkedIn, and the old tile rows are gone", () => {
+  assert.match(html, /<a class="btn-secondary tools-linkedin" href="\.\.\/spotlight\.html">Refine my LinkedIn<\/a>/);
+  assert.ok(!html.includes('id="tools-stat-row"') && !html.includes('id="tools-panels"'), "no tiles or copied link panels");
+  assert.ok(!loginJs.includes("stat-linkedin"), "login.js does not add a LinkedIn tile");
 });
 
 test("the upload button and its next step share the name Manage career profile, and Showcase's button is gold", () => {
@@ -41,14 +33,12 @@ test("the upload button and its next step share the name Manage career profile, 
   assert.ok(!html.includes('id="general-resume-hero-btn"'), "the hero no longer has a general resume button");
 });
 
-test("the tools row fits its tiles across at every width", () => {
-  assert.match(css, /\.tools-card \.stat-row\.tools-row \{ grid-template-columns: repeat\(auto-fit, minmax\(140px, 1fr\)\);/);
-});
-
-test("the LinkedIn tile is one of the tools, not part of See your progress", () => {
-  const tools = html.slice(html.indexOf('id="tools-stat-row"'), html.indexOf('id="tools-panels"'));
-  assert.match(tools, /<a class="stat-card stat-linkedin tool-tile" href="\.\.\/spotlight\.html">/);
-  assert.doesNotMatch(loginJs, /stat-linkedin/, "login.js no longer adds a LinkedIn tile to See your progress");
-  const activity = html.slice(html.indexOf('id="activity-stat-row"'), html.indexOf('id="activity-panels"'));
-  assert.doesNotMatch(activity, /stat-linkedin/);
+test("My career details comes after the workspace cards, followed by the job tracking and career matches placeholders", () => {
+  const details = html.indexOf("<h2>My career details</h2>");
+  const jobs = html.indexOf('id="job-tracking-card"');
+  const matches = html.indexOf('id="career-matches-card"');
+  const feedback = html.indexOf('id="feedback-card"');
+  assert.ok(html.indexOf('id="general-resume-card"') < details && details < jobs && jobs < matches && matches < feedback);
+  assert.match(html, /Coming next: your applications board/);
+  assert.match(html, /Coming next: roles that fit your profile/);
 });
