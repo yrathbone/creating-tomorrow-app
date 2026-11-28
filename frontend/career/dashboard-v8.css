@@ -316,8 +316,9 @@ body.chrome-v6.dashboard-v4 .export-row[hidden], body.chrome-v6.dashboard-v4 .ex
 body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { border-top: 3px solid var(--edge); min-height: 10rem; justify-content: center; }
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .tool-tiles .stat-number { font-style: normal; color: var(--v4-ink); font-size: 0.98rem; font-weight: 750; }
 /* One size and one blue for the dashboard tiles: My Career Profile, My Job Search and Your Tools share one height with the text centred,
-   and the tile titles, numbers and labels, plus the Career Foundation title, use the card-heading blue. */
-body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card { min-height: 10rem; display: flex; flex-direction: column; justify-content: center; }
+   and the tile titles, numbers and labels, plus the Career Foundation title, use the card-heading blue.
+   My Career Profile and My Job Search boxes have no extra height, so each row is as tall as its content. */
+body.chrome-v6.dashboard-v4 #career-stat-row .stat-card, body.chrome-v6.dashboard-v4 #activity-stat-row .stat-card { display: flex; flex-direction: column; justify-content: center; }
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-number,
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-label { color: var(--c6-blue); }
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress-title { color: var(--c6-blue); }
