@@ -207,48 +207,9 @@
       </section>
 
       <div class="dashboard-grid">
-        <div class="card span-2 snapshot-card activity-card">
-          <div class="dashboard-card-header"><h2>My job search</h2></div>
-          <div class="stat-row" id="activity-stat-row"></div>
-
-          <div id="activity-panels">
-            <section class="snapshot-panel" id="panel-history" hidden>
-        <h3 id="panel-history-heading" tabindex="-1">Job scan history</h3>
-        <div id="scan-filter" class="vis-filter" role="group" aria-label="Filter scans" hidden></div>
-        <div id="scan-history-list"></div>
-            </section>
-
-            <section class="snapshot-panel" id="panel-resumes" hidden>
-        <h3 id="panel-resumes-heading" tabindex="-1">Resumes Built</h3>
-        <p class="hint" id="resume-layout-status" role="status" hidden></p>
-        <p class="error resume-download-msg" id="resume-download-status" role="alert" hidden></p>
-        <div id="resume-version-list"></div>
-            </section>
-
-            <section class="snapshot-panel" id="panel-applications" hidden>
-              <h3>Applications</h3>
-              <p class="hint">Jobs you’ve applied for. Come back and update each one: no response, interview, rejection or offer.</p>
-              <p id="application-summary" class="application-summary"></p>
-              <button type="button" id="application-add-toggle-btn" class="btn-secondary">+ Add an application by hand</button>
-              <form id="application-form" hidden>
-                <label class="field"><span>Job title</span><input type="text" id="application-title" required /></label>
-                <label class="field"><span>Company</span><input type="text" id="application-company" /></label>
-                <label class="field"><span>Date applied</span><input type="date" id="application-date" /></label>
-                <button type="submit">Add to my tracker</button>
-                <div id="application-form-error" class="error" role="alert" hidden></div>
-              </form>
-              <div id="application-view-toggle" class="app-view-toggle" role="group" aria-label="How to show your applications" hidden>
-                <button type="button" id="application-view-list" class="btn-secondary" aria-pressed="true">List</button>
-                <button type="button" id="application-view-board" class="btn-secondary" aria-pressed="false">Board</button>
-              </div>
-              <div id="application-list"></div>
-            </section>
-          </div>
-        </div>
-
         <div class="card span-2 snapshot-card profile-card">
           <div class="dashboard-card-header">
-            <h2>My career details</h2>
+            <h2>My career profile</h2>
           </div>
 
           <div class="stat-row" id="career-stat-row"></div>
@@ -379,6 +340,45 @@
           </div>
 
         <div style="margin-top:12px;"><button type="button" id="showcase-open-btn" class="btn-gold">Showcase your experience</button></div>
+        </div>
+
+        <div class="card span-2 snapshot-card activity-card">
+          <div class="dashboard-card-header"><h2>My job search</h2></div>
+          <div class="stat-row" id="activity-stat-row"></div>
+
+          <div id="activity-panels">
+            <section class="snapshot-panel" id="panel-history" hidden>
+        <h3 id="panel-history-heading" tabindex="-1">Job scan history</h3>
+        <div id="scan-filter" class="vis-filter" role="group" aria-label="Filter scans" hidden></div>
+        <div id="scan-history-list"></div>
+            </section>
+
+            <section class="snapshot-panel" id="panel-resumes" hidden>
+        <h3 id="panel-resumes-heading" tabindex="-1">Resumes Built</h3>
+        <p class="hint" id="resume-layout-status" role="status" hidden></p>
+        <p class="error resume-download-msg" id="resume-download-status" role="alert" hidden></p>
+        <div id="resume-version-list"></div>
+            </section>
+
+            <section class="snapshot-panel" id="panel-applications" hidden>
+              <h3>Applications</h3>
+              <p class="hint">Jobs you’ve applied for. Come back and update each one: no response, interview, rejection or offer.</p>
+              <p id="application-summary" class="application-summary"></p>
+              <button type="button" id="application-add-toggle-btn" class="btn-secondary">+ Add an application by hand</button>
+              <form id="application-form" hidden>
+                <label class="field"><span>Job title</span><input type="text" id="application-title" required /></label>
+                <label class="field"><span>Company</span><input type="text" id="application-company" /></label>
+                <label class="field"><span>Date applied</span><input type="date" id="application-date" /></label>
+                <button type="submit">Add to my tracker</button>
+                <div id="application-form-error" class="error" role="alert" hidden></div>
+              </form>
+              <div id="application-view-toggle" class="app-view-toggle" role="group" aria-label="How to show your applications" hidden>
+                <button type="button" id="application-view-list" class="btn-secondary" aria-pressed="true">List</button>
+                <button type="button" id="application-view-board" class="btn-secondary" aria-pressed="false">Board</button>
+              </div>
+              <div id="application-list"></div>
+            </section>
+          </div>
         </div>
 
         <div class="card span-2 snapshot-card tools-card" id="tools-card">
@@ -768,8 +768,6 @@
             <button type="button" id="general-resume-again-btn" class="btn-secondary">Build again</button>
           </div>
         </div>
-
-
 
         <div class="card span-2 feedback-card" id="feedback-card">
           <div class="dashboard-card-header"><h2>Tell us how it went</h2></div>
