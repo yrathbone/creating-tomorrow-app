@@ -593,7 +593,7 @@ document.getElementById("tools-card").addEventListener("click", (e) => {
 });
 
 // Both tile rows (Your Career Profile and Your Activity) open their panels the same way.
-for (const rowId of ["career-stat-row", "activity-stat-row", "tools-stat-row"]) {
+for (const rowId of ["career-stat-row", "activity-stat-row"]) {
   document.getElementById(rowId).addEventListener("click", (e) => {
     const tile = e.target.closest("[data-panel]");
     if (tile) openSnapshotPanel(tile.dataset.panel, true);
