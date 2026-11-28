@@ -95,8 +95,8 @@ test("every step has a title, text, a button and somewhere to go", () => {
     done({ applications: [] }), done()];
   for (const f of cases) {
     const s = load().chooseNextStep(f);
-    // the tracker step is one line by design (a title only); every other step also has a short sentence
-    assert.ok(s.title && s.button && (s.text || s.key === "track-application"), s.key);
+    // the tracker and resume steps are one line by design (a title only); the other steps also have a short sentence
+    assert.ok(s.title && s.button && (s.text || s.key === "track-application" || s.key === "finish-resume"), s.key);
     assert.ok(s.href || (s.targets && s.targets.length), s.key);
   }
 });

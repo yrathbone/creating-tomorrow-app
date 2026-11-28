@@ -311,3 +311,7 @@ body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-setting { display: fle
 
 /* The hidden Download my information row and its hint stay out of the page; the delete panel uses the buttons inside. */
 body.chrome-v6.dashboard-v4 .export-row[hidden], body.chrome-v6.dashboard-v4 .export-hint[hidden] { display: none; }
+
+/* Your tools tiles: the same top colour bar, one font and one size as the stat tiles above. */
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { border-top: 3px solid var(--edge); min-height: 12rem; justify-content: center; }
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .tool-tiles .stat-number { font-style: normal; color: var(--v4-ink); font-size: 1.4rem; font-weight: 750; }
