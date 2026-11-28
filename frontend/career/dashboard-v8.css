@@ -321,6 +321,6 @@ body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-car
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-number,
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-label { color: var(--c6-blue); }
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress-title { color: var(--c6-blue); }
-/* First example of one size per box: the Roles box's number and label share the name's size (0.98rem). The other boxes keep their sizes until this is approved. */
-body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card.stat-roles .stat-number,
-body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card.stat-roles .stat-label { font-size: 0.98rem; }
+/* One size for the boxes: the number and the label in every dashboard box (My Career Profile, My Job Search and Your Tools) use the name's size, 0.98rem. */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-number,
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-label { font-size: 0.98rem; }
