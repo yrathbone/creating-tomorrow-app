@@ -21,11 +21,12 @@ test("the page order is My career profile, My job search, Your tools, then the w
   assert.ok(profile > 0 && profile < search && search < tools && tools < job && job < general && general < feedback);
 });
 
-test("Your tools holds the next step and five tiles: four tools that are coming, and the LinkedIn review", () => {
+test("Your tools holds five tiles; the next step sits under My job search", () => {
   const tools = html.indexOf('id="tools-card"');
   const job = html.indexOf('class="card span-2 job-card"');
   const block = html.slice(tools, job);
-  assert.match(block, /<section class="next-step" id="next-step"/);
+  assert.match(html.slice(html.indexOf("<h2>My job search</h2>"), tools), /<section class="next-step" id="next-step"/);
+  assert.ok(!block.includes('id="next-step"'), "the next step is no longer inside Your tools");
   assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 5);
   for (const name of ["Discover your fit", "Career matches", "Job tracking", "Job notifications", "Refine my LinkedIn"]) {
     assert.ok(block.includes(`<p class="tool-name">${name}</p>`), name);
