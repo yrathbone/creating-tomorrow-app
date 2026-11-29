@@ -55,7 +55,7 @@ test("the strip shows the whole contact line and the links as small links, and t
 
 test("Save and Cancel sit in the editor's top header, and both have the same size as the resume header's", () => {
   assert.match(html, /<div class="editor-head">\s*<h2>Add to My Career Profile<\/h2>\s*<div class="editor-head-actions">\s*<button type="button" id="editor-save-btn" class="btn-primary">Save<\/button>\s*<button type="button" id="editor-cancel-btn" class="btn-secondary">Cancel<\/button>/);
-  assert.match(css, /body\.chrome-v6\.dashboard-v4 \.mc-identity-actions button,\s*body\.chrome-v6\.dashboard-v4 \.editor-head-actions button \{ min-width: 7\.5rem; min-height: 44px;/);
+  assert.match(css, /body\.chrome-v6\.dashboard-v4 \.mc-identity-actions button,\s*body\.chrome-v6\.dashboard-v4 \.editor-head-actions button \{ min-width: 8\.5rem; min-height: 46px;/);
 });
 
 test("Enter Manually and Upload My Resume are two colours, with the capitals", () => {

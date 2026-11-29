@@ -345,7 +345,7 @@ body.chrome-v6.dashboard-v4 .editor-head-actions { display: flex; gap: 0.6rem; }
 
 /* Save and Cancel are the same size wherever they sit together: the resume header and the editor top header. */
 body.chrome-v6.dashboard-v4 .mc-identity-actions button,
-body.chrome-v6.dashboard-v4 .editor-head-actions button { min-width: 7.5rem; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 0.5rem 1.1rem; font-size: 0.95rem; }
+body.chrome-v6.dashboard-v4 .editor-head-actions button { min-width: 8.5rem; min-height: 46px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 0.55rem 1.2rem; font-size: 1rem; }
 
 /* The strip shows the whole contact line and the links, with nothing cut off. */
 body.chrome-v6.dashboard-v4 #cp-contact { white-space: normal; overflow: visible; text-overflow: clip; }
@@ -362,3 +362,18 @@ body.chrome-v6.dashboard-v4 .profile-link-row select { flex: 0 0 9rem; font: inh
 body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-label { flex: 1 1 8rem; width: auto; min-width: 0; }
 body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-url { flex: 2 1 14rem; width: auto; min-width: 0; }
 body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-remove { flex: 0 0 auto; min-height: 40px; }
+
+/* Manage Your Experience is gold, the same as the other start-here button. */
+body.chrome-v6.dashboard-v4 #upload-resume-btn { background: var(--v4-gold); border-color: var(--v4-gold); color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 #upload-resume-btn:hover { background: var(--v4-gold-deep); border-color: var(--v4-gold-deep); color: var(--v4-ink); }
+
+/* Edit Profile sits at the right end of the strip. The Career Foundation line starts under the avatar, its mascot beside it. */
+body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: minmax(0, 1fr) auto; }
+body.chrome-v6.dashboard-v4 .cp-edit { grid-column: 2; justify-self: end; }
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress { display: flex; align-items: center; gap: 0.4rem; padding: 0 1.2rem 0.6rem; }
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress-body { flex: 1 1 auto; min-width: 0; }
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress.complete .mc-progress-mascot { position: static; display: block; flex: none; width: 22px; height: auto; }
+
+/* Add a link and the preferred resume layout are the same size, one under the other. */
+body.chrome-v6.dashboard-v4 #profile-resume-layout,
+body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; min-height: 46px; box-sizing: border-box; font-size: 0.95rem; border-radius: 8px; }
