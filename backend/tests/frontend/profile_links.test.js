@@ -34,7 +34,7 @@ test("the resume header line is the contact line with each link shown without it
 
 test("the header form offers links with a kind, a name only for Other, an address, and Remove, up to five", () => {
   assert.match(html, /<div id="profile-links-list"><\/div>|<div id="profile-links-list"><\/div>/);
-  assert.match(html, /<button type="button" id="profile-link-add-btn" class="btn-secondary">Add a link<\/button>/);
+  assert.match(html, /<button type="button" id="profile-link-add-btn" class="btn-green">Add a link<\/button>/);
   assert.match(profileJs, /const MAX_PROFILE_LINKS = 5;/);
   assert.match(profileJs, /\["other", "Other"\]/);
   assert.match(profileJs, /label\.hidden = kind\.value !== "other"/);

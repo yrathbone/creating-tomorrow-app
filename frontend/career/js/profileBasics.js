@@ -104,7 +104,7 @@ function addLinkRow(link) {
 
   const remove = document.createElement("button");
   remove.type = "button";
-  remove.className = "btn-secondary profile-link-remove";
+  remove.className = "btn-danger profile-link-remove";
   remove.textContent = "Remove";
   remove.addEventListener("click", () => {
     row.remove();
