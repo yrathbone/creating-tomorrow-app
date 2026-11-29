@@ -43,10 +43,10 @@ test("the Discover card is under the job-search band, not in Your tools, so Cont
   assert.match(css, /body\.chrome-v6\.dashboard-v4 \.activity-card > \.job-card\[hidden\] \{ display: none; \}/);
 });
 
-test("Edit Profile is the site's green with white text, and the Career Foundation label turns green once complete", () => {
-  assert.match(html, /id="edit-profile-btn" class="btn-green cp-edit"/);
+test("Edit Your Profile is blue with white text, and the Career Foundation label turns green once complete", () => {
+  assert.match(html, /id="edit-profile-btn" class="btn-primary cp-edit"/);
   assert.match(css, /--v4-green: #1f7a3f;/);
-  assert.match(css, /body\.chrome-v6\.dashboard-v4 #edit-profile-btn \{ background: var\(--v4-green\); border-color: var\(--v4-green\); color: var\(--v4-on-green\); \}/);
+  assert.match(css, /body\.chrome-v6\.dashboard-v4 #edit-profile-btn \{ background: var\(--c6-blue\); border-color: var\(--c6-blue\); color: var\(--v4-on-blue\);/);
   assert.match(css, /body\.chrome-v6\.dashboard-v4 \.mc-progress\.complete \.mc-progress-sub \{ color: var\(--v4-green\); \}/);
   const added = css.slice(css.indexOf("Edit Profile is green"));
   assert.ok(!/#[0-9a-fA-F]{3,6}\b/.test(added), "the new rules use tokens, not hex");

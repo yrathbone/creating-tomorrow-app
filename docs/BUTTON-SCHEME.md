@@ -6,7 +6,7 @@ One colour per job, so a visitor learns what a button does from its colour. Appr
 |---|---|---|---|
 | **Blue** (solid) | royal blue `#003395` (dashboard `--v4-blue`) | the everyday main action on a screen | Upload my resume, + Add a job, Continue, Save, Add role, Download resume |
 | **Gold** (solid, dark text) | `#FFB000` (the dashboard's own gold is `#FFBC00`) | start here, get going | Learn (hero button), Get started today, Build a general resume, I applied for this job, Check the posting's keywords |
-| **Green** (solid) | `#1F7A3F`, hover `#16602F` | explore and compare, and Edit Profile on the dashboard | Career Tools (hero button, opens the Guide popup), Compare to my Career Profile, Explore these with me, Scan for missing skills, Analyze my resume, Review my profile, Prepare me, Edit Profile |
+| **Green** (solid) | `#1F7A3F`, hover `#16602F` | explore and compare | Career Tools (hero button, opens the Guide popup), Compare to my Career Profile, Explore these with me, Scan for missing skills, Analyze my resume, Review my profile, Prepare me |
 | **Crimson** (solid) | `#C8102E`, hover `#8F0B22` | the one action that builds your document | Build my resume, Generate my resume, Build my elevated resume |
 | **Outline** (blue border, white fill) | cobalt border | secondary or neutral | Cancel, Skip this job, Compare a different job, Make this my default |
 | **Delete** (outline, red text) | `#B93030` | permanent or destructive | Permanently delete everything, the Remove and Delete buttons on cards |
