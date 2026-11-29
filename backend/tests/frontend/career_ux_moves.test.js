@@ -47,6 +47,7 @@ test("Edit Your Profile is blue with white text, and the Career Foundation label
   assert.match(html, /id="edit-profile-btn" class="btn-primary cp-edit"/);
   assert.match(css, /--v4-green: #1f7a3f;/);
   assert.match(css, /body\.chrome-v6\.dashboard-v4 #edit-profile-btn \{ background: var\(--c6-blue\); border-color: var\(--c6-blue\); color: var\(--v4-on-blue\);/);
+  assert.match(css, /body\.chrome-v6\.dashboard-v4 \.cp-edit \{ grid-column: 1; grid-row: 1; justify-self: start; \}/);
   assert.match(css, /body\.chrome-v6\.dashboard-v4 \.mc-progress\.complete \.mc-progress-sub \{ color: var\(--v4-green\); \}/);
   const added = css.slice(css.indexOf("Edit Profile is green"));
   assert.ok(!/#[0-9a-fA-F]{3,6}\b/.test(added), "the new rules use tokens, not hex");
