@@ -18,6 +18,7 @@ import base64
 import hashlib
 import logging
 import re
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 
@@ -1816,17 +1817,88 @@ async def delete_application(
 # --- Career Profile basics (migration 0008): the name/contact line that heads a resume.
 # Ownership comes only from the token: there is no profile or user id in the path or body.
 
+class LinkIn(BaseModel):
+    kind: str
+    url: str
+    label: str | None = None
+
+
 class ProfileIn(BaseModel):
     display_name: str | None = None
     contact_line: str | None = None
+    links: list[LinkIn] | None = None  # None: the saved links stay as they are
 
 
 MAX_DISPLAY_NAME_CHARS = 200
 MAX_CONTACT_LINE_CHARS = 400
+LINK_KINDS = ("linkedin", "github", "website", "other")
+MAX_PROFILE_LINKS = 5
+MAX_LINK_URL_CHARS = 300
+MAX_LINK_LABEL_CHARS = 40
+NOT_A_WEB_ADDRESS = "That link does not look like a web address. Paste the full address."
 
 
 def _profile_basics(profile: CareerProfile) -> dict:
     return {"display_name": profile.display_name, "contact_line": profile.contact_line}
+
+
+def clean_profile_links(items: list[LinkIn]) -> list[dict]:
+    """Checks the links the person typed: a known kind, a web address (https is added when none is given), no duplicates,
+    at most MAX_PROFILE_LINKS. Rows with no address are dropped. Raises 400 with a plain message."""
+    out: list[dict] = []
+    for item in items:
+        kind = (item.kind or "").strip().lower()
+        url = (item.url or "").strip()
+        if not url:
+            continue
+        if kind not in LINK_KINDS:
+            raise HTTPException(status_code=400, detail="Choose LinkedIn, GitHub, Website or Other for each link.")
+        if len(url) > MAX_LINK_URL_CHARS:
+            raise HTTPException(status_code=400, detail=f"A link is too long ({MAX_LINK_URL_CHARS} characters max).")
+        if re.match(r"^[a-z][a-z0-9+.-]*:", url, re.I) and not re.match(r"^https?://", url, re.I):
+            raise HTTPException(status_code=400, detail=NOT_A_WEB_ADDRESS)
+        if not re.match(r"^https?://", url, re.I):
+            url = "https://" + url
+        try:
+            host = urlsplit(url).hostname or ""
+        except ValueError:
+            host = ""
+        if " " in url or "." not in host:
+            raise HTTPException(status_code=400, detail=NOT_A_WEB_ADDRESS)
+        label = None
+        if kind == "other":
+            label = (item.label or "").strip()
+            if not label:
+                raise HTTPException(status_code=400, detail="Name the other link, for example Portfolio.")
+            if len(label) > MAX_LINK_LABEL_CHARS:
+                raise HTTPException(status_code=400, detail=f"The link name is too long ({MAX_LINK_LABEL_CHARS} characters max).")
+        if any(existing["url"] == url for existing in out):
+            continue
+        out.append({"kind": kind, "label": label, "url": url})
+    if len(out) > MAX_PROFILE_LINKS:
+        raise HTTPException(status_code=400, detail=f"Keep up to {MAX_PROFILE_LINKS} links.")
+    return out
+
+
+def _saved_links(db: Session, profile: CareerProfile) -> list[dict] | None:
+    """The saved links, or None before migration 0013 is applied (the name and contact line still load)."""
+    try:
+        return [dict(link) for link in (profile.profile_links or [])]
+    except (OperationalError, ProgrammingError):
+        db.rollback()
+        return None
+
+
+def header_contact(contact_line: str | None, links: list | None) -> str | None:
+    """The one plain-text line a resume header prints: the contact line, then each saved link without its https://.
+    A link already written in the contact line is not repeated."""
+    base = (contact_line or "").strip()
+    parts = [base] if base else []
+    for link in links or []:
+        shown = re.sub(r"^https?://(www\.)?", "", link.get("url") or "", flags=re.I).rstrip("/")
+        if shown and shown.lower() not in base.lower():
+            parts.append(shown)
+    return " | ".join(parts) or None
 
 
 @router.get("/profile")
@@ -1836,7 +1908,9 @@ async def get_profile(
 ):
     profile = get_career_profile_or_404(db, current_user)
     with schema_upgrade_guard(db, "Profile details"):
-        return _profile_basics(profile)
+        out = _profile_basics(profile)
+    out["links"] = _saved_links(db, profile)
+    return out
 
 
 @router.put("/profile")
@@ -1851,6 +1925,7 @@ async def update_profile(
         raise HTTPException(status_code=400, detail=f"Name is too long ({MAX_DISPLAY_NAME_CHARS} characters max).")
     if contact_line and len(contact_line) > MAX_CONTACT_LINE_CHARS:
         raise HTTPException(status_code=400, detail=f"Contact line is too long ({MAX_CONTACT_LINE_CHARS} characters max).")
+    links = clean_profile_links(req.links) if req.links is not None else None
 
     profile = get_career_profile_or_404(db, current_user)
     with schema_upgrade_guard(db, "Profile details"):
@@ -1858,7 +1933,16 @@ async def update_profile(
         profile.contact_line = contact_line
         db.commit()
         db.refresh(profile)
-        return _profile_basics(profile)
+        out = _profile_basics(profile)
+    if links is not None:
+        with schema_upgrade_guard(db, "Profile links", migration="0013"):
+            profile.profile_links = links
+            db.commit()
+            db.refresh(profile)
+        out["links"] = links
+    else:
+        out["links"] = _saved_links(db, profile)
+    return out
 
 
 # --- Preferred resume layout (migration 0009): pick it once, every download menu starts on it.
@@ -2111,6 +2195,7 @@ async def export_career_profile_readable(
     except (OperationalError, ProgrammingError):
         db.rollback()  # resume-header columns need migration 0008: the copy still works without them
         name = contact = None
+    contact = header_contact(contact, _saved_links(db, profile))
     try:
         docx_bytes = build_profile_copy_bytes(data, name, contact)
     except Exception as e:
