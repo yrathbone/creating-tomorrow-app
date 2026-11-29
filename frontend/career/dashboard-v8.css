@@ -12,6 +12,7 @@ body.chrome-v6.dashboard-v4 {
   --v4-green: #1f7a3f;
   --v4-green-deep: #16602f;
   --v4-on-green: #ffffff;
+  --v4-on-blue: #ffffff;
   --c6-gold-hover: #e69f00;
   --c6-gold-footer: #e5a100;
   --c6-crimson: #c8102e;
@@ -334,8 +335,8 @@ body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-car
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-label { font-size: 0.98rem; }
 
 /* Edit Profile is green (the site's green, white text, a darker green on hover), and the Career Foundation label turns green once it is complete. */
-body.chrome-v6.dashboard-v4 #edit-profile-btn { background: var(--v4-green); border-color: var(--v4-green); color: var(--v4-on-green); }
-body.chrome-v6.dashboard-v4 #edit-profile-btn:hover { background: var(--v4-green-deep); border-color: var(--v4-green-deep); color: var(--v4-on-green); }
+body.chrome-v6.dashboard-v4 #edit-profile-btn { background: var(--c6-blue); border-color: var(--c6-blue); color: var(--v4-on-blue); min-height: 48px; padding: 0.6rem 1.3rem; font-size: 1.02rem; }
+body.chrome-v6.dashboard-v4 #edit-profile-btn:hover { background: var(--c6-blue-deep); border-color: var(--c6-blue-deep); color: var(--v4-on-blue); }
 body.chrome-v6.dashboard-v4 .mc-progress.complete .mc-progress-sub { color: var(--v4-green); }
 
 /* The editor: its top header has the title with Save and Cancel on the right. */
@@ -370,10 +371,13 @@ body.chrome-v6.dashboard-v4 #upload-resume-btn:hover { background: var(--v4-gold
 /* Edit Profile sits at the right end of the strip. The Career Foundation line starts under the avatar, its mascot beside it. */
 body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: minmax(0, 1fr) auto; }
 body.chrome-v6.dashboard-v4 .cp-edit { grid-column: 2; justify-self: end; }
-body.chrome-v6.dashboard-v4 .cp-status .mc-progress { display: flex; align-items: center; gap: 0.4rem; padding: 0 1.2rem 0.6rem; }
-body.chrome-v6.dashboard-v4 .cp-status .mc-progress-body { flex: 1 1 auto; min-width: 0; }
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress { display: flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 1.2rem 0.6rem; }
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress-body { flex: 0 1 36rem; min-width: 0; text-align: center; }
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress.complete .mc-progress-mascot { position: static; display: block; flex: none; width: 22px; height: auto; }
 
 /* Add a link and the preferred resume layout are the same size, one under the other. */
 body.chrome-v6.dashboard-v4 #profile-resume-layout,
 body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; min-height: 46px; box-sizing: border-box; font-size: 0.95rem; border-radius: 8px; }
+
+/* The resume header form sits centred under the strip. */
+body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { max-width: 52rem; margin: 0 auto; }
