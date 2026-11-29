@@ -368,13 +368,19 @@ body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-remove { flex: 1 1 1
 body.chrome-v6.dashboard-v4 #upload-resume-btn { background: var(--v4-gold); border-color: var(--v4-gold); color: var(--v4-ink); }
 body.chrome-v6.dashboard-v4 #upload-resume-btn:hover { background: var(--v4-gold-deep); border-color: var(--v4-gold-deep); color: var(--v4-ink); }
 
-/* Edit Your Profile sits at the left of the Career Profile row, ahead of the avatar and name. The Career Foundation line starts under the avatar, its mascot beside it. */
-body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: auto minmax(0, 1fr); }
+/* The Career Profile row runs three columns side by side: Edit Your Profile, the name and details, then the Career Foundation progress. The gaps between them are plain space, with no separator lines. */
+body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: auto minmax(0, 1fr) minmax(0, 15rem); align-items: center; column-gap: 1.5rem; }
 body.chrome-v6.dashboard-v4 .cp-edit { grid-column: 1; grid-row: 1; justify-self: start; }
 body.chrome-v6.dashboard-v4 .cp-id { grid-column: 2; grid-row: 1; }
-body.chrome-v6.dashboard-v4 .cp-status .mc-progress { display: flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 1.2rem 0.6rem; }
-body.chrome-v6.dashboard-v4 .cp-status .mc-progress-body { flex: 0 1 36rem; min-width: 0; text-align: center; }
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: flex-start; gap: 0.4rem; padding: 0; min-width: 0; }
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress-body { flex: 1 1 auto; min-width: 0; text-align: left; }
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress.complete .mc-progress-mascot { position: static; display: block; flex: none; width: 22px; height: auto; }
+
+/* On a narrower screen the progress drops to its own full-width line under the name. */
+@media (max-width: 800px) {
+  body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: auto minmax(0, 1fr); row-gap: 0.7rem; }
+  body.chrome-v6.dashboard-v4 .cp-status .mc-progress { grid-column: 1 / -1; grid-row: 2; }
+}
 
 /* Add a link and the preferred resume layout are the same size, one under the other. */
 body.chrome-v6.dashboard-v4 #profile-resume-layout,

@@ -41,15 +41,15 @@ test("the header form offers links with a kind, a name only for Other, an addres
   assert.match(profileJs, /filter\(\(link\) => link\.url\.trim\(\)\)/);
 });
 
-test("the strip shows the whole contact line and the links as small links, and the progress status sits on its own line", () => {
+test("the strip shows the whole contact line and the links as small links, and the progress sits in the strip row beside the name", () => {
   assert.match(html, /<span class="cp-links" id="cp-links" hidden><\/span>/);
   assert.match(css, /body\.chrome-v6\.dashboard-v4 #cp-contact \{ white-space: normal; overflow: visible;/);
   const row = html.indexOf('class="cp-row"');
+  const name = html.indexOf('id="cp-name"');
   const progress = html.indexOf('id="career-progress"');
   const form = html.indexOf('id="profile-basics-form"');
-  assert.ok(row > 0 && progress > row && form > progress, "the progress block is after the strip row and before the header form");
-  const rowEnd = html.indexOf("</div>", html.indexOf('id="edit-profile-btn"'));
-  assert.ok(rowEnd < progress, "the progress block is outside the strip row");
+  assert.ok(row > 0 && name > row && progress > name && form > progress, "the progress block sits in the strip row, after the name, and before the header form");
+  assert.match(css, /body\.chrome-v6\.dashboard-v4 \.cp-status \.mc-progress \{ grid-column: 3; grid-row: 1;/);
   assert.match(read("career", "js", "dashboardVisuals.js"), /document\.getElementById\("cp-links"\)/);
 });
 
