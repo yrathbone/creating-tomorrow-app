@@ -68,7 +68,7 @@ body.chrome-v6.dashboard-v4 .nav-wordmark, body.chrome-v6.dashboard-v4 .nav-word
 body.chrome-v6.dashboard-v4 .next-step { background: #ffffff; background-image: none; box-shadow: none; border-bottom: 1px solid var(--v4-line-soft); }
 body.chrome-v6.dashboard-v4 .next-step p#next-step-text { font-size: 0.84rem; line-height: 1.4; }
 
-/* ---------- the band sits inside the My Job Search card, so its button starts on the same edge as the Showcase Your Experience button above ---------- */
+/* ---------- the band sits inside the My Job Search card, so its button starts on the same edge as the Showcase Experience button above ---------- */
 body.chrome-v6.dashboard-v4 .next-step { padding-left: 0; padding-right: 0; }
 
 /* ---------- the next-step band can carry a second button (Continue comparison beside Open my applications) ---------- */
@@ -369,17 +369,30 @@ body.chrome-v6.dashboard-v4 #upload-resume-btn { background: var(--v4-gold); bor
 body.chrome-v6.dashboard-v4 #upload-resume-btn:hover { background: var(--v4-gold-deep); border-color: var(--v4-gold-deep); color: var(--v4-ink); }
 
 /* The Career Profile row runs three columns side by side: Edit Your Profile, the name and details, then the Career Foundation progress. The gaps between them are plain space, with no separator lines. */
-body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: auto minmax(0, 1fr) minmax(0, 15rem); align-items: center; column-gap: 1.5rem; }
+body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: 206px minmax(0, 1fr) minmax(0, 15rem); align-items: center; column-gap: 1.5rem; padding-left: 1.75rem; }
 body.chrome-v6.dashboard-v4 .cp-edit { grid-column: 1; grid-row: 1; justify-self: start; }
 body.chrome-v6.dashboard-v4 .cp-id { grid-column: 2; grid-row: 1; }
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: flex-start; gap: 0.4rem; padding: 0; min-width: 0; }
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress-body { flex: 1 1 auto; min-width: 0; text-align: left; }
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress.complete .mc-progress-mascot { position: static; display: block; flex: none; width: 22px; height: auto; }
 
-/* On a narrower screen the progress drops to its own full-width line under the name. */
+/* Four buttons share one width and one left edge, between the two guide lines: Edit Your Profile, Manage Your Experience, Showcase Experience and Continue Your Application. Their left edge is the hero's text edge. */
+body.chrome-v6.dashboard-v4 #edit-profile-btn,
+body.chrome-v6.dashboard-v4 #upload-resume-btn,
+body.chrome-v6.dashboard-v4 #showcase-open-btn,
+body.chrome-v6.dashboard-v4 #next-step-btn { width: 206px; box-sizing: border-box; white-space: nowrap; padding-left: 0.75rem; padding-right: 0.75rem; }
+body.chrome-v6.dashboard-v4 #upload-resume-btn,
+body.chrome-v6.dashboard-v4 #showcase-open-btn,
+body.chrome-v6.dashboard-v4 #next-step-btn { font-size: 0.9rem; }
+body.chrome-v6.dashboard-v4 #showcase-open-btn,
+body.chrome-v6.dashboard-v4 #next-step-btn { margin-left: 0.45rem; }
+
+/* On a narrower screen the strip stacks: Edit Your Profile, then the name and details, then the progress, each on its own line. */
 @media (max-width: 800px) {
-  body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: auto minmax(0, 1fr); row-gap: 0.7rem; }
-  body.chrome-v6.dashboard-v4 .cp-status .mc-progress { grid-column: 1 / -1; grid-row: 2; }
+  body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: minmax(0, 1fr); row-gap: 0.7rem; padding-left: 1.2rem; }
+  body.chrome-v6.dashboard-v4 .cp-edit { grid-column: 1; grid-row: 1; width: auto; }
+  body.chrome-v6.dashboard-v4 .cp-id { grid-column: 1; grid-row: 2; }
+  body.chrome-v6.dashboard-v4 .cp-status .mc-progress { grid-column: 1; grid-row: 3; }
 }
 
 /* Add a link and the preferred resume layout are the same size, one under the other. */
