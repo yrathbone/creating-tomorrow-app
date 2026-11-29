@@ -41,6 +41,17 @@ function headerContactText(basics) {
   return parts.join(" | ") || null;
 }
 
+// The contact line is saved as one string ("City | Phone | Email"); the form shows it as three inputs. Anything after the
+// second bar stays with the email, so a longer line comes back unchanged.
+function splitContactLine(text) {
+  const parts = String(text || "").split("|").map((p) => p.trim());
+  return { city: parts[0] || "", phone: parts[1] || "", email: parts.slice(2).join(" | ") };
+}
+
+function joinContactLine(city, phone, email) {
+  return [city, phone, email].map((p) => (p || "").trim()).filter(Boolean).join(" | ") || null;
+}
+
 // Fills an input only when it is empty, so anything the person already typed is kept.
 function prefillResumeHeader(nameInput, contactInput) {
   if (nameInput && !nameInput.value.trim() && profileBasics.display_name) nameInput.value = profileBasics.display_name;
@@ -52,9 +63,14 @@ function prefillResumeHeader(nameInput, contactInput) {
 function renderProfileBasicsForm() {
   if (typeof document === "undefined") return;
   const name = document.getElementById("profile-display-name");
-  const contact = document.getElementById("profile-contact-line");
   if (name) name.value = profileBasics.display_name || "";
-  if (contact) contact.value = profileBasics.contact_line || "";
+  const parts = splitContactLine(profileBasics.contact_line);
+  const city = document.getElementById("profile-city");
+  const phone = document.getElementById("profile-phone");
+  const email = document.getElementById("profile-email");
+  if (city) city.value = parts.city;
+  if (phone) phone.value = parts.phone;
+  if (email) email.value = parts.email;
   const field = document.getElementById("profile-links-field");
   if (field) field.hidden = profileBasics.links === null;
   renderLinkRows(profileBasics.links || []);
@@ -177,7 +193,11 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
     const linksField = document.getElementById("profile-links-field");
     const result = await saveProfileBasics(
       document.getElementById("profile-display-name").value,
-      document.getElementById("profile-contact-line").value,
+      joinContactLine(
+        document.getElementById("profile-city").value,
+        document.getElementById("profile-phone").value,
+        document.getElementById("profile-email").value
+      ),
       linksField && !linksField.hidden ? readLinkRows() : null
     );
     // the preferred resume layout rides along with the header form

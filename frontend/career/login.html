@@ -353,9 +353,15 @@
             <h3>Your Resume Header</h3>
             <p class="hint">Save It Once.</p>
           </div>
-          <div class="mc-identity-fields">
+          <div class="mc-identity-section mc-identity-name">
             <label class="field"><span>Your name</span><input type="text" id="profile-display-name" maxlength="200" placeholder="As it should appear on a resume" /></label>
-            <label class="field"><span>Contact line</span><input type="text" id="profile-contact-line" maxlength="400" placeholder="City, ST | Phone | Email" /></label>
+          </div>
+          <div class="mc-identity-section mc-identity-contact">
+            <label class="field"><span>City</span><input type="text" id="profile-city" maxlength="100" placeholder="City, ST" /></label>
+            <label class="field"><span>Phone</span><input type="text" id="profile-phone" maxlength="40" placeholder="Phone number" /></label>
+            <label class="field"><span>Email</span><input type="text" id="profile-email" maxlength="200" placeholder="Email address" /></label>
+          </div>
+          <div class="mc-identity-section mc-identity-links">
             <div class="field profile-links-field" id="profile-links-field">
               <span class="profile-links-label">Links: LinkedIn, GitHub, your website</span>
               <div id="profile-links-list"></div>
@@ -521,18 +527,7 @@
             </div>
 
             <div id="general-resume-form" hidden>
-              <label class="field"><span>Your name</span><input type="text" id="general-resume-name" required /></label>
-              <label class="field"><span>Contact line</span><input type="text" id="general-resume-contact" placeholder="City, ST | Phone | Email | LinkedIn" required /></label>
-              <label class="field resume-layout-field">
-                <span>Resume layout</span>
-                <select id="general-build-layout" data-resume-layout>
-                  <option value="classic">Classic: centered, shaded headings</option>
-                  <option value="modern">Modern: clean, left-aligned, navy accents</option>
-                  <option value="traditional">Traditional: serif, conservative</option>
-                </select>
-              </label>
-              <button type="button" class="btn-secondary resume-layout-default" data-layout-default="general-build-layout" data-layout-msg="general-build-layout-msg">Make this my default</button>
-              <span class="hint resume-layout-msg" id="general-build-layout-msg" role="status" hidden></span>
+              <p class="hint">Uses the name, contact details and layout saved in Your Resume Header.</p>
               <button type="button" id="general-resume-build-btn" class="btn-crimson">Build my resume</button>
               <button type="button" id="general-resume-cancel-btn" class="btn-secondary">Cancel</button>
               <div id="general-resume-error" class="error" role="alert" hidden></div>

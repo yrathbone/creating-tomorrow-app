@@ -12,11 +12,11 @@ const CAREER = path.join(__dirname, "..", "..", "..", "frontend", "career");
 const read = (...p) => fs.readFileSync(path.join(CAREER, ...p), "utf8");
 
 const IDS = ["general-resume-empty", "general-resume-form", "general-resume-loading", "general-resume-done", "general-resume-card",
-  "general-resume-hero-btn-2", "general-resume-start-btn", "general-resume-cancel-btn", "general-resume-build-btn", "general-resume-name", "general-resume-contact",
-  "general-resume-error", "general-resume-download-btn", "general-resume-template", "general-resume-again-btn", "general-build-layout", "general-download-msg",
+  "general-resume-hero-btn-2", "general-resume-start-btn", "general-resume-cancel-btn", "general-resume-build-btn",
+  "general-resume-error", "general-resume-download-btn", "general-resume-template", "general-resume-again-btn", "general-download-msg",
   "general-resume-status", "general-resume-heading"];
 
-function world({ buildFails = false } = {}) {
+function world({ buildFails = false, noName = false } = {}) {
   const log = { focus: [], status: [], alerts: [], saved: [] };
   const els = {};
   const handlers = {};
@@ -32,8 +32,6 @@ function world({ buildFails = false } = {}) {
   els["general-resume-error"].hidden = true;
   els["general-download-msg"].hidden = true;
   els["general-resume-template"].value = "classic";
-  els["general-resume-name"].value = "María José Peña-Núñez";
-  els["general-resume-contact"].value = "Naperville, IL";
   let statusText = "";
   Object.defineProperty(els["general-resume-status"], "textContent", { get: () => statusText, set: (v) => { statusText = v; log.status.push(v); } });
   let builds = 0;
@@ -41,7 +39,9 @@ function world({ buildFails = false } = {}) {
     document: { getElementById: (id) => els[id] || null, createElement: () => ({ click() { log.saved.push(this.download); }, remove() {} }), body: { appendChild() {} } },
     URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
     alert: (m) => log.alerts.push(m),
-    prefillResumeHeader() {}, confirmHeaderDetails: () => true, startProcessingState() {}, stopProcessingState() {}, carryLayoutChoice() {},
+    profileBasics: { display_name: noName ? "" : "María José Peña-Núñez", contact_line: "Naperville, IL", links: [] },
+    headerContactText: (basics) => basics.contact_line,
+    confirmHeaderDetails: () => true, startProcessingState() {}, stopProcessingState() {},
     formatErrorDetail: (detail, fallback) => (typeof detail === "string" && detail ? detail : fallback),
     authedFetch: async (url) => {
       if (/build-general-resume/.test(url)) {
@@ -87,12 +87,12 @@ test("the screen-reader-only class and the heading focus ring are in the dashboa
 });
 
 // ---- focus -----------------------------------------------------------------------------------------------------------------
-test("a keyboard press on Build a general resume puts focus in the name field; a mouse tap, a touch tap or the next-step shortcut does not", async () => {
+test("a keyboard press on Build a general resume puts focus on Build my resume; a mouse tap, a touch tap or the next-step shortcut does not", async () => {
   const pressedFromKeyboard = { currentTarget: { matches: (selector) => selector === ":focus-visible" } };
   const notFromKeyboard = { detail: 1, currentTarget: { matches: () => false } }; // mouse or touch tap, or a script's click()
   const keyboard = world();
   await keyboard.els["general-resume-start-btn"].fire("click", pressedFromKeyboard);
-  assert.deepStrictEqual(focused(keyboard), ["general-resume-name"]);
+  assert.deepStrictEqual(focused(keyboard), ["general-resume-build-btn"]);
   const other = world();
   await other.els["general-resume-start-btn"].fire("click", notFromKeyboard);
   await other.els["general-resume-start-btn"].fire("click", notFromKeyboard);
@@ -118,25 +118,21 @@ test("a failed build: the error is shown, focus returns to the Build button, and
   assert.strictEqual(w.els["general-resume-error"].hidden, false);
   assert.match(w.els["general-resume-error"].textContent, /couldn['’]t build your resume/);
   assert.strictEqual(w.els["general-resume-form"].hidden, false); // what the person typed is still there
-  assert.strictEqual(w.els["general-resume-name"].value, "María José Peña-Núñez");
   assert.deepStrictEqual(w.log.status, [""]);
 });
 
-test("a missing name leaves focus exactly where it was and shows the message", async () => {
-  const w = world();
-  w.els["general-resume-name"].value = "";
+test("a missing name in Your Resume Header leaves focus exactly where it was and shows the message", async () => {
+  const w = world({ noName: true });
   await w.els["general-resume-build-btn"].fire("click");
   assert.deepStrictEqual(focused(w), []);
   assert.strictEqual(w.els["general-resume-error"].hidden, false);
-  assert.match(w.els["general-resume-error"].textContent, /name and a contact line/);
+  assert.match(w.els["general-resume-error"].textContent, /Your Resume Header first/);
 });
 
 test("later builds announce again: the region is emptied when a build starts and on Build again", async () => {
   const w = world();
   await w.els["general-resume-build-btn"].fire("click");
-  await w.els["general-resume-again-btn"].fire("click"); // Build again clears the typed name and contact line
-  w.els["general-resume-name"].value = "María José Peña-Núñez";
-  w.els["general-resume-contact"].value = "Naperville, IL";
+  await w.els["general-resume-again-btn"].fire("click"); // Build again returns to the start
   await w.els["general-resume-build-btn"].fire("click");
   assert.deepStrictEqual(w.log.status, ["", "Your general resume is ready.", "", "", "Your general resume is ready."]);
   assert.strictEqual(w.builds(), 2);
