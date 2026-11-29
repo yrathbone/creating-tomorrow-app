@@ -602,7 +602,7 @@ document.getElementById("tools-card").addEventListener("click", (e) => {
   const target = document.getElementById(link.dataset.toolTarget);
   // The Discover card stays hidden until its tile opens it.
   const card = target && target.closest(".job-card");
-  if (card) card.hidden = false;
+  if (card) { card.hidden = false; card.scrollIntoView({ behavior: "smooth", block: "start" }); }
   if (target && !target.hidden) target.click();
 });
 

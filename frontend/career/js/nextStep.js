@@ -34,7 +34,7 @@ function pickNextStep(f) {
   if (!f.roles) {
     return { key: "add-role", title: "Add your most recent role",
       text: "Upload your resume, or add a role by hand.",
-      button: "Manage Experience", targets: ["#upload-resume-btn"] };
+      button: "Manage Your Experience", targets: ["#upload-resume-btn"] };
   }
   if (!f.skills) {
     return { key: "add-skills", title: "Add your skills",
@@ -137,10 +137,13 @@ function runNextStep(step) {
     const el = document.querySelector(selector);
     if (!el || el.hidden) continue;
     // a tile toggles its list, so don't close one that is already open
+    // the Discover card opens under the band, the way Showcase opens under its button: reveal it before the click so the comparison shows
+    const card = el.closest ? el.closest(".job-card") : null;
+    if (card) card.hidden = false;
     if (!(el.classList && el.classList.contains("active"))) el.click();
     const panelKey = el.dataset && el.dataset.panel;
     const panel = panelKey ? document.getElementById("panel-" + panelKey) : null;
-    (panel && !panel.hidden ? panel : el).scrollIntoView({ behavior: "smooth", block: "center" });
+    (panel && !panel.hidden ? panel : card || el).scrollIntoView({ behavior: "smooth", block: card ? "start" : "center" });
     return;
   }
 }
