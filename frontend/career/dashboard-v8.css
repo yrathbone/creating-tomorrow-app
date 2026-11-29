@@ -399,20 +399,22 @@ body.chrome-v6.dashboard-v4 #next-step-btn { margin-left: 0.45rem; }
 body.chrome-v6.dashboard-v4 #profile-resume-layout,
 body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; min-height: 46px; box-sizing: border-box; font-size: 0.95rem; border-radius: 8px; }
 
-/* The resume header form sits right under Edit Your Profile, on the same left edge. The heading starts the left column, and the name, then city, phone and email, sit directly under it. Links and the preferred layout stay on the right. Save and Cancel sit under them, on the lane edge. */
+/* The resume header form sits right under Edit Your Profile, on the same left edge. The heading starts the left column, and the name, then city, phone and email, sit directly under it. The links sit beside them, in their own column, and the preferred layout stays on the right. Save and Cancel sit under them, on the lane edge. */
 body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { max-width: none; margin: 0; padding-left: 1.75rem; display: grid; grid-template-columns: 250px minmax(0, 1fr) 230px; gap: 0.6rem 1.4rem; align-items: start; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-section { display: grid; gap: 0.5rem; align-content: start; min-width: 0; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-text { grid-column: 1; grid-row: 1; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-name { grid-column: 1; grid-row: 2; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-contact { grid-column: 1; grid-row: 3; }
-body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { grid-column: 3; grid-row: 1 / span 3; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { grid-column: 2; grid-row: 2 / span 2; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 3; grid-row: 3; align-self: end; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1 / -1; }
 @media (max-width: 800px) {
   body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { grid-template-columns: minmax(0, 1fr); }
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-text,
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-name,
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-contact,
-  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { grid-column: 1; grid-row: auto; }
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links,
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 1; grid-row: auto; }
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1; }
 }
 
