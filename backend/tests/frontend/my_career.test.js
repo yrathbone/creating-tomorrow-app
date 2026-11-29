@@ -64,7 +64,7 @@ test("the dashboard keeps every existing tile, id and card and adds Languages, t
   assert.match(html, /class="nav-active">My Career<\/a>/);
   for (const id of ["career-stat-row", "snapshot-panels", "panel-roles", "panel-education", "panel-certifications", "panel-skills", "panel-languages",
                     "experience-detail-list", "education-detail-list", "certification-detail-list", "skill-detail-list", "export-profile-btn",
-                    "profile-basics-form", "profile-display-name", "profile-contact-line", "language-form", "language-detail-list",
+                    "profile-basics-form", "profile-display-name", "profile-city", "profile-phone", "profile-email", "language-form", "language-detail-list",
                     "career-progress", "career-progress-bar", "career-progress-sub",
                     "career-profile-status", "cp-name", "cp-contact", "cp-evidence", "edit-profile-btn", "profile-basics-cancel-btn",
                     // hero actions, cards and flows the scripts rely on

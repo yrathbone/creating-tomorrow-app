@@ -37,11 +37,10 @@ function startGeneralResumeFlow(event) {
   document.getElementById("general-resume-card").scrollIntoView({ behavior: "smooth", block: "start" });
   hideAllGeneralResumeStates();
   generalResumeForm.hidden = false;
-  prefillResumeHeader(document.getElementById("general-resume-name"), document.getElementById("general-resume-contact"));
   // Only when the button was pressed from the keyboard (it shows a keyboard focus ring, :focus-visible). A mouse or touch tap, or the
   // "next step" shortcut clicking this button for the person, must not pop up an on-screen keyboard.
   const button = event && event.currentTarget;
-  if (button && typeof button.matches === "function" && button.matches(":focus-visible")) focusGeneralResume(document.getElementById("general-resume-name"));
+  if (button && typeof button.matches === "function" && button.matches(":focus-visible")) focusGeneralResume(document.getElementById("general-resume-build-btn"));
 }
 
 document.getElementById("general-resume-hero-btn-2").addEventListener("click", startGeneralResumeFlow);
@@ -57,10 +56,11 @@ document.getElementById("general-resume-build-btn").addEventListener("click", as
   const errorEl = document.getElementById("general-resume-error");
   errorEl.hidden = true;
 
-  const name = document.getElementById("general-resume-name").value.trim();
-  const contact = document.getElementById("general-resume-contact").value.trim();
+  // The name and contact details come from Your Resume Header, the one saved place for them.
+  const name = (profileBasics.display_name || "").trim();
+  const contact = (headerContactText(profileBasics) || "").trim();
   if (!name || !contact) {
-    errorEl.textContent = "Please fill in both your name and a contact line.";
+    errorEl.textContent = "Please save your name and contact details in Your Resume Header first.";
     errorEl.hidden = false;
     return;
   }
@@ -92,7 +92,6 @@ document.getElementById("general-resume-build-btn").addEventListener("click", as
     stopProcessingState(generalResumeLoading);
     hideAllGeneralResumeStates();
     generalResumeDone.hidden = false;
-    carryLayoutChoice("general-build-layout", "general-resume-template");
     if (typeof loadResumeVersions === "function") loadResumeVersions();
     announceGeneralResume("Your general resume is ready.");
     focusGeneralResume(generalResumeHeading);
@@ -135,8 +134,6 @@ document.getElementById("general-resume-download-btn").addEventListener("click",
 
 document.getElementById("general-resume-again-btn").addEventListener("click", () => {
   generalResumeState.resumeData = null;
-  document.getElementById("general-resume-name").value = "";
-  document.getElementById("general-resume-contact").value = "";
   hideAllGeneralResumeStates();
   generalResumeEmpty.hidden = false;
   announceGeneralResume("");

@@ -399,8 +399,14 @@ body.chrome-v6.dashboard-v4 #next-step-btn { margin-left: 0.45rem; }
 body.chrome-v6.dashboard-v4 #profile-resume-layout,
 body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; min-height: 46px; box-sizing: border-box; font-size: 0.95rem; border-radius: 8px; }
 
-/* The resume header form sits centred under the strip. */
-body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { max-width: 52rem; margin: 0 auto; }
+/* The resume header form sits right under Edit Your Profile, on the same left edge. The heading takes the lane; three sections follow it: name, then city, phone and email, then links with the preferred layout. Save and Cancel sit under them, on the lane edge. */
+body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { max-width: none; margin: 0; padding-left: 1.75rem; display: grid; grid-template-columns: 206px repeat(3, minmax(0, 1fr)); gap: 0.6rem 1.4rem; align-items: start; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-section { display: grid; gap: 0.5rem; align-content: start; min-width: 0; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1 / -1; }
+@media (max-width: 800px) {
+  body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { grid-template-columns: minmax(0, 1fr); }
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1; }
+}
 
 /* Save and Cancel sit level: the secondary button's own top margin is cleared, so the two line up. */
 body.chrome-v6.dashboard-v4 .mc-identity-actions button, body.chrome-v6.dashboard-v4 .editor-head-actions button { margin: 0; }

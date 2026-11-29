@@ -60,8 +60,8 @@ test("very long names and roles are cut to a sensible length and never end in a 
 // ---- the general resume button -------------------------------------------------------------------------------------------
 function generalWorld({ server } = {}) {
   const ids = ["general-resume-empty", "general-resume-form", "general-resume-loading", "general-resume-done", "general-resume-card",
-    "general-resume-hero-btn-2", "general-resume-start-btn", "general-resume-cancel-btn", "general-resume-build-btn", "general-resume-name", "general-resume-contact",
-    "general-resume-error", "general-resume-download-btn", "general-resume-template", "general-resume-again-btn", "general-build-layout", "general-download-msg"];
+    "general-resume-hero-btn-2", "general-resume-start-btn", "general-resume-cancel-btn", "general-resume-build-btn",
+    "general-resume-error", "general-resume-download-btn", "general-resume-template", "general-resume-again-btn", "general-download-msg"];
   const els = Object.fromEntries(ids.map((id) => [id, element()]));
   els["general-download-msg"].hidden = true;
   els["general-resume-template"].value = "classic";
@@ -104,16 +104,12 @@ test("a failed download shows the server's words inline, keeps everything, and c
   let fail = true;
   const w = generalWorld({ server: async () => (fail ? { ok: false, status: 503, json: async () => ({ detail: "The document service is busy. Please try again." }) } : { ok: true, blob: async () => ({}) }) });
   w.state.resumeData = { name: "Casey Rowan", summary: "kept" };
-  w.els["general-resume-name"].value = "Casey Rowan";
-  w.els["general-resume-contact"].value = "Naperville, IL";
   await w.els["general-resume-download-btn"].fire("click");
   assert.strictEqual(w.els["general-download-msg"].textContent, "The document service is busy. Please try again.");
   assert.strictEqual(w.els["general-download-msg"].hidden, false);
   assert.deepStrictEqual(w.log.alerts, []);
   assert.strictEqual(w.els["general-resume-download-btn"].disabled, false);
   assert.strictEqual(w.state.resumeData.summary, "kept");
-  assert.strictEqual(w.els["general-resume-name"].value, "Casey Rowan");
-  assert.strictEqual(w.els["general-resume-contact"].value, "Naperville, IL");
   fail = false;
   await w.els["general-resume-download-btn"].fire("click");
   assert.deepStrictEqual(w.log.saved, ["Casey_Rowan_Resume.docx"]);

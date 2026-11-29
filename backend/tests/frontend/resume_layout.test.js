@@ -74,7 +74,7 @@ test("a wrong name is never sent as-is, and a failed save keeps the old choice a
 test("every dashboard layout menu starts on the saved choice and has a way to change it", () => {
   const html = read("login.html");
   const selects = [...html.matchAll(/<select id="([^"]+)" data-resume-layout>/g)].map((m) => m[1]);
-  assert.deepStrictEqual(selects.sort(), ["general-build-layout", "general-resume-template", "job-build-layout", "job-resume-template", "profile-resume-layout"]);
+  assert.deepStrictEqual(selects.sort(), ["general-resume-template", "job-build-layout", "job-resume-template", "profile-resume-layout"]);
   for (const [select, msg] of [["job-resume-template", "job-layout-msg"], ["general-resume-template", "general-layout-msg"]]) {
     assert.ok(html.includes(`data-layout-default="${select}" data-layout-msg="${msg}"`), `${select}: Make this my default button`);
     assert.ok(html.includes(`id="${msg}"`));
@@ -89,9 +89,10 @@ test("every dashboard layout menu starts on the saved choice and has a way to ch
 
 // ---- the choice is offered where people actually are (build screens and Resumes Built cards) ----
 
-test("both build screens offer a layout menu and 'Make this my default' before the Build button", () => {
+test("the job build screen offers a layout menu and 'Make this my default' before the Build button", () => {
   const html = read("login.html");
-  for (const [prefix, buildBtn] of [["job", "job-build-btn"], ["general", "general-resume-build-btn"]]) {
+  assert.ok(!html.includes('id="general-build-layout"'), "the general build screen takes its layout from Your Resume Header");
+  for (const [prefix, buildBtn] of [["job", "job-build-btn"]]) {
     const select = html.indexOf(`id="${prefix}-build-layout"`);
     const button = html.indexOf(`data-layout-default="${prefix}-build-layout"`);
     const build = html.indexOf(`id="${buildBtn}"`);
@@ -120,7 +121,7 @@ test("the layout chosen on a build screen is the one the download screen starts 
   sandbox.carryLayoutChoice("missing", "to"); // quietly does nothing
   assert.strictEqual(els.to.value, "modern");
   assert.match(read("js", "jobMatch.js"), /carryLayoutChoice\("job-build-layout", "job-resume-template"\)/);
-  assert.match(read("js", "generalResume.js"), /carryLayoutChoice\("general-build-layout", "general-resume-template"\)/);
+  assert.doesNotMatch(read("js", "generalResume.js"), /general-build-layout/);
 });
 
 test("each Resumes Built card can set its menu's layout as the default, and shows when it already is", () => {
