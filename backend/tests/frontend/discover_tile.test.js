@@ -10,14 +10,14 @@ const html = read("career", "login.html");
 const loginJs = read("career", "login.js");
 const css = read("career", "dashboard-v8.css");
 
-test("the Discover card starts hidden, with a Close button, and sits right after Your tools", () => {
+test("the Discover card starts hidden, with a Close button, and sits right under the job search band", () => {
   assert.match(html, /<div class="card span-2 job-card" id="job-card" hidden>/);
   assert.match(html, /<button type="button" id="job-close-btn" class="btn-secondary job-close">Close<\/button>/);
-  assert.ok(html.indexOf('id="tools-card"') < html.indexOf('id="job-card"') && html.indexOf('id="job-card"') < html.indexOf('class="card span-2 opportunities-card"'));
+  assert.ok(html.indexOf('id="next-step"') < html.indexOf('id="job-card"') && html.indexOf('id="job-card"') < html.indexOf('id="activity-panels"'), "the Discover card opens right under the job search band");
 });
 
 test("the Discover tile's button opens the card before pressing the real button, and Close hides it again", () => {
-  assert.match(loginJs, /const card = target && target\.closest\("\.job-card"\);\s*if \(card\) card\.hidden = false;/);
+  assert.match(loginJs, /const card = target && target\.closest\("\.job-card"\);\s*if \(card\) \{ card\.hidden = false;/);
   assert.match(loginJs, /getElementById\("job-close-btn"\)\.addEventListener\("click", \(\) => \{ document\.getElementById\("job-card"\)\.hidden = true; \}\)/);
   assert.match(html, /data-tool-target="job-target-add-btn">\+ Add a job<\/button>/);
   assert.match(css, /\.job-card\[hidden\] \{ display: none; \}/);

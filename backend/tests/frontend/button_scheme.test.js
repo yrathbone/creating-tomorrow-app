@@ -11,7 +11,7 @@ const FRONTEND = path.join(__dirname, "..", "..", "..", "frontend");
 const read = (...p) => fs.readFileSync(path.join(FRONTEND, ...p), "utf8");
 
 const GREEN = {
-  "career/login.html": ["job-compare-btn", "job-start-interview-btn", "skill-scan-btn", "resume-upload-btn"],
+  "career/login.html": ["job-compare-btn", "job-start-interview-btn", "skill-scan-btn", "resume-upload-btn", "edit-profile-btn"],
   "elevate.html": ["upload-btn"],
   "tool.html": ["analyze-btn"],
   "prepare.html": ["prepare-btn"],

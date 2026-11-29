@@ -9,6 +9,9 @@ body.chrome-v6.dashboard-v4 {
   --c6-blue: #003395;
   --c6-blue-deep: #002a7a;
   --c6-gold: #ffb000;
+  --v4-green: #1f7a3f;
+  --v4-green-deep: #16602f;
+  --v4-on-green: #ffffff;
   --c6-gold-hover: #e69f00;
   --c6-gold-footer: #e5a100;
   --c6-crimson: #c8102e;
@@ -285,6 +288,7 @@ body.chrome-v6.dashboard-v4 .tools-card .soon { font-size: 0.8rem; color: var(--
 /* Discover your fit: the card stays hidden until its tile opens it, then takes the full row with no divider. */
 body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card { grid-column: 1 / -1; }
 body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .activity-card > .job-card[hidden] { display: none; }
 body.chrome-v6.dashboard-v4 .job-card .job-close { margin-left: auto; }
 @media (min-width: 1000px) {
   body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card { border-right: 0; }
@@ -296,12 +300,12 @@ body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .resume-card[hidden]
 body.chrome-v6.dashboard-v4 .resume-card .general-close { margin-left: auto; }
 
 /* Discover and Showcase forms open inside their own area, right beneath the tile or button: no card of their own. */
-body.chrome-v6.dashboard-v4 .tools-card .job-card,
+body.chrome-v6.dashboard-v4 .activity-card .job-card,
 body.chrome-v6.dashboard-v4 .profile-card .resume-card {
   border: 0; border-top: 1px solid var(--v4-line-soft); border-radius: 0; box-shadow: none; background: transparent; background-image: none;
   padding: 1rem 0 0; margin: 0.8rem 0 0; grid-column: auto;
 }
-body.chrome-v6.dashboard-v4 .tools-card .job-card .dashboard-card-header,
+body.chrome-v6.dashboard-v4 .activity-card .job-card .dashboard-card-header,
 body.chrome-v6.dashboard-v4 .profile-card .resume-card .dashboard-card-header { padding: 0; }
 
 /* Your tools tiles: the same look as the stat tiles above, with the title only. */
@@ -328,3 +332,8 @@ body.chrome-v6.dashboard-v4 .cp-status .mc-progress-title { color: var(--c6-blue
 /* One size for the boxes: the number and the label in every dashboard box (My Career Profile, My Job Search and Your Tools) use the name's size, 0.98rem. */
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-number,
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-label { font-size: 0.98rem; }
+
+/* Edit Profile is green (the site's green, white text, a darker green on hover), and the Career Foundation label turns green once it is complete. */
+body.chrome-v6.dashboard-v4 #edit-profile-btn { background: var(--v4-green); border-color: var(--v4-green); color: var(--v4-on-green); }
+body.chrome-v6.dashboard-v4 #edit-profile-btn:hover { background: var(--v4-green-deep); border-color: var(--v4-green-deep); color: var(--v4-on-green); }
+body.chrome-v6.dashboard-v4 .mc-progress.complete .mc-progress-sub { color: var(--v4-green); }

@@ -15,7 +15,7 @@ test("there is no separate Import from LinkedIn control, and no dangling handler
   assert.ok(!/>Import from LinkedIn</.test(html));
 });
 
-test("the hero is just one button: Manage Experience", () => {
+test("the hero is just one button: Manage Your Experience", () => {
   const hero = html.slice(html.indexOf('class="dashboard-hero"'), html.indexOf('class="dh-mascot"'));
   for (const id of ["upload-resume-btn"]) assert.ok(hero.includes('id="' + id + '"'), id);
   assert.strictEqual((hero.match(/<button/g) || []).length, 1, "one control in the hero");
@@ -38,8 +38,8 @@ test("the LinkedIn tip is always visible inside the upload form and says how to 
   assert.ok(html.indexOf('id="resume-file"') < html.indexOf('id="resume-linkedin-tip"') + 2000, "the tip sits in the upload form");
 });
 
-test("other pages that pointed at Import from LinkedIn now point at Manage Experience", () => {
+test("other pages that pointed at Import from LinkedIn now point at Manage Your Experience", () => {
   const spotlight = read("spotlight.html");
   assert.ok(!spotlight.includes("Import from LinkedIn"));
-  assert.match(spotlight, /<strong>Manage Experience<\/strong><\/a> on your dashboard and upload your LinkedIn PDF/);
+  assert.match(spotlight, /<strong>Manage Your Experience<\/strong><\/a> on your dashboard and upload your LinkedIn PDF/);
 });
