@@ -37,7 +37,7 @@ test("Your tools holds three tiles; the next step sits under My job search", () 
 });
 
 test("the upload button and its next step share the name Manage Your Experience, and Showcase's button is gold", () => {
-  assert.match(html, /id="upload-resume-btn" class="btn-primary">Manage Your Experience</);
+  assert.match(html, /id="upload-resume-btn" class="btn-gold">Manage Your Experience</);
   assert.match(nextStepJs, /button: "Manage Your Experience", targets: \["#upload-resume-btn"\]/);
   assert.match(html, /id="general-resume-start-btn" class="btn-gold"/);
   assert.match(nextStepJs, /targets: \["#general-resume-start-btn"\]/);
