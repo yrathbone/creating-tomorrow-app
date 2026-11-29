@@ -24,7 +24,7 @@ function continueButton(f) {
 //   f.roles / f.education / f.skills   counts
 //   f.hasHeader                        a saved name or contact line
 //   f.scans                            allScanHistory entries ({ id, scan_type, job_title })
-//   f.resumes                          allResumeVersions entries ({ scan_history_id })
+//   f.resumes                          allResumeVersions entries ({ scan_history_id, downloaded_at })
 //   f.applications                     allApplications entries ({ status, applied_on }) or null if unavailable
 //   f.today                            Date.now() (injectable for tests)
 function pickNextStep(f) {
@@ -65,11 +65,12 @@ function pickNextStep(f) {
       text: "Paste a posting to see how your experience lines up.",
       button: "Add a Job", targets: ["#job-target-add-btn"] };
   }
-  const built = new Set(tailored.map((r) => r.scan_history_id));
-  const unfinished = scans.find((s) => !built.has(s.id));
+  // a job stays on the line until its tailored resume has been downloaded; a server that does not report downloads yet counts a built resume as done
+  const finished = new Set(tailored.filter((r) => !("downloaded_at" in r) || r.downloaded_at).map((r) => r.scan_history_id));
+  const unfinished = scans.find((s) => !finished.has(s.id));
   if (unfinished) {
     return { key: "finish-resume", title: unfinished.job_title ? "Finish your resume for " + unfinished.job_title : "Finish your tailored resume",
-      button: "Continue Application", targets: ["#job-resume-last-btn"] };
+      button: "Continue Your Application", targets: ["#job-resume-last-btn"], hideTitle: true };
   }
 
   const apps = f.applications;
@@ -154,7 +155,7 @@ function renderNextStep() {
   box.hidden = !step;
   if (!step) return;
   box.dataset.step = step.key;
-  document.getElementById("next-step-title").textContent = step.title;
+  const titleEl = document.getElementById("next-step-title"); titleEl.textContent = step.title; titleEl.hidden = !!step.hideTitle; // the job name stays in the step (the region label); only the visible line goes
   const textEl = document.getElementById("next-step-text");
   textEl.textContent = step.text;
   textEl.hidden = !step.text; // a one-line step (title only) shows no empty sentence

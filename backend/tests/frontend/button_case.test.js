@@ -9,6 +9,9 @@ const FRONTEND = path.join(__dirname, "..", "..", "..", "frontend");
 const read = (p) => fs.readFileSync(path.join(FRONTEND, p), "utf8");
 const PAGES = fs.readdirSync(FRONTEND).filter((f) => f.endsWith(".html")).concat(fs.readdirSync(path.join(FRONTEND, "career")).filter((f) => f.endsWith(".html")).map((f) => "career/" + f));
 
+// the founder asked for title case on these two dashboard buttons (2026-11-29); the scheme document itself is unchanged
+const ASKED_FOR_TITLE_CASE = new Set(["Showcase Your Experience", "Continue Your Application"]);
+
 // words that keep their capitals inside a button label: tool and page names, and proper names
 const NAMES = new Set(["Career", "Profile", "Tools", "Learn", "LinkedIn", "ATS", "Word", "Right", "Fit", "Elevate", "Spotlight", "Prepare", "Beginning", "Refine", "Guide", "About", "PDF", "Cognito", "Privacy", "Terms", "Free", "Skills"]);
 
@@ -32,7 +35,7 @@ test("every button label in the pages is sentence case, apart from page, tool an
       const label = plainText(m[1]).replace(/^[^A-Za-z]+/, "");
       if (label.length < 3 || label.length > 60 || /^[\u00d7\u2715]/.test(label)) continue; // a close mark, or a card with a paragraph inside
       const words = label.split(" ").slice(1).filter((w) => /^[A-Z][a-z]/.test(w) && !NAMES.has(w.replace(/[^A-Za-z]/g, "")));
-      if (words.length) bad.push(`${page}: "${label}"`);
+      if (words.length && !ASKED_FOR_TITLE_CASE.has(label)) bad.push(`${page}: "${label}"`);
     }
   }
   assert.deepStrictEqual(bad, []);

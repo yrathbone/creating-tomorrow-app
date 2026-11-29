@@ -71,7 +71,7 @@ test("the signed-in dashboard uses the founder-approved copy, word for word", ()
   const next = read("career", "js", "nextStep.js");
   for (const line of [
     "<p>See Your Value. Build Your Tomorrow.</p>",
-    '<h2 id="general-resume-heading" tabindex="-1">Showcase your experience</h2>',
+    '<h2 id="general-resume-heading" tabindex="-1">Showcase Your Experience</h2>',
     '<h2 id="job-card-heading" tabindex="-1">Discover Your Fit</h2>',
     '<p class="hint export-hint" hidden>Readable Copy: Read, print, or share.</p>',
     '<h2>My Job Search</h2>',

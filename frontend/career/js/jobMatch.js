@@ -1286,6 +1286,7 @@ document.getElementById("job-download-btn").addEventListener("click", async () =
       throw new Error(formatErrorDetail(err.detail, `Request failed (${res.status})`));
     }
     saveResumeBlob(await res.blob(), resumeFileName(jobState.tailoredResumeData.name, jobState.jobTitle));
+    if (jobState.resumeVersionId) markResumeDownloaded(jobState.resumeVersionId);
   } catch (err) {
     // the message sits under the button; nothing on the page is cleared, so the same button can simply be pressed again
     showResumeDownloadMessage(messageEl, resumeDownloadErrorText(err));
@@ -1293,6 +1294,21 @@ document.getElementById("job-download-btn").addEventListener("click", async () =
     button.disabled = false;
   }
 });
+
+// Tells the server that a saved resume reached the browser, then refreshes the dashboard so a finished job leaves the
+// Continue Your Application line at once. If the confirmation fails, the job stays on the line until the next download.
+async function markResumeDownloaded(id) {
+  try {
+    const res = await authedFetch("/api/career/resume-versions/" + id + "/downloaded", { method: "POST" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const entry = (typeof allResumeVersions !== "undefined" ? allResumeVersions : []).find((r) => r.id === id);
+    if (entry) entry.downloaded_at = data.downloaded_at;
+    if (typeof updateDashboardSummary === "function") updateDashboardSummary();
+  } catch (_) {
+    // the job stays on the line until a later download is confirmed
+  }
+}
 
 function resetJobTarget() {
   jobState.jobDescription = "";
