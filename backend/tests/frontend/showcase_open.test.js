@@ -13,7 +13,7 @@ const css = read("career", "dashboard-v8.css");
 test("the Showcase card starts hidden, with a Close button", () => {
   assert.match(html, /<div class="card span-2 resume-card" id="general-resume-card" hidden>/);
   assert.match(html, /<button type="button" id="general-close-btn" class="btn-secondary general-close">Close<\/button>/);
-  assert.match(html, /<h2 id="general-resume-heading" tabindex="-1">Showcase your experience<\/h2>/);
+  assert.match(html, /<h2 id="general-resume-heading" tabindex="-1">Showcase Your Experience<\/h2>/);
 });
 
 test("the Close button hides the Showcase card, and its css keeps it hidden until opened", () => {

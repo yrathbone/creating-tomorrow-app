@@ -22,7 +22,7 @@ const daysAgo = (n) => new Date(NOW - n * 86400000).toISOString().slice(0, 10);
 const done = (over = {}) => ({
   ready: true, roles: 2, education: 1, skills: 5, hasHeader: true,
   scans: [{ id: 7, scan_type: "job_comparison", job_title: "Analyst" }],
-  resumes: [{ scan_history_id: 7 }],
+  resumes: [{ scan_history_id: 7, downloaded_at: "2026-10-01T09:00:00" }],
   applications: [{ status: "applied", applied_on: daysAgo(3) }],
   today: NOW, ...over,
 });
@@ -137,7 +137,7 @@ test("the dashboard only counts the resume header as set when both the name and 
 // ---- the second button: Continue comparison beside Open my applications ---------------------------------------------------
 const withComparison = (over = {}) => ({
   scans: [{ id: 7, scan_type: "job_comparison", job_title: "Instructional Designer", result_data: { match_report: { match_level: "High" } } }],
-  resumes: [{ scan_history_id: 7 }],
+  resumes: [{ scan_history_id: 7, downloaded_at: "2026-10-01T09:00:00" }],
   ...over,
 });
 
@@ -190,4 +190,23 @@ test("the page has the second button, hidden until a step asks for it, and its c
   assert.match(html, /<button type="button" id="next-step-secondary-btn" class="next-step-btn next-step-btn-secondary" hidden><\/button>/);
   assert.match(source, /next-step-secondary-btn"\)\.addEventListener\("click", \(\) => \{ if \(nextStepCurrent && nextStepCurrent\.secondary\) runNextStep\(nextStepCurrent\.secondary\)/);
   assert.match(source, /second\.setAttribute\("aria-label", step\.secondary\.jobTitle \? step\.secondary\.button \+ ": " \+ step\.secondary\.jobTitle : step\.secondary\.button\)/);
+});
+
+test("a built resume keeps its job on the line until it has been downloaded", () => {
+  const step = load().chooseNextStep(done({ resumes: [{ scan_history_id: 7, downloaded_at: null }] }));
+  assert.strictEqual(step.key, "finish-resume");
+  assert.strictEqual(step.button, "Continue Your Application");
+  assert.strictEqual(key(done({ resumes: [{ scan_history_id: 7, downloaded_at: "2026-11-29T10:00:00+00:00" }] })), "keep-going");
+});
+
+test("before downloads are reported, a built resume counts as finished, as it did before", () => {
+  assert.notStrictEqual(key(done({ resumes: [{ scan_history_id: 7 }] })), "finish-resume");
+});
+
+test("the finish-resume step shows only its button: the job name stays in the data, not on screen", () => {
+  const step = load().chooseNextStep(done({ scans: [{ id: 9, scan_type: "job_comparison", job_title: "Analyst" }], resumes: [{ scan_history_id: null }] }));
+  assert.strictEqual(step.key, "finish-resume");
+  assert.strictEqual(step.button, "Continue Your Application");
+  assert.strictEqual(step.hideTitle, true);
+  assert.match(step.title, /Analyst/);
 });

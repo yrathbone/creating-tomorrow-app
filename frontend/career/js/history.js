@@ -182,6 +182,7 @@ async function downloadResumeVersion(entry, name, template, role) {
       throw new Error(formatErrorDetail(err.detail, `Request failed (${dlRes.status})`));
     }
     saveResumeBlob(await dlRes.blob(), resumeFileName(name, role));
+    markResumeDownloaded(entry.id);
   } catch (err) {
     showResumeDownloadMessage(messageEl, resumeDownloadErrorText(err));
   }

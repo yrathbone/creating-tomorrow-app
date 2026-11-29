@@ -27,7 +27,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import inspect
 from sqlalchemy.exc import OperationalError, ProgrammingError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from auth.dependencies import get_current_user
 from career.ingestion import IngestionError, discover, ElevateError, start_resume_review
@@ -1477,6 +1477,7 @@ def _resume_version_to_dict(v: ResumeVersion) -> dict:
         "scan_history_id": v.scan_history_id,
         "resume_data": v.resume_data,
         "created_at": v.created_at.isoformat() if v.created_at else None,
+        "downloaded_at": v.downloaded_at.isoformat() if v.downloaded_at else None,
     }
 
 
@@ -1486,13 +1487,34 @@ async def list_resume_versions(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    entries = (
-        db.query(ResumeVersion)
-        .filter_by(career_profile_id=profile.id)
-        .order_by(ResumeVersion.created_at.desc())
-        .limit(MAX_HISTORY_LIST)
-        .all()
-    )
+    try:
+        entries = (
+            db.query(ResumeVersion)
+            .options(undefer(ResumeVersion.downloaded_at))  # deferred in the model so other reads never need the column
+            .filter_by(career_profile_id=profile.id)
+            .order_by(ResumeVersion.created_at.desc())
+            .limit(MAX_HISTORY_LIST)
+            .all()
+        )
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        # migration 0012 (downloaded_at) is not applied yet: the list still works, without download marks, and the
+        # page then counts a built resume as finished, as it did before downloads were tracked
+        logger.error("Database schema not upgraded for resume downloads (run alembic upgrade head): %s", e.__class__.__name__)
+        rows = (
+            db.query(ResumeVersion.id, ResumeVersion.scan_history_id, ResumeVersion.resume_data, ResumeVersion.created_at)
+            .filter_by(career_profile_id=profile.id)
+            .order_by(ResumeVersion.created_at.desc())
+            .limit(MAX_HISTORY_LIST)
+            .all()
+        )
+        return [
+            {"id": r.id, "scan_history_id": r.scan_history_id, "resume_data": r.resume_data,
+             "created_at": r.created_at.isoformat() if r.created_at else None}
+            for r in rows
+        ]
     return [_resume_version_to_dict(v) for v in entries]
 
 
@@ -1633,6 +1655,23 @@ async def download_resume_version(
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers=attachment_headers(entry.resume_data.get("name"), "_Resume.docx"),
     )
+
+
+@router.post("/resume-versions/{resume_version_id}/downloaded")
+async def mark_resume_version_downloaded(
+    resume_version_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    """The page calls this once a saved resume has reached the browser to save. The first confirmation is kept;
+    a repeat leaves it as it was. Until migration 0012 is applied this answers 503 and says so."""
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Download marks", migration="0012"):
+        entry = _get_resume_version_or_404(db, profile, resume_version_id, lock=True)
+        if entry.downloaded_at is None:
+            entry.downloaded_at = datetime.now(timezone.utc)
+            db.commit()
+    return {"downloaded_at": entry.downloaded_at.isoformat()}
 
 
 # --- Application tracker: jobs the candidate says they applied for. The app

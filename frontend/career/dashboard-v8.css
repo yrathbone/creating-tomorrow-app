@@ -64,6 +64,9 @@ body.chrome-v6.dashboard-v4 .nav-wordmark, body.chrome-v6.dashboard-v4 .nav-word
 body.chrome-v6.dashboard-v4 .next-step { background: #ffffff; background-image: none; box-shadow: none; border-bottom: 1px solid var(--v4-line-soft); }
 body.chrome-v6.dashboard-v4 .next-step p#next-step-text { font-size: 0.84rem; line-height: 1.4; }
 
+/* ---------- the band sits inside the My Job Search card, so its button starts on the same edge as the Showcase Your Experience button above ---------- */
+body.chrome-v6.dashboard-v4 .next-step { padding-left: 0; padding-right: 0; }
+
 /* ---------- the next-step band can carry a second button (Continue comparison beside Open my applications) ---------- */
 body.chrome-v6.dashboard-v4 .next-step-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
 body.chrome-v6.dashboard-v4 .next-step-btn-secondary { background: #ffffff; color: var(--v4-blue); border: 2px solid var(--v4-blue); box-shadow: none; }

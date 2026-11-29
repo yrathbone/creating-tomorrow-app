@@ -47,7 +47,7 @@ test("the upload button and its next step share the name Manage career profile, 
 
 test("Showcase your experience sits in My career details and opens the same builder; Download moves to Your Data", () => {
   const details = html.slice(html.indexOf("<h2>My Career Profile</h2>"), html.indexOf('id="tools-card"'));
-  assert.match(details, /<button type="button" id="showcase-open-btn" class="btn-gold">Showcase your experience<\/button>/);
+  assert.match(details, /<button type="button" id="showcase-open-btn" class="btn-gold">Showcase Your Experience<\/button>/);
   assert.ok(!details.includes('id="export-menu-btn"'), "no download in My career details");
   const data = html.slice(html.indexOf('id="your-data-card"'));
   assert.ok(data.includes('id="export-menu-btn"'), "the download is in Your Data");
