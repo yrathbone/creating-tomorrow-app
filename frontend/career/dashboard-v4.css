@@ -101,7 +101,7 @@ body.dashboard-v4 .dashboard-hero h1 {
 }
 body.dashboard-v4 .dashboard-hero .hero-h1-line1,
 body.dashboard-v4 .dashboard-hero .hero-h1-line2 { display: inline; }
-body.dashboard-v4 .dashboard-hero .hero-h1-line1 { color: var(--v4-ink); }
+body.dashboard-v4 .dashboard-hero .hero-h1-line1 { color: var(--v4-blue); }
 body.dashboard-v4 .dashboard-hero .hero-h1-line2 { color: var(--v4-gold-text); }
 body.dashboard-v4 .dashboard-hero > p {
   grid-column: 1;

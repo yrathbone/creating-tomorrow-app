@@ -34,7 +34,7 @@ function pickNextStep(f) {
   if (!f.roles) {
     return { key: "add-role", title: "Add your most recent role",
       text: "Upload your resume, or add a role by hand.",
-      button: "Manage career profile", targets: ["#upload-resume-btn"] };
+      button: "Manage Experience", targets: ["#upload-resume-btn"] };
   }
   if (!f.skills) {
     return { key: "add-skills", title: "Add your skills",

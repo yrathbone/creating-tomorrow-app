@@ -37,9 +37,9 @@ test("Your tools holds three tiles; the next step sits under My job search", () 
   assert.match(block, /data-tool-target="job-target-add-btn"/);
 });
 
-test("the upload button and its next step share the name Manage career profile, and Showcase's button is gold", () => {
-  assert.match(html, /id="upload-resume-btn" class="btn-primary">Manage career profile</);
-  assert.match(nextStepJs, /button: "Manage career profile", targets: \["#upload-resume-btn"\]/);
+test("the upload button and its next step share the name Manage Experience, and Showcase's button is gold", () => {
+  assert.match(html, /id="upload-resume-btn" class="btn-primary">Manage Experience</);
+  assert.match(nextStepJs, /button: "Manage Experience", targets: \["#upload-resume-btn"\]/);
   assert.match(html, /id="general-resume-start-btn" class="btn-gold"/);
   assert.match(nextStepJs, /targets: \["#general-resume-start-btn"\]/);
   assert.ok(!html.includes('id="general-resume-hero-btn"'), "the hero no longer has a general resume button");
