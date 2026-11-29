@@ -337,3 +337,28 @@ body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-car
 body.chrome-v6.dashboard-v4 #edit-profile-btn { background: var(--v4-green); border-color: var(--v4-green); color: var(--v4-on-green); }
 body.chrome-v6.dashboard-v4 #edit-profile-btn:hover { background: var(--v4-green-deep); border-color: var(--v4-green-deep); color: var(--v4-on-green); }
 body.chrome-v6.dashboard-v4 .mc-progress.complete .mc-progress-sub { color: var(--v4-green); }
+
+/* The editor: its top header has the title with Save and Cancel on the right. */
+body.chrome-v6.dashboard-v4 .editor-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; flex-wrap: wrap; }
+body.chrome-v6.dashboard-v4 .editor-head h2 { margin: 0; }
+body.chrome-v6.dashboard-v4 .editor-head-actions { display: flex; gap: 0.6rem; }
+
+/* Save and Cancel are the same size wherever they sit together: the resume header and the editor top header. */
+body.chrome-v6.dashboard-v4 .mc-identity-actions button,
+body.chrome-v6.dashboard-v4 .editor-head-actions button { min-width: 7.5rem; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 0.5rem 1.1rem; font-size: 0.95rem; }
+
+/* The strip shows the whole contact line and the links, with nothing cut off. */
+body.chrome-v6.dashboard-v4 #cp-contact { white-space: normal; overflow: visible; text-overflow: clip; }
+body.chrome-v6.dashboard-v4 .cp-links { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; margin-top: 0.15rem; }
+body.chrome-v6.dashboard-v4 .cp-links[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .cp-links a { font-size: 0.84rem; color: var(--c6-blue); text-decoration: underline; text-underline-offset: 2px; }
+
+/* The links in the resume header form: one row per link, the name box only for Other. */
+body.chrome-v6.dashboard-v4 .profile-links-field { display: grid; gap: 0.4rem; }
+body.chrome-v6.dashboard-v4 .profile-links-field[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .profile-links-label { font-weight: 600; font-size: 0.85rem; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .profile-link-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0; }
+body.chrome-v6.dashboard-v4 .profile-link-row select { flex: 0 0 9rem; font: inherit; font-size: 0.92rem; padding: 0.5rem 0.6rem; border: 1px solid var(--v4-line); border-radius: 8px; background: transparent; min-width: 0; box-sizing: border-box; }
+body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-label { flex: 1 1 8rem; width: auto; min-width: 0; }
+body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-url { flex: 2 1 14rem; width: auto; min-width: 0; }
+body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-remove { flex: 0 0 auto; min-height: 40px; }

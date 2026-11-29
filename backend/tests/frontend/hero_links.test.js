@@ -25,7 +25,7 @@ test("the hero is just one button: Manage Your Experience", () => {
 
 test("Upload my resume opens the one upload flow, with no per-source wording switch", () => {
   assert.match(loginJs, /function openImportFlow\(\) \{\s*revealCareerProfileSections\("career-profile-editor"\);\s*document\.getElementById\("mode-resume-btn"\)\.click\(\);\s*\}/);
-  assert.match(loginJs, /getElementById\("upload-resume-btn"\)\.addEventListener\("click", openImportFlow\)/);
+  assert.match(loginJs, /getElementById\("upload-resume-btn"\)\.addEventListener\("click", \(\) => \{\s*if \(careerEditorIsOpen\(\)\) \{/);
   assert.ok(!loginJs.includes('"Import from LinkedIn"'));
 });
 

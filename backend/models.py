@@ -47,6 +47,7 @@ class CareerProfile(Base):
     # has not been upgraded yet; only the /profile routes read or write them.
     display_name: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
     contact_line: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
+    profile_links: Mapped[list | None] = mapped_column(JSON, nullable=True, deferred=True)  # migration 0013: [{kind, label, url}]
     # Preferred resume layout (migration 0009), same safety treatment: only /resume-layout and the
     # download route read or write it, so everything else works before the upgrade is applied.
     preferred_resume_layout: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))

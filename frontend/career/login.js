@@ -771,7 +771,46 @@ function openImportFlow() {
   document.getElementById("mode-resume-btn").click();
 }
 
-document.getElementById("upload-resume-btn").addEventListener("click", openImportFlow);
+// Manage Your Experience opens the editor right under the hero. Pressed again, it closes the editor.
+function careerEditorIsOpen() {
+  return !document.getElementById("career-profile-editor").hidden;
+}
+
+// Closes the editor. Cancel also clears what was typed but not yet added; Save keeps it (see the Save button below).
+function closeCareerEditor(clearUnsaved) {
+  document.getElementById("career-profile-editor").hidden = true;
+  document.getElementById("upload-resume-btn").setAttribute("aria-expanded", "false");
+  if (!clearUnsaved) return;
+  for (const id of ["experience-form", "education-form", "certification-form", "skill-form", "resume-upload-form"]) {
+    const form = document.getElementById(id);
+    if (form) form.reset();
+  }
+}
+
+document.getElementById("upload-resume-btn").addEventListener("click", () => {
+  if (careerEditorIsOpen()) {
+    closeCareerEditor(false);
+    return;
+  }
+  document.getElementById("upload-resume-btn").setAttribute("aria-expanded", "true");
+  openImportFlow();
+});
+
+document.getElementById("editor-cancel-btn").addEventListener("click", () => closeCareerEditor(true));
+
+// Save submits the manual form that has something typed in it (a role, an education entry, a certification or a skill),
+// and keeps the editor open to show the result. With nothing typed, it closes the editor and keeps what is typed.
+document.getElementById("editor-save-btn").addEventListener("click", () => {
+  const manual = !document.getElementById("manual-entry-section").hidden;
+  const filled = ["experience-form", "education-form", "certification-form", "skill-form"]
+    .map((id) => document.getElementById(id))
+    .find((form) => form && Array.from(form.querySelectorAll("input, textarea")).some((el) => el.value.trim()));
+  if (manual && filled) {
+    filled.requestSubmit();
+    return;
+  }
+  closeCareerEditor(false);
+});
 
 document.getElementById("mode-manual-btn").addEventListener("click", () => {
   document.getElementById("manual-entry-section").hidden = false;

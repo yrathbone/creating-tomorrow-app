@@ -157,11 +157,17 @@
         <img class="dh-mascot" src="../mascot-welcome.png" alt="" width="245" height="291" />
       </div>
       <section class="card" id="career-profile-editor" hidden style="margin-top:1rem;">
-      <h2>Add to My Career Profile</h2>
+      <div class="editor-head">
+        <h2>Add to My Career Profile</h2>
+        <div class="editor-head-actions">
+          <button type="button" id="editor-save-btn" class="btn-primary">Save</button>
+          <button type="button" id="editor-cancel-btn" class="btn-secondary">Cancel</button>
+        </div>
+      </div>
 
-      <div style="display:flex; gap:0.75rem; margin-bottom:1.5rem;">
-        <button type="button" id="mode-manual-btn" class="btn-secondary">Enter manually</button>
-        <button type="button" id="mode-resume-btn" class="btn-secondary">Upload my resume</button>
+      <div class="editor-modes" style="display:flex; gap:0.75rem; margin-bottom:1.5rem;">
+        <button type="button" id="mode-manual-btn" class="btn-gold">Enter Manually</button>
+        <button type="button" id="mode-resume-btn" class="btn-secondary">Upload My Resume</button>
       </div>
 
       <div id="manual-entry-section">
@@ -219,7 +225,7 @@
         </div>
 
         <div id="resume-upload-state" hidden>
-          <h3 id="resume-upload-heading">Upload your resume</h3>
+          <h3 id="resume-upload-heading">Upload Your Resume</h3>
           <p class="hint">We’ll pull out each role, then ask a few quick questions to surface experience your resume may not fully capture — nothing is added to your profile until you confirm it.</p>
           <form id="resume-upload-form">
             <label class="field">
@@ -326,8 +332,13 @@
             <div class="cp-id-text">
               <strong id="cp-name">Your name</strong>
               <span id="cp-contact">Add your contact line</span>
+              <span class="cp-links" id="cp-links" hidden></span>
             </div>
           </div>
+          <p class="cp-evidence" id="cp-evidence" hidden></p>
+          <button type="button" id="edit-profile-btn" class="btn-green cp-edit" aria-expanded="false" aria-controls="profile-basics-form">Edit Profile</button>
+        </div>
+
           <div class="mc-progress" id="career-progress">
             <img class="mc-progress-mascot" src="../mascot-icon.png" alt="" width="56" height="56" />
             <div class="mc-progress-body">
@@ -338,10 +349,6 @@
               </div>
             </div>
           </div>
-          <p class="cp-evidence" id="cp-evidence" hidden></p>
-          <button type="button" id="edit-profile-btn" class="btn-green cp-edit" aria-expanded="false" aria-controls="profile-basics-form">Edit Profile</button>
-        </div>
-
         <form id="profile-basics-form" class="mc-identity" autocomplete="off" hidden>
           <div class="mc-identity-text">
             <h3>Your resume header</h3>
@@ -349,7 +356,13 @@
           </div>
           <div class="mc-identity-fields">
             <label class="field"><span>Your name</span><input type="text" id="profile-display-name" maxlength="200" placeholder="As it should appear on a resume" /></label>
-            <label class="field"><span>Contact line</span><input type="text" id="profile-contact-line" maxlength="400" placeholder="City, ST | Phone | Email | LinkedIn" /></label>
+            <label class="field"><span>Contact line</span><input type="text" id="profile-contact-line" maxlength="400" placeholder="City, ST | Phone | Email" /></label>
+            <div class="field profile-links-field" id="profile-links-field">
+              <span class="profile-links-label">Links: LinkedIn, GitHub, your website</span>
+              <div id="profile-links-list"></div>
+              <button type="button" id="profile-link-add-btn" class="btn-secondary">Add a link</button>
+              <p class="hint">Shown on your resume header. Add only links that are yours.</p>
+            </div>
             <label class="field"><span>Preferred resume layout</span>
               <select id="profile-resume-layout" data-resume-layout>
                 <option value="classic">Classic: centered, shaded headings</option>
