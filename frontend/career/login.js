@@ -577,57 +577,7 @@ function openSnapshotPanel(key, toggle) {
   }
 }
 
-// Showcase Experience (in My career profile): five tiles with what is saved, and a tile opens its items below as read-only cards.
-// The view is rebuilt each time it opens, so it always shows what is saved right then. The lists come from the globals above.
-function showcaseData() {
-  return {
-    roles: allExperiences,
-    education: allEducation,
-    certifications: allCertifications,
-    skills: allSkills,
-    languages: typeof allLanguages !== "undefined" ? allLanguages : [],
-  };
-}
-function renderShowcaseView() {
-  const row = document.getElementById("showcase-tiles");
-  const detail = document.getElementById("showcase-detail");
-  row.textContent = "";
-  for (const tile of showcaseTiles(showcaseData())) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "stat-card showcase-tile stat-" + tile.key;
-    button.dataset.showcase = tile.key;
-    button.setAttribute("aria-pressed", "false");
-    const number = document.createElement("span");
-    number.className = "stat-number";
-    number.textContent = String(tile.number);
-    const label = document.createElement("span");
-    label.className = "stat-label";
-    label.textContent = tile.label;
-    button.append(number, label);
-    row.appendChild(button);
-  }
-  detail.textContent = "";
-  const hint = document.createElement("p");
-  hint.className = "hint";
-  hint.textContent = "Choose a section above to see its items.";
-  detail.appendChild(hint);
-}
-document.getElementById("showcase-tiles").addEventListener("click", (e) => {
-  const tile = e.target.closest("[data-showcase]");
-  if (!tile) return;
-  for (const button of document.querySelectorAll("#showcase-tiles [data-showcase]")) {
-    button.setAttribute("aria-pressed", String(button === tile));
-  }
-  renderShowcaseSection(document.getElementById("showcase-detail"), tile.dataset.showcase, showcaseData());
-});
-document.getElementById("showcase-open-btn").addEventListener("click", () => {
-  renderShowcaseView();
-  const card = document.getElementById("showcase-card");
-  card.hidden = false;
-  card.scrollIntoView({ behavior: "smooth", block: "start" });
-});
-document.getElementById("showcase-close-btn").addEventListener("click", () => { document.getElementById("showcase-card").hidden = true; });
+
 document.getElementById("general-close-btn").addEventListener("click", () => { document.getElementById("general-resume-card").hidden = true; });
 
 // Close the Discover card again, back to the tile.
@@ -801,7 +751,6 @@ async function showProfileStep() {
   if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
   if (typeof loadLanguages === "function") await loadLanguages();
   if (typeof loadProfileBasics === "function") await loadProfileBasics();
-  if (typeof markNextStepReady === "function") markNextStepReady();
 }
 
 function revealCareerProfileSections(scrollToId) {

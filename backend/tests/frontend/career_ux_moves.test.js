@@ -8,38 +8,13 @@ const vm = require("node:vm");
 
 const FRONTEND = path.join(__dirname, "..", "..", "..", "frontend");
 const read = (...p) => fs.readFileSync(path.join(FRONTEND, ...p), "utf8");
-const nextStepJs = read("career", "js", "nextStep.js");
 const html = read("career", "login.html");
 const css = read("career", "dashboard-v8.css");
 
-test("Continue reveals the saved comparison's card, presses its button, and brings the card into view", () => {
-  const clicked = [];
-  const scrolled = [];
-  const card = { hidden: true, scrollIntoView: () => scrolled.push("card") };
-  const button = {
-    hidden: false,
-    dataset: {},
-    classList: { contains: () => false },
-    click: () => clicked.push("button"),
-    closest: (selector) => (selector === ".job-card" ? card : null),
-  };
-  const sandbox = {
-    document: { querySelector: (s) => (s === "#job-resume-last-btn" ? button : null), getElementById: () => null },
-    window: { location: {} },
-  };
-  vm.createContext(sandbox);
-  vm.runInContext(nextStepJs, sandbox);
-  sandbox.runNextStep({ targets: ["#job-resume-last-btn"] });
-  assert.strictEqual(card.hidden, false, "the card is shown before the click");
-  assert.deepStrictEqual(clicked, ["button"], "then the saved comparison's own button is pressed");
-  assert.deepStrictEqual(scrolled, ["card"], "and the card is brought into view");
-});
-
-test("the Discover card is under the job-search band, not in Your tools, so Continue can open it there", () => {
-  const band = html.indexOf('id="next-step"');
+test("the Discover card is under My job search, not in Your tools", () => {
   const card = html.indexOf('id="job-card"');
   const panels = html.indexOf('id="activity-panels"');
-  assert.ok(band > 0 && band < card && card < panels, "the card sits between the band and the panels");
+  assert.ok(card > 0 && card < panels, "the card sits above the activity panels");
   assert.match(css, /body\.chrome-v6\.dashboard-v4 \.activity-card > \.job-card\[hidden\] \{ display: none; \}/);
 });
 

@@ -37,16 +37,7 @@ test("a skipped job's card says so, and an ordinary one is unchanged", () => {
   assert.strictEqual(scanCardInfo(job(1, false)).typeLabel, "Job comparison");
 });
 
-test("a skipped job is never offered as an unfinished resume or as the job to continue", () => {
-  const source = fs.readFileSync(path.join(CAREER, "js", "nextStep.js"), "utf8");
-  const sandbox = {};
-  vm.createContext(sandbox);
-  vm.runInContext(source, sandbox);
-  const base = { ready: true, roles: 2, education: 1, skills: 5, hasHeader: true, resumes: [{ scan_history_id: null }], applications: [], today: Date.now() };
-  const unfinished = sandbox.chooseNextStep({ ...base, scans: [job(7, false)] });
-  assert.strictEqual(unfinished.key, "finish-resume");
-  const skipped = sandbox.chooseNextStep({ ...base, scans: [job(7, true)] });
-  assert.strictEqual(skipped.key, "compare-job", "with every job skipped, the nudge is to compare a new one");
+test("a skipped job is never the job to continue", () => {
   const js = read("js", "jobMatch.js");
   assert.match(js, /s\.scan_type === "job_comparison" && !\(s\.result_data && s\.result_data\.skipped\)/, "Continue ignores skipped jobs");
 });
