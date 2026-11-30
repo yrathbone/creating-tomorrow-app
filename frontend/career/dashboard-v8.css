@@ -359,7 +359,7 @@ body.chrome-v6.dashboard-v4 .profile-links-field { display: grid; gap: 0.4rem; }
 body.chrome-v6.dashboard-v4 .profile-links-field[hidden] { display: none; }
 body.chrome-v6.dashboard-v4 .profile-links-label { font-weight: 600; font-size: 0.85rem; color: var(--v4-ink); }
 /* Each link is stacked, one box under another: the choice, the text, then Remove. Add a link follows below them. */
-body.chrome-v6.dashboard-v4 .profile-link-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; align-items: stretch; margin: 0; }
+body.chrome-v6.dashboard-v4 .profile-link-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; align-items: stretch; margin: 0; max-width: 350px; }
 body.chrome-v6.dashboard-v4 .profile-link-row select { width: 100%; font: inherit; font-size: 0.92rem; padding: 0.5rem 0.6rem; border: 1px solid var(--v4-line); border-radius: 8px; background: transparent; min-width: 0; box-sizing: border-box; }
 body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-label,
 body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-url { width: 100%; min-width: 0; }
@@ -399,6 +399,7 @@ body.chrome-v6.dashboard-v4 #next-step-btn { margin-left: 0.45rem; }
 /* Add a link and the preferred resume layout are the same size, one under the other. */
 body.chrome-v6.dashboard-v4 #profile-resume-layout,
 body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; min-height: 46px; box-sizing: border-box; font-size: 0.95rem; border-radius: 8px; }
+body.chrome-v6.dashboard-v4 #profile-link-add-btn { max-width: 350px; }
 
 /* The resume header form sits right under Edit Your Profile, on the same left edge. The heading starts the left column, and the name, then city, phone and email, sit directly under it. The links sit beside them, in their own column, and the preferred layout stays on the right. Save and Cancel sit under them, on the lane edge. */
 body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { max-width: none; margin: 0; padding-left: 1.75rem; display: grid; grid-template-columns: 250px minmax(0, 1fr) 230px; gap: 0.6rem 1.4rem; align-items: start; }
