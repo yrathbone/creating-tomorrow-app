@@ -25,7 +25,8 @@ test("the signed-in dashboard has 16px fields too, and file, checkbox and radio 
 test("dashboard header links, brand link, main buttons and button-style links are at least 44px tall; count tiles and inline link buttons are excluded", () => {
   assert.match(v8, /body\.chrome-v6\.dashboard-v4 \.nav-links a \{[^}]*min-height: 44px; \}/);
   assert.match(v8, /body\.chrome-v6\.dashboard-v4 \.nav-logo \{[^}]*min-height: 44px; \}/);
-  assert.match(v8, /body\.chrome-v6\.dashboard-v4 main button:not\(\.stat-card\):not\(\.link-button\) \{ min-height: 44px !important; \}/);
+  // Add a link and Remove are the one exception: they match the height of the phone boxes beside them.
+  assert.match(v8, /body\.chrome-v6\.dashboard-v4 main button:not\(\.stat-card\):not\(\.link-button\):not\(\.profile-link-remove\):not\(#profile-link-add-btn\) \{ min-height: 44px !important; \}/);
   assert.match(v8, /body\.chrome-v6\.dashboard-v4 main a\.btn-secondary \{[^}]*min-height: 44px !important; \}/);
 });
 
