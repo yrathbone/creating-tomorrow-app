@@ -188,13 +188,28 @@ function canOfferApply(entry) {
   return !!entry && entry.scan_type === "job_comparison" && !isSkipped(entry) && !applicationForScan(allApplications, entry.id);
 }
 
-// The part under a scan card: a note once the job is in the tracker, or the apply form while it is open.
+// The application a job comparison was added to, if any.
+function trackedApplicationFor(entry) {
+  return entry && entry.scan_type === "job_comparison" ? applicationForScan(allApplications, entry.id) : null;
+}
+
+// A job already in the tracker shows this greyed-out button where Did you apply? would be, so every job card has the same buttons.
+function inTrackerButton() {
+  const button = visualButton("In your tracker", "btn-secondary", () => {});
+  button.disabled = true;
+  return button;
+}
+
+// The part under a scan card: the next interview for a job already in the tracker, or the apply form while it is open.
 function buildScanExtras(entry) {
-  if (entry.scan_type === "job_comparison" && applicationForScan(allApplications, entry.id)) {
-    const note = document.createElement("p");
-    note.className = "hint scan-tracked";
-    note.textContent = "In your application tracker.";
-    return [note];
+  const tracked = trackedApplicationFor(entry);
+  if (tracked) {
+    const next = nextInterview(tracked.interviews);
+    if (!next) return [];
+    const line = document.createElement("p");
+    line.className = "hint scan-tracked";
+    line.textContent = "Next interview: " + formatInterviewWhen(next.scheduled_on, next.scheduled_time);
+    return [line];
   }
   return canOfferApply(entry) && applyScanOpen === entry.id ? [buildApplyForm(entry)] : [];
 }
@@ -289,6 +304,7 @@ function renderScanCards() {
           if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
           focusHistoryHeading("panel-history-heading");
         })] : [],
+        trackedApplicationFor(entry) ? [inTrackerButton()] : [],
         canOfferApply(entry) ? [visualButton(applyScanOpen === entry.id ? "Close" : "Did you apply?", "btn-secondary", () => {
           applyScanOpen = applyScanOpen === entry.id ? null : entry.id;
           renderScanCards();
