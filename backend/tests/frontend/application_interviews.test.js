@@ -96,7 +96,9 @@ test("a job comparison offers Did you apply? until it is in the tracker, then sa
   const history = fs.readFileSync(path.join(FRONTEND, "js", "history.js"), "utf8");
   assert.match(history, /canOfferApply\(entry\) \? \[visualButton\(applyScanOpen === entry\.id \? "Close" : "Did you apply\?"/);
   assert.match(history, /!applicationForScan\(allApplications, entry\.id\)/);
-  assert.match(history, /In your application tracker\./);
+  assert.match(history, /trackedApplicationFor\(entry\) \? \[inTrackerButton\(\)\] : \[\]/);
+  assert.match(history, /visualButton\("In your tracker", "btn-secondary"/);
+  assert.match(history, /"Next interview: " \+ formatInterviewWhen/);
   assert.match(history, /scan_history_id: entry\.id,\s*resume_version_id: resume \? resume\.id : null/);
 });
 
