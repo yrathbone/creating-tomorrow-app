@@ -1809,6 +1809,7 @@ _ISO_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 class ApplicationInterviewIn(BaseModel):
     scheduled_on: Tiny
     scheduled_time: Tiny
+    interviewer: Short | None = None
     notes: Short | None = None
 
 
@@ -1818,6 +1819,7 @@ def _interview_to_dict(i: ApplicationInterview) -> dict:
         "application_id": i.application_id,
         "scheduled_on": i.scheduled_on,
         "scheduled_time": i.scheduled_time,
+        "interviewer": i.interviewer,
         "notes": i.notes,
         "created_at": i.created_at.isoformat() if i.created_at else None,
     }
@@ -1856,6 +1858,7 @@ def _validated_interview_fields(req: ApplicationInterviewIn) -> dict:
     return {
         "scheduled_on": scheduled_on,
         "scheduled_time": scheduled_time,
+        "interviewer": (req.interviewer or "").strip() or None,
         "notes": (req.notes or "").strip() or None,
     }
 
@@ -1877,6 +1880,30 @@ async def add_application_interview(
         raise HTTPException(status_code=400, detail="This application already has the most interviews it can hold. Remove one first.")
     row = ApplicationInterview(application_id=entry.id, **fields)
     db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _interview_to_dict(row)
+
+
+@router.put("/applications/{application_id}/interviews/{interview_id}")
+async def update_application_interview(
+    application_id: int,
+    interview_id: int,
+    req: ApplicationInterviewIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    # Changing an interview: its date, time, who it is with and notes. The round itself stays the same row.
+    profile = get_career_profile_or_404(db, current_user)
+    entry = db.query(Application).filter_by(id=application_id, career_profile_id=profile.id).one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    row = db.query(ApplicationInterview).filter_by(id=interview_id, application_id=entry.id).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Interview not found.")
+    fields = _validated_interview_fields(req)
+    for key, value in fields.items():
+        setattr(row, key, value)
     db.commit()
     db.refresh(row)
     return _interview_to_dict(row)

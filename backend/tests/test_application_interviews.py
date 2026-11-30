@@ -132,5 +132,27 @@ class InterviewRoutes(unittest.TestCase):
         self.assertEqual(self.client.get("/api/career/scan-history", params={"limit": 500}).status_code, 422)
 
 
+    def test_an_interview_records_who_it_is_with_and_its_time_can_be_changed(self):
+        app_id = self.make_application()
+        url = f"/api/career/applications/{app_id}/interviews"
+        made = self.client.post(url, json={"scheduled_on": "2026-12-02", "scheduled_time": "10:00", "interviewer": "  Dana Ruiz  ", "notes": "Panel"}).json()
+        self.assertEqual(made["interviewer"], "Dana Ruiz")
+        changed = self.client.put(f"{url}/{made['id']}", json={"scheduled_on": "2026-12-03", "scheduled_time": "14:30", "interviewer": "Dana Ruiz", "notes": "Panel"})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual((changed.json()["scheduled_on"], changed.json()["scheduled_time"]), ("2026-12-03", "14:30"))
+        listed = self.client.get("/api/career/applications").json()[0]["interviews"]
+        self.assertEqual([(i["scheduled_on"], i["scheduled_time"], i["interviewer"]) for i in listed], [("2026-12-03", "14:30", "Dana Ruiz")])
+
+    def test_only_the_owner_can_change_an_interview_and_a_bad_time_is_refused(self):
+        app_id = self.make_application()
+        url = f"/api/career/applications/{app_id}/interviews"
+        made = self.client.post(url, json={"scheduled_on": "2026-12-02", "scheduled_time": "10:00"}).json()
+        self.current_id = self.other_id
+        other = self.client.put(f"{url}/{made['id']}", json={"scheduled_on": "2026-12-05", "scheduled_time": "09:00"})
+        self.current_id = self.me_id
+        self.assertEqual(other.status_code, 404)
+        self.assertEqual(self.client.put(f"{url}/{made['id']}", json={"scheduled_on": "2026-02-30", "scheduled_time": "09:00"}).status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

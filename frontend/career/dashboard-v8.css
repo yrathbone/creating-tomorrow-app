@@ -445,7 +445,14 @@ body.chrome-v6.dashboard-v4 .vcard .application-interview-notes { flex: 1 1 8rem
 body.chrome-v6.dashboard-v4 .vcard .application-interview-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
 body.chrome-v6.dashboard-v4 .vcard .application-interview-field { display: grid; gap: 0.2rem; font-size: 0.76rem; color: var(--v4-muted); }
 body.chrome-v6.dashboard-v4 .vcard .application-interview-form input { min-height: 44px; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-form input[name="interview-notes"] { flex: 1 1 10rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 .vcard .application-interview-form input[name="interview-notes"],
+body.chrome-v6.dashboard-v4 .vcard .application-interview-form input[name="interview-who"] { flex: 1 1 10rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 .vcard .application-interview-editor[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .vcard .application-interview-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; }
+body.chrome-v6.dashboard-v4 .vcard .application-interview-with { color: var(--v4-ink); font-size: 0.82rem; }
+body.chrome-v6.dashboard-v4 .vcard .application-interview-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-left: auto; }
+body.chrome-v6.dashboard-v4 .vcard .application-interview-actions button { min-height: 44px; }
+body.chrome-v6.dashboard-v4 .vcard .application-interview-editor { margin-top: 0.4rem; width: 100%; }
 body.chrome-v6.dashboard-v4 .vcard .application-interview-form button { min-height: 44px; }
 body.chrome-v6.dashboard-v4 .vcard .application-interview-error { flex-basis: 100%; margin: 0; }
 body.chrome-v6.dashboard-v4 .app-card-interview { font-size: 0.76rem; font-weight: 650; color: var(--v4-ink); }
