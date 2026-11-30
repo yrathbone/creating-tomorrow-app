@@ -179,6 +179,72 @@ function renderScanFilter() {
   }
 }
 
+// "Did you apply?" on a job comparison that is not in the tracker yet. Pressing it opens a short form: job title, company and date applied,
+// filled from the scan so only a correction is usually needed. Saving adds the job to the application tracker, linked to this comparison
+// and to the résumé built from it. The button closes the form again.
+let applyScanOpen = null;
+
+function canOfferApply(entry) {
+  return !!entry && entry.scan_type === "job_comparison" && !isSkipped(entry) && !applicationForScan(allApplications, entry.id);
+}
+
+// The part under a scan card: a note once the job is in the tracker, or the apply form while it is open.
+function buildScanExtras(entry) {
+  if (entry.scan_type === "job_comparison" && applicationForScan(allApplications, entry.id)) {
+    const note = document.createElement("p");
+    note.className = "hint scan-tracked";
+    note.textContent = "In your application tracker.";
+    return [note];
+  }
+  return canOfferApply(entry) && applyScanOpen === entry.id ? [buildApplyForm(entry)] : [];
+}
+
+function buildApplyForm(entry) {
+  const label = entry.job_title || "";
+  const at = label.lastIndexOf(" at ");
+  const form = document.createElement("form");
+  form.className = "application-interview-form scan-apply-form";
+  const titleField = interviewField("Job title", "text", "apply-title", at > 0 ? label.slice(0, at) : label);
+  const companyField = interviewField("Company", "text", "apply-company", at > 0 ? label.slice(at + 4) : "");
+  const dateField = interviewField("Date applied", "date", "apply-date", todayIso());
+  titleField.querySelector("input").required = true;
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "btn-secondary";
+  submit.textContent = "Add to my tracker";
+  const error = interviewFormError();
+  form.append(titleField, companyField, dateField, submit, error);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    error.hidden = true;
+    const title = titleField.querySelector("input").value.trim();
+    if (!title) {
+      error.textContent = "Please enter the job title.";
+      error.hidden = false;
+      return;
+    }
+    // The résumé built from this comparison, when there is one, is linked to the application too.
+    const resume = (Array.isArray(allResumeVersions) ? allResumeVersions : []).find((v) => v.scan_history_id === entry.id);
+    submit.disabled = true;
+    try {
+      await addApplication({
+        job_title: title,
+        company: companyField.querySelector("input").value.trim() || null,
+        applied_on: dateField.querySelector("input").value || null,
+        scan_history_id: entry.id,
+        resume_version_id: resume ? resume.id : null,
+      });
+      applyScanOpen = null;
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+      submit.disabled = false;
+    }
+  });
+  return form;
+}
+
 function renderScanCards() {
   const container = document.getElementById("scan-history-list");
   if (!container) return;
@@ -211,6 +277,7 @@ function renderScanCards() {
       title: info.title,
       summary: entry.summary_text || "",
       footerText: shortDate(entry.created_at),
+      extra: buildScanExtras(entry),
       actions: [].concat(
         // Only a saved comparison has a report to open or download; a skill scan has none.
         scanHasReport(entry)
@@ -221,6 +288,10 @@ function renderScanCards() {
           await loadScanHistory();
           if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
           focusHistoryHeading("panel-history-heading");
+        })] : [],
+        canOfferApply(entry) ? [visualButton(applyScanOpen === entry.id ? "Close" : "Did you apply?", "btn-secondary", () => {
+          applyScanOpen = applyScanOpen === entry.id ? null : entry.id;
+          renderScanCards();
         })] : [],
         [visualButton("Delete", "entry-remove-btn", async () => {
           await authedFetch("/api/career/scan-history/" + entry.id, { method: "DELETE" });

@@ -97,6 +97,17 @@ function shouldPromptForInterview(previousStatus, nextStatus) {
 // answering the question, or moving the card on, clears it.
 let interviewPromptFor = null;
 
+// The Interview widget on an application card: { id, step } while open - "ask" the question, then the round "form". null when closed.
+let interviewWidget = null;
+
+// Whether the add form under Upcoming interviews is open. Closed until its "+ Add an interview" button is pressed.
+let upcomingAddOpen = false;
+
+// The application tracked for a job scan, if any. Pure helper (unit-tested).
+function applicationForScan(applications, scanId) {
+  return (Array.isArray(applications) ? applications : []).find((a) => a.scan_history_id === scanId) || null;
+}
+
 // List or Board: remembered for this tab only (sessionStorage, like the sign-in).
 let applicationView = "list";
 try {
@@ -134,6 +145,8 @@ async function loadApplications() {
   }
   renderApplications();
   renderUpcomingInterviews();
+  // A job scan shows "Did you apply?" only until it is in the tracker, so the scan list follows the tracker once both have loaded.
+  if (typeof scansLoaded !== "undefined" && scansLoaded && typeof renderScanCards === "function") renderScanCards();
   if (typeof updateDashboardSummary === "function") updateDashboardSummary();
 }
 
@@ -246,6 +259,7 @@ function buildApplicationCard(entry) {
 
   const extra = [statusSelect];
   if (interviewPromptFor === entry.id) extra.push(buildInterviewPrompt(entry));
+  if (interviewWidget && interviewWidget.id === entry.id) extra.push(buildInterviewWidget(entry));
   // Gentle nudge: still "waiting" after two weeks is worth a status update.
   if (info.stale) {
     const nudge = document.createElement("p");
@@ -278,7 +292,10 @@ function buildApplicationCard(entry) {
     lines: [entry.company],
     extra,
     footerText: "Applied " + (shortDate(entry.applied_on + "T00:00:00") || entry.applied_on),
-    actions: [visualButton("Delete", "entry-remove-btn", async () => {
+    actions: [visualButton(interviewWidget && interviewWidget.id === entry.id ? "Close" : "Interview", "btn-secondary", () => {
+      interviewWidget = interviewWidget && interviewWidget.id === entry.id ? null : { id: entry.id, step: "ask" };
+      renderApplications();
+    }), visualButton("Delete", "entry-remove-btn", async () => {
       if (!window.confirm("Remove this application from your tracker?")) return;
       await authedFetch("/api/career/applications/" + entry.id, { method: "DELETE" });
       await loadApplications();
@@ -296,10 +313,15 @@ function buildInterviewPrompt(entry) {
   ask.className = "application-interview-ask";
   ask.textContent = "Add an interview to your tracker?";
 
+  const form = buildRoundForm(entry, async () => {
+    interviewPromptFor = null;
+    await loadApplications();
+  });
+  form.hidden = true;
   const yes = visualButton("Yes, add it", "btn-secondary", () => {
     yes.hidden = true;
     form.hidden = false;
-    dateField.querySelector("input").focus();
+    form.querySelector('input[name="interview-date"]').focus();
   });
   const later = visualButton("Not now", "btn-secondary", () => {
     interviewPromptFor = null;
@@ -309,9 +331,15 @@ function buildInterviewPrompt(entry) {
   choices.className = "application-interview-choices";
   choices.append(yes, later);
 
+  wrap.append(ask, choices, form);
+  return wrap;
+}
+
+// The round form shared by the status question and the Interview widget: date and time are needed; who it is with and notes are
+// optional. It saves the round to this application, then calls onSaved.
+function buildRoundForm(entry, onSaved) {
   const form = document.createElement("form");
   form.className = "application-interview-form application-interview-inline";
-  form.hidden = true;
   const dateField = interviewField("Date", "date", "interview-date", "");
   const timeField = interviewField("Time", "time", "interview-time", "");
   const whoField = interviewField("Who with", "text", "interview-who", "");
@@ -351,16 +379,47 @@ function buildInterviewPrompt(entry) {
         const err = await res.json().catch(() => ({}));
         throw new Error(formatErrorDetail(err.detail, "Couldn’t add that interview."));
       }
-      interviewPromptFor = null;
-      await loadApplications();
+      await onSaved();
     } catch (err) {
       error.textContent = err.message;
       error.hidden = false;
       submit.disabled = false;
     }
   });
+  return form;
+}
 
-  wrap.append(ask, choices, form);
+// The Interview widget on an application card: "Did you get an interview?" Yes opens the round form. Saving closes it again, and the
+// Interview button stays on the card for the next round.
+function buildInterviewWidget(entry) {
+  const wrap = document.createElement("div");
+  wrap.className = "application-interview-widget";
+  if (interviewWidget.step === "ask") {
+    const ask = document.createElement("p");
+    ask.className = "application-interview-ask";
+    ask.textContent = "Did you get an interview?";
+    const yes = visualButton("Yes", "btn-secondary", () => {
+      interviewWidget = { id: entry.id, step: "form" };
+      renderApplications();
+    });
+    const no = visualButton("No", "btn-secondary", () => {
+      interviewWidget = null;
+      renderApplications();
+    });
+    const choices = document.createElement("span");
+    choices.className = "application-interview-choices";
+    choices.append(yes, no);
+    wrap.append(ask, choices);
+  } else {
+    wrap.appendChild(buildRoundForm(entry, async () => {
+      interviewWidget = null;
+      await loadApplications();
+    }));
+    wrap.appendChild(visualButton("Cancel", "btn-secondary", () => {
+      interviewWidget = null;
+      renderApplications();
+    }));
+  }
   return wrap;
 }
 
@@ -394,8 +453,32 @@ function renderUpcomingInterviews() {
     for (const row of rows) ul.appendChild(buildInterviewItem(row.app, row.interview));
     list.appendChild(ul);
   }
-  if (slot.childElementCount === 0) slot.appendChild(buildInterviewAddForm());
+  if (slot.childElementCount === 0) slot.appendChild(buildUpcomingAddBlock());
   refreshInterviewApplicationOptions(slot.querySelector('select[name="interview-application"]'));
+  syncUpcomingAdd(slot);
+}
+
+// The add form under Upcoming interviews sits behind a button: press it to open the form, press again to close it. Closed by default.
+function buildUpcomingAddBlock() {
+  const block = document.createElement("div");
+  block.className = "upcoming-add";
+  const toggle = visualButton("+ Add an interview", "btn-secondary", () => {
+    upcomingAddOpen = !upcomingAddOpen;
+    syncUpcomingAdd(block);
+  });
+  toggle.classList.add("upcoming-add-toggle");
+  block.append(toggle, buildInterviewAddForm());
+  return block;
+}
+
+// Shows or hides the add form under Upcoming interviews to match upcomingAddOpen, and keeps the button's label and state in step.
+function syncUpcomingAdd(scope) {
+  const toggle = scope.querySelector(".upcoming-add-toggle");
+  const form = scope.querySelector("form.application-interview-add");
+  if (!toggle || !form) return;
+  form.hidden = !upcomingAddOpen;
+  toggle.textContent = upcomingAddOpen ? "Close" : "+ Add an interview";
+  toggle.setAttribute("aria-expanded", String(upcomingAddOpen));
 }
 
 // The application picker in the add form: every tracked application, keeping the choice made before a refresh.
@@ -593,6 +676,7 @@ function buildInterviewAddForm() {
         throw new Error(formatErrorDetail(err.detail, "Couldn’t add that interview."));
       }
       form.reset();
+      upcomingAddOpen = false;
       await loadApplications();
     } catch (err) {
       error.textContent = err.message;
