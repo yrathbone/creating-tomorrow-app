@@ -139,8 +139,19 @@ function addLinkRow(link) {
 
 function updateAddLinkButton() {
   const btn = document.getElementById("profile-link-add-btn");
-  if (!btn) return;
-  btn.disabled = document.querySelectorAll("#profile-links-list .profile-link-row").length >= MAX_PROFILE_LINKS;
+  if (btn) btn.disabled = document.querySelectorAll("#profile-links-list .profile-link-row").length >= MAX_PROFILE_LINKS;
+  placeLinkHint();
+}
+
+// The "Shown Resume Header" note sits between the first link's choice box and its address box, so it reads with that link.
+// With no links yet it sits under the Links heading.
+function placeLinkHint() {
+  const hint = document.getElementById("profile-links-hint");
+  const list = document.getElementById("profile-links-list");
+  if (!hint || !list) return;
+  const first = list.querySelector(".profile-link-row");
+  if (first) first.querySelector(".profile-link-kind").after(hint);
+  else list.before(hint);
 }
 
 // The links as the form holds them now. A row with no address is left out.

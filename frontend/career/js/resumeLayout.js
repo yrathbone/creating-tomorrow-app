@@ -20,7 +20,24 @@ function layoutSavedMessage(layout) {
 function applyPreferredLayout() {
   if (typeof document === "undefined") return;
   document.querySelectorAll("select[data-resume-layout]").forEach((sel) => { sel.value = preferredResumeLayout; });
+  setLayoutPreview(preferredResumeLayout);
   if (typeof renderResumeCards === "function" && typeof resumesLoaded !== "undefined" && resumesLoaded) renderResumeCards();
+}
+
+// The preview box beside the Your Resume Header menu shows the page for the layout chosen there. The picture holds the three
+// pages side by side, and the box shows one third: the CSS places it by data-layout.
+function setLayoutPreview(layout) {
+  if (typeof document === "undefined") return;
+  const box = document.getElementById("profile-layout-preview");
+  if (!box || typeof box.setAttribute !== "function") return;
+  const value = normalizeResumeLayout(layout);
+  box.setAttribute("data-layout", value);
+  box.setAttribute("aria-label", "Preview of the " + RESUME_LAYOUT_NAMES[value] + " resume");
+}
+
+if (typeof document !== "undefined") {
+  const headerMenu = document.getElementById("profile-resume-layout");
+  if (headerMenu && typeof headerMenu.addEventListener === "function") headerMenu.addEventListener("change", () => setLayoutPreview(headerMenu.value));
 }
 
 async function loadResumeLayoutPreference() {
