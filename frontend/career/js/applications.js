@@ -87,6 +87,16 @@ function nextInterview(interviews, now) {
   return upcomingInterviews(interviews, now)[0] || null;
 }
 
+// Pure helper (unit-tested): moving an application into Interview is the moment to offer adding that round to the tracker.
+// Only the move into Interview asks; a card already at Interview, or one moving on from it, does not.
+function shouldPromptForInterview(previousStatus, nextStatus) {
+  return nextStatus === "interview" && previousStatus !== "interview";
+}
+
+// The application whose card is asking "Add an interview to your tracker?" (null when none). A status change to Interview sets it;
+// answering the question, or moving the card on, clears it.
+let interviewPromptFor = null;
+
 // List or Board: remembered for this tab only (sessionStorage, like the sign-in).
 let applicationView = "list";
 try {
@@ -221,9 +231,13 @@ function buildApplicationCard(entry) {
   statusSelect.value = entry.status;
   statusSelect.addEventListener("change", async () => {
     statusSelect.disabled = true;
+    const asking = shouldPromptForInterview(entry.status, statusSelect.value);
+    if (asking) interviewPromptFor = entry.id;
+    else if (interviewPromptFor === entry.id) interviewPromptFor = null;
     try {
       await saveApplication(entry, { status: statusSelect.value });
     } catch (err) {
+      interviewPromptFor = null;
       window.alert(err.message);
       statusSelect.value = entry.status;
       statusSelect.disabled = false;
@@ -231,6 +245,7 @@ function buildApplicationCard(entry) {
   });
 
   const extra = [statusSelect];
+  if (interviewPromptFor === entry.id) extra.push(buildInterviewPrompt(entry));
   // Gentle nudge: still "waiting" after two weeks is worth a status update.
   if (info.stale) {
     const nudge = document.createElement("p");
@@ -269,6 +284,84 @@ function buildApplicationCard(entry) {
       await loadApplications();
     })],
   });
+}
+
+// Asked when an application moves to Interview: "Add an interview to your tracker?". Yes opens the round's date, time, who-with and
+// notes right here and saves it to this application; Not now clears the question. The round then shows in the Upcoming interviews box.
+function buildInterviewPrompt(entry) {
+  const wrap = document.createElement("div");
+  wrap.className = "application-interview-prompt";
+
+  const ask = document.createElement("p");
+  ask.className = "application-interview-ask";
+  ask.textContent = "Add an interview to your tracker?";
+
+  const yes = visualButton("Yes, add it", "btn-secondary", () => {
+    yes.hidden = true;
+    form.hidden = false;
+    dateField.querySelector("input").focus();
+  });
+  const later = visualButton("Not now", "btn-secondary", () => {
+    interviewPromptFor = null;
+    renderApplications();
+  });
+  const choices = document.createElement("span");
+  choices.className = "application-interview-choices";
+  choices.append(yes, later);
+
+  const form = document.createElement("form");
+  form.className = "application-interview-form application-interview-inline";
+  form.hidden = true;
+  const dateField = interviewField("Date", "date", "interview-date", "");
+  const timeField = interviewField("Time", "time", "interview-time", "");
+  const whoField = interviewField("Who with", "text", "interview-who", "");
+  const notesField = interviewField("Notes", "text", "interview-notes", "");
+  dateField.querySelector("input").required = true;
+  timeField.querySelector("input").required = true;
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "btn-secondary";
+  submit.textContent = "Save interview";
+  const error = interviewFormError();
+  form.append(dateField, timeField, whoField, notesField, submit, error);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    error.hidden = true;
+    const scheduledOn = dateField.querySelector("input").value;
+    const scheduledTime = timeField.querySelector("input").value;
+    if (!scheduledOn || !scheduledTime) {
+      error.textContent = "Please enter the date and time of the interview.";
+      error.hidden = false;
+      return;
+    }
+    submit.disabled = true;
+    try {
+      const res = await authedFetch("/api/career/applications/" + entry.id + "/interviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scheduled_on: scheduledOn,
+          scheduled_time: scheduledTime,
+          interviewer: whoField.querySelector("input").value.trim() || null,
+          notes: notesField.querySelector("input").value.trim() || null,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(formatErrorDetail(err.detail, "Couldn’t add that interview."));
+      }
+      interviewPromptFor = null;
+      await loadApplications();
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+      submit.disabled = false;
+    }
+  });
+
+  wrap.append(ask, choices, form);
+  return wrap;
 }
 
 // The Upcoming interviews box: its own card under My job search. Every round still to come, across all the applications, with the

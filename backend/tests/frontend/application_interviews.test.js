@@ -40,6 +40,24 @@ test("a date or time that cannot be read is shown as stored, never guessed at", 
   assert.strictEqual(sb.formatInterviewWhen("2026-12-02", ""), "2026-12-02");
 });
 
+test("moving an application into Interview asks about the round; only that move asks", () => {
+  const sb = load();
+  assert.strictEqual(sb.shouldPromptForInterview("applied", "interview"), true);
+  assert.strictEqual(sb.shouldPromptForInterview("rejected", "interview"), true);
+  assert.strictEqual(sb.shouldPromptForInterview("interview", "interview"), false);
+  assert.strictEqual(sb.shouldPromptForInterview("interview", "rejected"), false);
+  assert.strictEqual(sb.shouldPromptForInterview("applied", "rejected"), false);
+});
+
+test("the Interview question sits in the card: Yes opens the round form, which saves to that application, and an answer clears it", () => {
+  assert.match(source, /shouldPromptForInterview\(entry\.status, statusSelect\.value\)/);
+  assert.match(source, /if \(interviewPromptFor === entry\.id\) extra\.push\(buildInterviewPrompt\(entry\)\);/);
+  assert.match(source, /Add an interview to your tracker\?/);
+  assert.match(source, /function buildInterviewPrompt\(entry\)/);
+  assert.match(source, /authedFetch\("\/api\/career\/applications\/" \+ entry\.id \+ "\/interviews", \{\s*method: "POST"/);
+  assert.match(source, /interviewPromptFor = null;\s*await loadApplications\(\);/);
+});
+
 test("the card shows the next interview still to come, and none once they have all passed", () => {
   const sb = load();
   const held = [
