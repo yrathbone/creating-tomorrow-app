@@ -40,6 +40,21 @@ test("a date or time that cannot be read is shown as stored, never guessed at", 
   assert.strictEqual(sb.formatInterviewWhen("2026-12-02", ""), "2026-12-02");
 });
 
+test("the Upcoming interviews box stays hidden until the Interviews tile opens it, and the tile is not the Application Tracking panel", () => {
+  const login = fs.readFileSync(path.join(FRONTEND, "login.js"), "utf8");
+  const css = fs.readFileSync(path.join(FRONTEND, "dashboard-v8.css"), "utf8");
+  assert.match(login, /\{ key: "interviews", number: interviewCount,/);
+  assert.ok(!/key: "interviews", panel: "applications"/.test(login), "the Interviews tile no longer opens Application Tracking");
+  assert.match(css, /body\.chrome-v6\.dashboard-v4 \.interviews-card\[hidden\] \{ display: none; \}/);
+});
+
+test("a round that cannot be saved reports the server's reason, or the status it answered with", () => {
+  const sb = load();
+  const res = { status: 500 };
+  assert.strictEqual(sb.interviewSaveMessage(res, {}, "Couldn’t add that interview."), "Couldn’t add that interview. (the server answered 500)");
+  assert.strictEqual(sb.interviewSaveMessage({}, {}, "Couldn’t add that interview."), "Couldn’t add that interview. (the server answered an error)");
+});
+
 test("moving an application into Interview asks about the round; only that move asks", () => {
   const sb = load();
   assert.strictEqual(sb.shouldPromptForInterview("applied", "interview"), true);
@@ -112,9 +127,9 @@ test("only the interviews still to come are listed, soonest first; a round whose
 
 test("the Upcoming interviews box is its own card under My job search, not inside an application card", () => {
   const html = fs.readFileSync(path.join(FRONTEND, "login.html"), "utf8");
-  assert.match(html, /<div class="card span-2 interviews-card" id="interviews-card">/);
+  assert.match(html, /<div class="card span-2 interviews-card snapshot-panel" id="panel-interviews" hidden>/);
   assert.match(html, /<div id="interview-list" aria-live="polite"><\/div>/);
-  assert.ok(html.indexOf('id="interviews-card"') < html.indexOf('id="tools-card"'), "the box sits above Your Tools");
+  assert.ok(html.indexOf('id="panel-interviews"') < html.indexOf('id="tools-card"'), "the box sits above Your Tools");
   assert.ok(!source.includes("buildInterviewBox(entry)"), "application cards no longer carry an interview box");
   assert.match(source, /renderUpcomingInterviews\(\);/);
 });
