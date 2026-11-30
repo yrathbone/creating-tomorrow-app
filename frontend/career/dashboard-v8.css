@@ -407,8 +407,8 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-section { display:
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-text { grid-column: 1; grid-row: 1; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-name { grid-column: 1; grid-row: 2; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-contact { grid-column: 1; grid-row: 3; }
-body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { grid-column: 2; grid-row: 2 / span 2; }
-body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 3; grid-row: 3; align-self: end; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { grid-column: 2; grid-row: 2 / span 2; margin-left: 2.2rem; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 3; grid-row: 2; align-self: start; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1 / -1; }
 /* Beside the links, the Your name box has the same top edge and height as the LinkedIn box. */
 @media (min-width: 801px) {
@@ -421,6 +421,7 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-col
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-contact,
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links,
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 1; grid-row: auto; }
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { margin-left: 0; }
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1; }
 }
 
