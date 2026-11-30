@@ -50,6 +50,26 @@ function applicationCardInfo(entry, now) {
   };
 }
 
+// Pure helper (unit-tested): "Tue, 2 Dec 2026, 9:30 am" from a stored YYYY-MM-DD date and 24-hour HH:MM time.
+// Anything it cannot read is shown as it was stored rather than guessed at.
+function formatInterviewWhen(scheduledOn, scheduledTime) {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(scheduledOn || "");
+  const t = /^(\d{2}):(\d{2})$/.exec(scheduledTime || "");
+  if (!d || !t) return [scheduledOn, scheduledTime].filter(Boolean).join(" ");
+  const when = new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3]), Number(t[1]), Number(t[2]));
+  if (isNaN(when.getTime())) return [scheduledOn, scheduledTime].filter(Boolean).join(" ");
+  const day = when.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  const hour = when.getHours() % 12 || 12;
+  return day + ", " + hour + ":" + t[2] + " " + (when.getHours() < 12 ? "am" : "pm");
+}
+
+// Pure helper (unit-tested): the interview to show on a card - the first one still to come, else the most recent one.
+function nextInterview(interviews, today) {
+  const sorted = (Array.isArray(interviews) ? interviews : []).slice().sort((a, b) => (a.scheduled_on + a.scheduled_time).localeCompare(b.scheduled_on + b.scheduled_time));
+  const day = today || todayIso();
+  return sorted.find((i) => i.scheduled_on >= day) || sorted[sorted.length - 1] || null;
+}
+
 // List or Board: remembered for this tab only (sessionStorage, like the sign-in).
 let applicationView = "list";
 try {
@@ -216,6 +236,9 @@ function buildApplicationCard(entry) {
   });
   extra.push(notes);
 
+  // The Interviews box opens at Interview, and stays while any interview is held (so a round is never hidden by a later status).
+  if (entry.status === "interview" || (entry.interviews || []).length) extra.push(buildInterviewBox(entry));
+
   return buildVisualCard({
     kind: "application",
     tone: info.tone,
@@ -231,6 +254,117 @@ function buildApplicationCard(entry) {
       await loadApplications();
     })],
   });
+}
+
+// The Interviews box on a card: each round with its date and time, Remove, and a form to add the next one.
+function buildInterviewBox(entry) {
+  const box = document.createElement("section");
+  box.className = "application-interviews";
+  box.setAttribute("aria-label", "Interviews for " + entry.job_title);
+
+  const head = document.createElement("h4");
+  head.className = "application-interviews-head";
+  head.textContent = "Interviews";
+  box.appendChild(head);
+
+  const held = entry.interviews || [];
+  if (held.length === 0) {
+    const none = document.createElement("p");
+    none.className = "hint application-interviews-none";
+    none.textContent = "No interview booked yet. Add the date and time below.";
+    box.appendChild(none);
+  } else {
+    const list = document.createElement("ul");
+    list.className = "application-interview-list";
+    for (const interview of held) {
+      const item = document.createElement("li");
+      item.className = "application-interview";
+      const when = document.createElement("span");
+      when.className = "application-interview-when";
+      when.textContent = formatInterviewWhen(interview.scheduled_on, interview.scheduled_time);
+      item.appendChild(when);
+      if (interview.notes) {
+        const notes = document.createElement("span");
+        notes.className = "application-interview-notes";
+        notes.textContent = interview.notes;
+        item.appendChild(notes);
+      }
+      item.appendChild(visualButton("Remove", "entry-remove-btn", async () => {
+        if (!window.confirm("Remove this interview?")) return;
+        const res = await authedFetch("/api/career/applications/" + entry.id + "/interviews/" + interview.id, { method: "DELETE" });
+        if (!res.ok) {
+          window.alert("Couldn’t remove that interview.");
+          return;
+        }
+        await loadApplications();
+      }));
+      list.appendChild(item);
+    }
+    box.appendChild(list);
+  }
+
+  const form = document.createElement("form");
+  form.className = "application-interview-form";
+  const dateLabel = document.createElement("label");
+  dateLabel.className = "application-interview-field";
+  dateLabel.textContent = "Date";
+  const dateInput = document.createElement("input");
+  dateInput.type = "date";
+  dateInput.name = "interview-date";
+  dateInput.required = true;
+  dateLabel.appendChild(dateInput);
+  const timeLabel = document.createElement("label");
+  timeLabel.className = "application-interview-field";
+  timeLabel.textContent = "Time";
+  const timeInput = document.createElement("input");
+  timeInput.type = "time";
+  timeInput.name = "interview-time";
+  timeInput.required = true;
+  timeLabel.appendChild(timeInput);
+  const notesInput = document.createElement("input");
+  notesInput.type = "text";
+  notesInput.name = "interview-notes";
+  notesInput.maxLength = 300;
+  notesInput.placeholder = "Who with, or notes (optional)";
+  notesInput.setAttribute("aria-label", "Interview notes, optional");
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "btn-secondary";
+  submit.textContent = "Add interview";
+  const error = document.createElement("p");
+  error.className = "error application-interview-error";
+  error.setAttribute("role", "alert");
+  error.hidden = true;
+  form.append(dateLabel, timeLabel, notesInput, submit, error);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    error.hidden = true;
+    if (!dateInput.value || !timeInput.value) {
+      error.textContent = "Please enter the date and time of the interview.";
+      error.hidden = false;
+      return;
+    }
+    submit.disabled = true;
+    try {
+      const res = await authedFetch("/api/career/applications/" + entry.id + "/interviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scheduled_on: dateInput.value, scheduled_time: timeInput.value, notes: notesInput.value.trim() || null }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(formatErrorDetail(err.detail, "Couldn’t add that interview."));
+      }
+      await loadApplications();
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+      submit.disabled = false;
+    }
+  });
+  box.appendChild(form);
+  return box;
 }
 
 // The List / Board switch is only shown when there is something to show.
@@ -327,6 +461,14 @@ function renderApplicationBoard(container) {
       when.className = "app-card-when";
       when.textContent = days !== null && days >= 0 ? (days === 0 ? "Applied today" : "Applied " + days + (days === 1 ? " day ago" : " days ago")) : "Applied " + entry.applied_on;
       card.appendChild(when);
+
+      const interview = nextInterview(entry.interviews);
+      if (interview) {
+        const booked = document.createElement("span");
+        booked.className = "app-card-interview";
+        booked.textContent = "Interview " + formatInterviewWhen(interview.scheduled_on, interview.scheduled_time);
+        card.appendChild(booked);
+      }
 
       if (entry.status === "applied" && days !== null && days >= 14) {
         const nudge = document.createElement("span");

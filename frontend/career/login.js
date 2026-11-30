@@ -620,7 +620,8 @@ function updateDashboardSummary() {
   if (statRow && activityRow) {
     statRow.textContent = "";
     activityRow.textContent = "";
-    const scans = typeof allScanHistory !== "undefined" ? allScanHistory.length : 0;
+    // Every saved scan counts, not just the page of them that is loaded (history.js pages the list).
+    const scans = typeof scanHistoryTotal !== "undefined" ? scanHistoryTotal : typeof allScanHistory !== "undefined" ? allScanHistory.length : 0;
     const resumes = typeof allResumeVersions !== "undefined" ? allResumeVersions.length : 0;
     const applied = typeof allApplications !== "undefined" ? allApplications.length : 0;
     // Each tile opens its own list right under its row (key -> #panel-<key>).

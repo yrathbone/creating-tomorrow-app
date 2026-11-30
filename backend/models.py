@@ -267,6 +267,21 @@ class Application(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ApplicationInterview(Base):
+    """One interview for an application (migration 0014), added while the application is at Interview. A search often has
+    several rounds (phone screen, panel, final), so each round is its own row. scheduled_on is YYYY-MM-DD and scheduled_time
+    is 24-hour HH:MM, both text, matching how this codebase stores dates. Removed along with its application.
+    """
+    __tablename__ = "application_interviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    scheduled_on: Mapped[str] = mapped_column(String)
+    scheduled_time: Mapped[str] = mapped_column(String)
+    notes: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Opportunity(Base):
     """A job link a member saved themselves (C-52 MVP-0). The server never fetches the link. Owned by the career profile.
 

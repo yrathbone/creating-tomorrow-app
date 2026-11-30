@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -41,14 +41,14 @@ from career.term_pipeline import build_checked_resume, dedupe_skills, keyword_ch
 from career.skill_scan import SkillScanError, start_skill_scan
 from db import get_db_session, release_db_connection
 from extractor import extract_text_async
-from models import Application, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
+from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
 from limits import BoundedDict, BoundedDictList, BoundedList, Long, Medium, Short, Tiny
 from errors import internal_error
 from ai_status import ai_failure
 from abuse_guard import user_ai_guard
 from download_names import attachment_headers
 from profile_copy import build_profile_copy_bytes
-from resume_builder import build_resume_bytes
+from resume_builder import build_match_recap_bytes, build_resume_bytes
 
 router = APIRouter()
 
@@ -1400,17 +1400,18 @@ def _scan_history_to_dict(s: ScanHistory) -> dict:
 
 @router.get("/scan-history")
 async def list_scan_history(
+    response: Response,
+    offset: int = Query(0, ge=0, le=100000),
+    limit: int = Query(MAX_HISTORY_LIST, ge=1, le=MAX_HISTORY_LIST),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
+    # One page at a time, newest first. X-Total-Count is every saved scan, so the list can offer "Load more" and count them all.
     profile = get_career_profile_or_404(db, current_user)
-    entries = (
-        db.query(ScanHistory)
-        .filter_by(career_profile_id=profile.id)
-        .order_by(ScanHistory.created_at.desc())
-        .limit(MAX_HISTORY_LIST)
-        .all()
-    )
+    scans = db.query(ScanHistory).filter_by(career_profile_id=profile.id)
+    total = scans.count()
+    entries = scans.order_by(ScanHistory.created_at.desc(), ScanHistory.id.desc()).offset(offset).limit(limit).all()
+    response.headers["X-Total-Count"] = str(total)
     return [_scan_history_to_dict(s) for s in entries]
 
 
@@ -1470,6 +1471,30 @@ async def delete_scan_history(
     db.delete(entry)
     db.commit()
     return {"deleted": True}
+
+
+@router.get("/scan-history/{scan_history_id}/report")
+async def download_scan_report(
+    scan_history_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    # A saved job comparison as a Word document: the same sections as the Right Fit recap download. Only comparisons have a report.
+    profile = get_career_profile_or_404(db, current_user)
+    entry = _get_scan_history_or_404(db, profile, scan_history_id)
+    report = (entry.result_data or {}).get("match_report")
+    if entry.scan_type != "job_comparison" or not isinstance(report, dict):
+        raise HTTPException(status_code=404, detail="This scan has no report to download.")
+    name = (profile.display_name or "").strip()
+    try:
+        docx_bytes = build_match_recap_bytes(report, name)
+    except Exception as e:
+        raise internal_error(e, "build document")
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers=attachment_headers(name, "_Right_Fit_Recap.docx", fallback="Candidate"),
+    )
 
 
 def _resume_version_to_dict(v: ResumeVersion) -> dict:
@@ -1770,7 +1795,110 @@ async def list_applications(
         .order_by(Application.applied_on.desc(), Application.id.desc())
         .all()
     )
-    return [_application_to_dict(a) for a in entries]
+    interviews = _interviews_by_application(db, [a.id for a in entries])
+    return [{**_application_to_dict(a), "interviews": interviews.get(a.id, [])} for a in entries]
+
+
+# --- Interviews (migration 0014): each round an application reaches the Interview stage gets a date and a time. Each one is
+# owned through its application, which is checked against the profile first, the same as every other application route.
+
+MAX_INTERVIEWS_PER_APPLICATION = 20
+_ISO_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class ApplicationInterviewIn(BaseModel):
+    scheduled_on: Tiny
+    scheduled_time: Tiny
+    notes: Short | None = None
+
+
+def _interview_to_dict(i: ApplicationInterview) -> dict:
+    return {
+        "id": i.id,
+        "application_id": i.application_id,
+        "scheduled_on": i.scheduled_on,
+        "scheduled_time": i.scheduled_time,
+        "notes": i.notes,
+        "created_at": i.created_at.isoformat() if i.created_at else None,
+    }
+
+
+def _interviews_by_application(db: Session, application_ids: list[int]) -> dict[int, list[dict]]:
+    if not application_ids:
+        return {}
+    try:
+        rows = (
+            db.query(ApplicationInterview)
+            .filter(ApplicationInterview.application_id.in_(application_ids))
+            .order_by(ApplicationInterview.scheduled_on, ApplicationInterview.scheduled_time, ApplicationInterview.id)
+            .all()
+        )
+    except (OperationalError, ProgrammingError):
+        db.rollback()  # the interviews table is not migrated yet: the tracker still works, with no interview boxes
+        return {}
+    grouped: dict[int, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(row.application_id, []).append(_interview_to_dict(row))
+    return grouped
+
+
+def _validated_interview_fields(req: ApplicationInterviewIn) -> dict:
+    scheduled_on = (req.scheduled_on or "").strip()
+    try:
+        valid_on = bool(_ISO_DATE.match(scheduled_on)) and date.fromisoformat(scheduled_on) is not None
+    except ValueError:
+        valid_on = False
+    if not valid_on:
+        raise HTTPException(status_code=400, detail="Please enter the interview date.")
+    scheduled_time = (req.scheduled_time or "").strip()
+    if not _ISO_TIME.match(scheduled_time):
+        raise HTTPException(status_code=400, detail="Please enter the interview time.")
+    return {
+        "scheduled_on": scheduled_on,
+        "scheduled_time": scheduled_time,
+        "notes": (req.notes or "").strip() or None,
+    }
+
+
+@router.post("/applications/{application_id}/interviews")
+async def add_application_interview(
+    application_id: int,
+    req: ApplicationInterviewIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    entry = db.query(Application).filter_by(id=application_id, career_profile_id=profile.id).one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    fields = _validated_interview_fields(req)
+    held = db.query(ApplicationInterview).filter_by(application_id=entry.id).count()
+    if held >= MAX_INTERVIEWS_PER_APPLICATION:
+        raise HTTPException(status_code=400, detail="This application already has the most interviews it can hold. Remove one first.")
+    row = ApplicationInterview(application_id=entry.id, **fields)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _interview_to_dict(row)
+
+
+@router.delete("/applications/{application_id}/interviews/{interview_id}")
+async def delete_application_interview(
+    application_id: int,
+    interview_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    entry = db.query(Application).filter_by(id=application_id, career_profile_id=profile.id).one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    row = db.query(ApplicationInterview).filter_by(id=interview_id, application_id=entry.id).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Interview not found.")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True}
 
 
 @router.put("/applications/{application_id}")
