@@ -376,9 +376,13 @@ body.chrome-v6.dashboard-v4 #upload-resume-btn:hover { background: var(--v4-gold
 body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: 206px minmax(0, 1fr) minmax(0, 15rem); align-items: center; column-gap: 1.5rem; padding-left: 1.75rem; }
 body.chrome-v6.dashboard-v4 .cp-edit { grid-column: 1; grid-row: 1; justify-self: start; }
 body.chrome-v6.dashboard-v4 .cp-id { grid-column: 2; grid-row: 1; }
-/* On a wide screen the name, contact line and LinkedIn link sit above the LinkedIn box beside them. */
+/* On a wide screen the Y sits just before the name, so the name, contact line and LinkedIn link line up above the LinkedIn box. */
 @media (min-width: 801px) {
-  body.chrome-v6.dashboard-v4 .cp-id-text { margin-left: 3.4rem; }
+  body.chrome-v6.dashboard-v4 .cp-avatar { margin-left: 3.4rem; }
+}
+/* On a wide screen the Career Foundation strip sits above the Preferred Resume Layout, on the same left edge. */
+@media (min-width: 801px) {
+  body.chrome-v6.dashboard-v4 .cp-status .mc-progress { margin-left: -2.36rem; }
 }
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: flex-start; gap: 0.4rem; padding: 0; min-width: 0; }
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress-body { flex: 1 1 auto; min-width: 0; text-align: left; }
@@ -420,13 +424,13 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-colu
 /* The note sits on the City label's line, and the address box on the City box's line. */
 body.chrome-v6.dashboard-v4 #profile-basics-form .profile-link-row > .hint { margin: 0.6rem 0 -1.3px; }
 /* The preview box shows one third of the three-page picture; data-layout picks which third. */
-body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview { margin: 0.6rem auto 0; width: 240px; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview { margin: 0.6rem auto 0; width: 220px; }
 /* On a wide screen the enlarged preview hangs below the menu, so it does not push the rows of the form down. */
 @media (min-width: 801px) {
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { position: relative; }
   body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview { position: absolute; top: 100%; left: 0; margin: 0.6rem 0 0; }
 }
-body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page { width: 240px; box-sizing: border-box; aspect-ratio: 1 / 1.26; border: 1px solid var(--v4-line); border-radius: 6px; background-image: url("layout-previews/resume-layouts.png"); background-repeat: no-repeat; background-size: 300% auto; background-position: 0% 0; padding: 0; display: block; cursor: zoom-in; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page { width: 220px; box-sizing: border-box; aspect-ratio: 1 / 1.26; border: 1px solid var(--v4-line); border-radius: 6px; background-image: url("layout-previews/resume-layouts.png"); background-repeat: no-repeat; background-size: 300% auto; background-position: 0% 0; padding: 0; display: block; cursor: zoom-in; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page[data-layout="modern"] { background-position: 50% 0; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page[data-layout="traditional"] { background-position: 100% 0; }
 /* The menu matches the Your name box: the same width and height, and its top edge on the same line. */
