@@ -22,13 +22,14 @@ test("the page order is My career profile, My job search, Your tools, then the w
   assert.ok(profile > 0 && profile < general && general < search && search < job && job < tools && tools < opp && opp < feedback);
 });
 
-test("Your tools holds three tiles; the next step sits under My job search", () => {
+test("Your tools holds four tiles, Build My Resume first; the next step sits under My job search", () => {
   const tools = html.indexOf('id="tools-card"');
   const block = html.slice(tools, html.indexOf('class="card span-2 opportunities-card"'));
   assert.match(html.slice(html.indexOf("<h2>My Job Search</h2>"), tools), /<section class="next-step" id="next-step"/);
   assert.ok(!block.includes('id="next-step"'), "the next step is no longer inside Your tools");
-  assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 3);
-  for (const name of ["Discover Your Fit", "Refine My LinkedIn", "Job Matches"]) {
+  assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 4);
+  assert.match(block, /<span class="stat-number">Build My Resume<\/span><button type="button" class="btn-secondary" data-tool-target="showcase-open-btn">Open<\/button>/);
+  for (const name of ["Build My Resume", "Discover Your Fit", "Refine My LinkedIn", "Job Matches"]) {
     assert.ok(block.includes(`<span class="stat-number">${name}</span>`), name);
   }
   assert.strictEqual((block.match(/Coming next/g) || []).length, 1);
