@@ -414,7 +414,8 @@ body.chrome-v6.dashboard-v4 #profile-link-add-btn { max-width: 350px; }
 body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; max-width: none; min-height: 39.6px; height: 39.6px; padding-top: 0; padding-bottom: 0; }
 
 /* The resume header form sits right under Edit Your Profile, on the same left edge. The heading starts the left column, and the name, then city, phone and email, sit directly under it. The links sit beside them, in their own column, and the preferred layout stays on the right. Save and Cancel sit under them, on the lane edge. */
-body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { max-width: none; margin: 0; padding-left: 1.75rem; display: grid; grid-template-columns: 250px minmax(0, 1fr) 230px; gap: 0.6rem 1.4rem; align-items: start; }
+/* The resume header form sits on a soft gold ground, from the dashboard's gold wash. */
+body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { max-width: none; margin: 0; padding-left: 1.75rem; display: grid; grid-template-columns: 250px minmax(0, 1fr) 230px; gap: 0.6rem 1.4rem; align-items: start; background: var(--v4-gold-wash); }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-section { display: grid; gap: 0.5rem; align-content: start; min-width: 0; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-text { grid-column: 1; grid-row: 1; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-name { grid-column: 1; grid-row: 2; }
