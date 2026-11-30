@@ -408,7 +408,14 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-text { grid-column
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-name { grid-column: 1; grid-row: 2; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-contact { grid-column: 1; grid-row: 3; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { grid-column: 2; grid-row: 2 / span 2; margin-left: 2.2rem; }
-body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 3; grid-row: 2; align-self: start; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 3; grid-row: 2 / span 2; align-self: start; justify-self: center; margin-left: -0.85rem; }
+/* The note sits on the City label's line, and the address box on the City box's line. */
+body.chrome-v6.dashboard-v4 #profile-basics-form .profile-link-row > .hint { margin: 0.6rem 0 -1.3px; }
+/* The preview box shows one third of the three-page picture; data-layout picks which third. */
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview { margin: 0.6rem auto 0; width: 180px; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page { width: 180px; box-sizing: border-box; aspect-ratio: 1 / 1.26; border: 1px solid var(--v4-line); border-radius: 6px; background-image: url("layout-previews/resume-layouts.png"); background-repeat: no-repeat; background-size: 300% auto; background-position: 0% 0; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page[data-layout="modern"] { background-position: 50% 0; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page[data-layout="traditional"] { background-position: 100% 0; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1 / -1; }
 /* Beside the links, the Your name box has the same top edge and height as the LinkedIn box. */
 @media (min-width: 801px) {
