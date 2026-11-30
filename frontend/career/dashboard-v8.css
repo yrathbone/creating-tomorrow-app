@@ -363,7 +363,10 @@ body.chrome-v6.dashboard-v4 .profile-link-row { display: grid; grid-template-col
 body.chrome-v6.dashboard-v4 .profile-link-row select { width: 100%; font: inherit; font-size: 0.92rem; padding: 0.5rem 0.6rem; border: 1px solid var(--v4-line); border-radius: 8px; background: transparent; min-width: 0; box-sizing: border-box; }
 body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-label,
 body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-url { width: 100%; min-width: 0; }
-body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-remove { width: 7.5rem; min-height: 46px; box-sizing: border-box; border-radius: 8px; }
+body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-remove { width: 100%; min-height: 40px; box-sizing: border-box; border-radius: 8px; }
+/* Add a link and Remove share one line: two halves of the phone line's width, so the pair sits on the Phone box's line. */
+body.chrome-v6.dashboard-v4 .profile-link-actions { display: grid; grid-template-columns: 121px 121px; column-gap: 8px; align-items: center; }
+body.chrome-v6.dashboard-v4 .profile-link-more { margin: 0.5rem 0 -1.7px; font-size: 0.85rem; font-weight: 600; color: var(--v4-ink); line-height: 1.5; }
 
 /* Manage Your Experience is gold, the same as the other start-here button. */
 body.chrome-v6.dashboard-v4 #upload-resume-btn { background: var(--v4-gold); border-color: var(--v4-gold); color: var(--v4-ink); }
@@ -400,7 +403,7 @@ body.chrome-v6.dashboard-v4 #next-step-btn { margin-left: 0.45rem; }
 body.chrome-v6.dashboard-v4 #profile-resume-layout,
 body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; min-height: 46px; box-sizing: border-box; font-size: 0.95rem; border-radius: 8px; }
 body.chrome-v6.dashboard-v4 #profile-link-add-btn { max-width: 350px; }
-body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 7.5rem; max-width: none; }
+body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; max-width: none; min-height: 40px; }
 
 /* The resume header form sits right under Edit Your Profile, on the same left edge. The heading starts the left column, and the name, then city, phone and email, sit directly under it. The links sit beside them, in their own column, and the preferred layout stays on the right. Save and Cancel sit under them, on the lane edge. */
 body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { max-width: none; margin: 0; padding-left: 1.75rem; display: grid; grid-template-columns: 250px minmax(0, 1fr) 230px; gap: 0.6rem 1.4rem; align-items: start; }
@@ -408,8 +411,8 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-section { display:
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-text { grid-column: 1; grid-row: 1; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-name { grid-column: 1; grid-row: 2; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-contact { grid-column: 1; grid-row: 3; }
-body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { grid-column: 2; grid-row: 2 / span 2; margin-left: 2.2rem; }
-body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 3; grid-row: 2 / span 2; align-self: start; justify-self: center; margin-left: -0.85rem; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { grid-column: 2; grid-row: 2 / span 2; margin-left: 3.7rem; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 3; grid-row: 2 / span 2; align-self: start; justify-self: center; margin-left: -4.7rem; }
 /* The note sits on the City label's line, and the address box on the City box's line. */
 body.chrome-v6.dashboard-v4 #profile-basics-form .profile-link-row > .hint { margin: 0.6rem 0 -1.3px; }
 /* The preview box shows one third of the three-page picture; data-layout picks which third. */
