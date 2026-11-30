@@ -68,7 +68,6 @@ test("Sign Out is a gold button with navy text, never white on white", () => {
 
 test("the signed-in dashboard uses the founder-approved copy, word for word", () => {
   const html = read("career", "login.html");
-  const next = read("career", "js", "nextStep.js");
   for (const line of [
     "<p>See Your Value. Build Your Tomorrow.</p>",
     '<h2 id="general-resume-heading" tabindex="-1">Build My Resume</h2>',
@@ -79,9 +78,6 @@ test("the signed-in dashboard uses the founder-approved copy, word for word", ()
     '<p class="hint">Download your information or delete your account anytime.</p>',
   ]) assert.ok(html.includes(line), line);
   // the application tracker step is one line: a title only (founder-approved "Track Your Applications"), no sentence under it
-  assert.ok(next.includes('title: "Track Your Applications",'));
-  assert.match(next, /key: "track-application", title: "Track Your Applications",\s+text: "",/);
-  assert.ok(next.includes('textEl.hidden = !step.text'));
   // the My Career card is its heading and the tiles, with no sentence between them (founder, 2026-11-03)
   assert.ok(!html.includes("Your Experience Matters."));
   // the headings and controls are unchanged
@@ -99,20 +95,3 @@ test("the dashboard makes no restore, transfer or completeness promise about the
   assert.ok(!/restor|transfer your|import your/i.test(html.slice(html.indexOf('id="export-readable-btn"') - 200, html.indexOf('id="export-profile-btn"') + 600)));
 });
 
-test("the next-step band is plain white with a smaller sentence, no yellow wash or gold edge", () => {
-  const rule = css.match(/body\.chrome-v6\.dashboard-v4 \.next-step \{[^}]*\}/)[0];
-  assert.match(rule, /background: #ffffff/);
-  assert.match(rule, /box-shadow: none/);
-  assert.ok(!/gold|ffb000|fdf8ea/i.test(rule), "no yellow in the band rule");
-  assert.match(css, /\.next-step p#next-step-text \{ font-size: 0\.84rem;/);
-});
-
-test("every next-step sentence is one short line (60 characters or fewer)", () => {
-  const src = read("career", "js", "nextStep.js");
-  const sentences = src.split("\n")
-    .map((line) => line.match(/^\s*text: (.*?),\s*$/))
-    .filter(Boolean)
-    .map((m) => new Function("STALE_APPLICATION_DAYS", "return " + m[1])(14));
-  assert.ok(sentences.length >= 10, "found the sentences: " + sentences.length);
-  for (const text of sentences) assert.ok(text.length <= 60, text.length + " characters: " + text);
-});

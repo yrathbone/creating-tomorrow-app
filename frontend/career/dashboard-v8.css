@@ -60,25 +60,9 @@ body.chrome-v6.dashboard-v4 .nav-links a.nav-signout:hover { background: var(--c
 body.chrome-v6.dashboard-v4 * { font-weight: 400 !important; }
 body.chrome-v6.dashboard-v4 button, body.chrome-v6.dashboard-v4 .btn-primary, body.chrome-v6.dashboard-v4 .btn-secondary,
 body.chrome-v6.dashboard-v4 .btn-green, body.chrome-v6.dashboard-v4 .btn-crimson, body.chrome-v6.dashboard-v4 .btn-danger,
-body.chrome-v6.dashboard-v4 .nav-links a, body.chrome-v6.dashboard-v4 .next-step-btn { font-weight: 500 !important; }
+body.chrome-v6.dashboard-v4 .nav-links a { font-weight: 500 !important; }
 body.chrome-v6.dashboard-v4 p b, body.chrome-v6.dashboard-v4 p strong, body.chrome-v6.dashboard-v4 li b, body.chrome-v6.dashboard-v4 li strong { font-weight: 500 !important; }
 body.chrome-v6.dashboard-v4 .nav-wordmark, body.chrome-v6.dashboard-v4 .nav-wordmark * { font-weight: 700 !important; }
-
-/* ---------- "Your next step": a calm white band (no yellow wash or gold edge) with a smaller supporting sentence ---------- */
-body.chrome-v6.dashboard-v4 .next-step { background: #ffffff; background-image: none; box-shadow: none; border-bottom: 1px solid var(--v4-line-soft); }
-body.chrome-v6.dashboard-v4 .next-step p#next-step-text { font-size: 0.84rem; line-height: 1.4; }
-
-/* ---------- the band sits inside the My Job Search card, so its button starts on the same edge as the Showcase Experience button above ---------- */
-body.chrome-v6.dashboard-v4 .next-step { padding-left: 0; padding-right: 0; }
-
-/* ---------- the next-step band can carry a second button (Continue comparison beside Open my applications) ---------- */
-body.chrome-v6.dashboard-v4 .next-step-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
-body.chrome-v6.dashboard-v4 .next-step-btn-secondary { background: #ffffff; color: var(--v4-blue); border: 2px solid var(--v4-blue); box-shadow: none; }
-body.chrome-v6.dashboard-v4 .next-step-btn-secondary:hover { background: #ffffff; color: var(--v4-blue-deep); border-color: var(--v4-blue-deep); }
-body.chrome-v6.dashboard-v4 .next-step-btn-secondary[hidden] { display: none; }
-@media (max-width: 640px) {
-  body.chrome-v6.dashboard-v4 .next-step-actions { width: 100%; flex-direction: column; align-items: stretch; }
-}
 
 /* ---------- the Discover Your Fit card shows only "+ Add a job": Continue comparison lives in the next-step band ----------
    The card's own Continue button stays in the page (hidden) because the band's button presses it, so there is one reopen flow. */
@@ -215,9 +199,6 @@ body.chrome-v6.dashboard-v4 .btn-danger-outline { border-radius: 10px; }
 /* ---------- type: the dashboard matches the public site: 36px page title (30px on phones), 24px section heading, 20px card title, 16px body text in near-black ---------- */
 body.chrome-v6.dashboard-v4 .dashboard-hero h1 { font-size: 36px; }
 body.chrome-v6.dashboard-v4 .dashboard-hero > p { font-size: 16px; font-weight: 400; color: var(--v4-ink); }
-body.chrome-v6.dashboard-v4 .next-step-copy h2 { font-size: 18px; }
-body.chrome-v6.dashboard-v4 .next-step-body { justify-content: flex-start; }
-body.chrome-v6.dashboard-v4 .next-step-actions { order: -1; }
 body.chrome-v6.dashboard-v4 .dashboard-grid > .card .dashboard-card-header h2 { font-size: 20px; }
 @media (max-width: 620px) {
   body.chrome-v6.dashboard-v4 .dashboard-hero h1 { font-size: 30px; }
@@ -235,15 +216,9 @@ body.chrome-v6.dashboard-v4 .skill-tone-1 { --tone: var(--c6-gold-hover); }
 /* ---------- gold section lines at every width (phones, iPads and laptops): the dashboard's section dividers and the next-step band use the site's gold. The General Resume card is coloured by its id in the main stylesheet, so it is targeted by id too. ---------- */
 body.chrome-v6.dashboard-v4 .dashboard-grid > .card { border-top: 1.5px solid var(--c6-gold); }
 body.chrome-v6.dashboard-v4 .dashboard-grid > .card#general-resume-card { border-top-color: var(--c6-gold); }
-body.chrome-v6.dashboard-v4 .next-step { border-top: 0; border-bottom: 0; }
 
 /* ---------- the privacy link sits under the hero on the right, with the same space the home page gives its Privacy line ---------- */
 body.chrome-v6.dashboard-v4 .dash-panel > .privacy-mark { display: block; text-align: right; margin: 0.5rem 0 1.25rem; padding: 0 0.5rem; font-size: 1rem; }
-
-/* ---------- phones: the order matches desktop, so the Career Profile strip sits above "Your next step" and both sit below the hero ---------- */
-@media (max-width: 640px) {
-  body.chrome-v6.dashboard-v4 .dash-panel > .next-step { order: 0; }
-}
 
 /* ---------- Discover Your Fit and Showcase your experience: their headings and empty-state buttons are centred, and the grey lines beside them are gold (the line above the Career Profile strip, and the divider between the two cards on laptops) ---------- */
 body.chrome-v6.dashboard-v4 .dashboard-grid > .resume-card .dashboard-card-header { justify-content: flex-start; }
@@ -388,16 +363,10 @@ body.chrome-v6.dashboard-v4 .cp-status .mc-progress { grid-column: 3; grid-row: 
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress-body { flex: 1 1 auto; min-width: 0; text-align: left; }
 body.chrome-v6.dashboard-v4 .cp-status .mc-progress.complete .mc-progress-mascot { position: static; display: block; flex: none; width: 22px; height: auto; }
 
-/* Four buttons share one width and one left edge, between the two guide lines: Edit Your Profile, Manage Your Experience, Showcase Experience and Continue Your Application. Their left edge is the hero's text edge. */
+/* Two buttons share one width and one left edge, between the two guide lines: Edit Your Profile and Manage Your Experience. Their left edge is the hero's text edge. */
 body.chrome-v6.dashboard-v4 #edit-profile-btn,
-body.chrome-v6.dashboard-v4 #upload-resume-btn,
-body.chrome-v6.dashboard-v4 #showcase-open-btn,
-body.chrome-v6.dashboard-v4 #next-step-btn { width: 206px; box-sizing: border-box; white-space: nowrap; padding-left: 0.75rem; padding-right: 0.75rem; }
-body.chrome-v6.dashboard-v4 #upload-resume-btn,
-body.chrome-v6.dashboard-v4 #showcase-open-btn,
-body.chrome-v6.dashboard-v4 #next-step-btn { font-size: 0.9rem; }
-body.chrome-v6.dashboard-v4 #showcase-open-btn,
-body.chrome-v6.dashboard-v4 #next-step-btn { margin-left: 0.45rem; }
+body.chrome-v6.dashboard-v4 #upload-resume-btn { width: 206px; box-sizing: border-box; white-space: nowrap; padding-left: 0.75rem; padding-right: 0.75rem; }
+body.chrome-v6.dashboard-v4 #upload-resume-btn { font-size: 0.9rem; }
 
 /* On a narrower screen the strip stacks: Edit Your Profile, then the name and details, then the progress, each on its own line. */
 @media (max-width: 800px) {
@@ -488,16 +457,3 @@ body.chrome-v6.dashboard-v4 .stat-prep { --tile-icon: url("data:image/svg+xml,%3
 /* Build My Resume is the red tool: its tile has a red top edge and a red Open button (the site's crimson). */
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .tool-build { --edge: var(--c6-crimson); }
 
-/* Showcase Experience: five clickable tiles (Roles, Education, Certifications, Skills, Languages) in one row, like the profile tiles.
-   A tile opens its items below it. Skills open into resume sections (each one a closed details panel with its skills as chips). */
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 0.65rem; margin-top: 0.6rem; }
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-tile { display: grid; gap: 0.2rem; justify-items: center; min-height: 92px; padding: 0.7rem 0.5rem; background: var(--v4-card); border: 1px solid var(--v4-line); border-top: 3px solid var(--c6-blue); border-radius: 10px; cursor: pointer; font: inherit; color: var(--v4-ink); }
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-tile[aria-pressed="true"] { border-color: var(--c6-blue); box-shadow: 0 0 0 3px var(--v4-blue-ring); }
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-tile .stat-number { font-size: 1.4rem; font-weight: 750; color: var(--v4-ink); line-height: 1.15; }
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-tile .stat-label { font-size: 0.83rem; font-weight: 600; color: var(--v4-muted); }
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-detail { margin-top: 0.9rem; }
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-skill-group { border-top: 1px solid var(--v4-line); padding: 0.5rem 0; }
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-skill-group summary { cursor: pointer; font-weight: 700; color: var(--v4-ink); min-height: 44px; display: flex; align-items: center; }
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-count { color: var(--v4-muted); font-weight: 600; margin-left: 0.35rem; }
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-chips { list-style: none; margin: 0.4rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
-body.chrome-v6.dashboard-v4 #showcase-card .showcase-chips li { border: 1px solid var(--v4-line); border-radius: 999px; padding: 0.2rem 0.6rem; font-size: 0.82rem; color: var(--v4-ink); background: var(--v4-card); overflow-wrap: anywhere; }

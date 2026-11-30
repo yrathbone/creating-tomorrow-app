@@ -46,7 +46,6 @@ test("the signed-in dashboard uses the locked palette: flat, two-tone icons, no 
   }
   for (const gone of ["6d28d9", "be185d", "%236d28d9", "%23be185d", "%23047857", "%23b45309"]) assert.ok(!css.includes(gone), `leftover colour ${gone}`);
   assert.match(css, /--v4-shadow: none/);
-  assert.match(css, /\.next-step \{ background: var\(--v4-gold-wash\); background-image: none; \}/);
 });
 
 test("the inner pages never scroll sideways: the centred Career Tools panel (sized by 100vw, which counts the scrollbar) is clipped by the body", () => {

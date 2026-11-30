@@ -10,7 +10,7 @@ const read = (p) => fs.readFileSync(path.join(FRONTEND, p), "utf8");
 const PAGES = fs.readdirSync(FRONTEND).filter((f) => f.endsWith(".html")).concat(fs.readdirSync(path.join(FRONTEND, "career")).filter((f) => f.endsWith(".html")).map((f) => "career/" + f));
 
 // the founder asked for title case on these two dashboard buttons (2026-11-29); the scheme document itself is unchanged
-const ASKED_FOR_TITLE_CASE = new Set(["Showcase Experience", "Continue Your Application", "Manage Your Experience", "Edit Profile", "Edit Your Profile", "Enter Manually", "Upload My Resume"]);
+const ASKED_FOR_TITLE_CASE = new Set(["Showcase Experience", "Manage Your Experience", "Edit Profile", "Edit Your Profile", "Enter Manually", "Upload My Resume"]);
 
 // words that keep their capitals inside a button label: tool and page names, and proper names
 const NAMES = new Set(["Career", "Profile", "Tools", "Learn", "LinkedIn", "ATS", "Word", "Right", "Fit", "Elevate", "Spotlight", "Prepare", "Beginning", "Refine", "Guide", "About", "PDF", "Cognito", "Privacy", "Terms", "Free", "Skills"]);
