@@ -577,33 +577,50 @@ function openSnapshotPanel(key, toggle) {
   }
 }
 
-// Showcase Experience (in My career profile) is a short view of the profile: roles, education, certifications, skills and languages,
-// all at once. It stays hidden until its button opens it, and each list is filled from what is saved right then.
-function renderShowcaseView() {
-  const fill = (id, names) => {
-    const list = document.getElementById(id);
-    if (!list) return;
-    list.textContent = "";
-    if (names.length === 0) {
-      const none = document.createElement("li");
-      none.className = "hint";
-      none.textContent = "None yet";
-      list.appendChild(none);
-      return;
-    }
-    for (const name of names) {
-      const item = document.createElement("li");
-      item.textContent = name;
-      list.appendChild(item);
-    }
+// Showcase Experience (in My career profile): five tiles with what is saved, and a tile opens its items below as read-only cards.
+// The view is rebuilt each time it opens, so it always shows what is saved right then. The lists come from the globals above.
+function showcaseData() {
+  return {
+    roles: allExperiences,
+    education: allEducation,
+    certifications: allCertifications,
+    skills: allSkills,
+    languages: typeof allLanguages !== "undefined" ? allLanguages : [],
   };
-  const names = (list, pick) => (Array.isArray(list) ? list : []).map(pick).filter(Boolean);
-  fill("showcase-roles", names(allExperiences, (e) => e.title));
-  fill("showcase-education", names(allEducation, (e) => e.institution));
-  fill("showcase-certifications", names(allCertifications, (c) => c.name));
-  fill("showcase-skills", names(allSkills, (s) => s.name));
-  fill("showcase-languages", names(typeof allLanguages !== "undefined" ? allLanguages : [], (l) => l.name));
 }
+function renderShowcaseView() {
+  const row = document.getElementById("showcase-tiles");
+  const detail = document.getElementById("showcase-detail");
+  row.textContent = "";
+  for (const tile of showcaseTiles(showcaseData())) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "stat-card showcase-tile stat-" + tile.key;
+    button.dataset.showcase = tile.key;
+    button.setAttribute("aria-pressed", "false");
+    const number = document.createElement("span");
+    number.className = "stat-number";
+    number.textContent = String(tile.number);
+    const label = document.createElement("span");
+    label.className = "stat-label";
+    label.textContent = tile.label;
+    button.append(number, label);
+    row.appendChild(button);
+  }
+  detail.textContent = "";
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = "Choose a section above to see its items.";
+  detail.appendChild(hint);
+}
+document.getElementById("showcase-tiles").addEventListener("click", (e) => {
+  const tile = e.target.closest("[data-showcase]");
+  if (!tile) return;
+  for (const button of document.querySelectorAll("#showcase-tiles [data-showcase]")) {
+    button.setAttribute("aria-pressed", String(button === tile));
+  }
+  renderShowcaseSection(document.getElementById("showcase-detail"), tile.dataset.showcase, showcaseData());
+});
 document.getElementById("showcase-open-btn").addEventListener("click", () => {
   renderShowcaseView();
   const card = document.getElementById("showcase-card");

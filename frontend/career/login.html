@@ -529,14 +529,9 @@
         <div style="margin-top:12px;"><button type="button" id="showcase-open-btn" class="btn-gold">Showcase Experience</button></div>
           <div class="card span-2 resume-card showcase-card" id="showcase-card" hidden>
             <div class="dashboard-card-header"><h2 id="showcase-heading" tabindex="-1">Showcase Experience</h2><button type="button" id="showcase-close-btn" class="btn-secondary general-close">Close</button></div>
-            <p class="hint">Your roles, education, certifications, skills and languages in one short view. Edit them in your career profile.</p>
-            <div class="showcase-grid">
-              <section class="showcase-group" aria-labelledby="showcase-roles-title"><h3 id="showcase-roles-title">Roles</h3><ul class="showcase-list" id="showcase-roles"></ul></section>
-              <section class="showcase-group" aria-labelledby="showcase-education-title"><h3 id="showcase-education-title">Education</h3><ul class="showcase-list" id="showcase-education"></ul></section>
-              <section class="showcase-group" aria-labelledby="showcase-certifications-title"><h3 id="showcase-certifications-title">Certifications</h3><ul class="showcase-list" id="showcase-certifications"></ul></section>
-              <section class="showcase-group" aria-labelledby="showcase-skills-title"><h3 id="showcase-skills-title">Skills</h3><ul class="showcase-list" id="showcase-skills"></ul></section>
-              <section class="showcase-group" aria-labelledby="showcase-languages-title"><h3 id="showcase-languages-title">Languages</h3><ul class="showcase-list" id="showcase-languages"></ul></section>
-            </div>
+            <p class="hint">Your roles, education, certifications, skills and languages in one place. Choose a section to see its items. Edit them in your career profile.</p>
+            <div class="showcase-tiles" id="showcase-tiles" role="group" aria-label="Showcase sections"></div>
+            <div class="showcase-detail" id="showcase-detail" aria-live="polite"></div>
           </div>
         </div>
 
@@ -1022,6 +1017,7 @@
   <script src="js/auth.js"></script>
   <script src="../loading.js"></script>
   <script src="js/visualCards.js"></script>
+  <script src="js/showcase.js"></script>
   <script src="js/resumeLayout.js"></script>
   <script src="js/resumeDownload.js"></script>
   <script src="login.js"></script>
