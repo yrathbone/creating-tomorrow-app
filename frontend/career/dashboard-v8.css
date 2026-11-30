@@ -436,25 +436,25 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-col
 body.chrome-v6.dashboard-v4 .mc-identity-actions button, body.chrome-v6.dashboard-v4 .editor-head-actions button { margin: 0; }
 
 /* Interview rounds on an application card: one row per round, then a small form for the next one. */
-body.chrome-v6.dashboard-v4 .vcard .application-interviews { display: grid; gap: 0.45rem; margin-top: 0.3rem; padding-top: 0.5rem; border-top: 1px solid var(--v4-line); }
-body.chrome-v6.dashboard-v4 .vcard .application-interviews-head { margin: 0; font-size: 0.82rem; font-weight: 700; color: var(--v4-ink); }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; font-size: 0.82rem; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-when { font-weight: 650; color: var(--v4-ink); }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-notes { flex: 1 1 8rem; min-width: 0; color: var(--v4-muted); }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-field { display: grid; gap: 0.2rem; font-size: 0.76rem; color: var(--v4-muted); }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-form input { min-height: 44px; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-form input[name="interview-notes"],
-body.chrome-v6.dashboard-v4 .vcard .application-interview-form input[name="interview-who"] { flex: 1 1 10rem; min-width: 0; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-editor[hidden] { display: none; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-with { color: var(--v4-ink); font-size: 0.82rem; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-left: auto; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-actions button { min-height: 44px; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-editor { margin-top: 0.4rem; width: 100%; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-form button { min-height: 44px; }
-body.chrome-v6.dashboard-v4 .vcard .application-interview-error { flex-basis: 100%; margin: 0; }
+body.chrome-v6.dashboard-v4 .application-interviews { display: grid; gap: 0.45rem; margin-top: 0.3rem; padding-top: 0.5rem; border-top: 1px solid var(--v4-line); }
+body.chrome-v6.dashboard-v4 .application-interviews-head { margin: 0; font-size: 0.82rem; font-weight: 700; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .application-interview-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+body.chrome-v6.dashboard-v4 .application-interview { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; font-size: 0.82rem; }
+body.chrome-v6.dashboard-v4 .application-interview-when { font-weight: 650; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .application-interview-notes { flex: 1 1 8rem; min-width: 0; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .application-interview-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
+body.chrome-v6.dashboard-v4 .application-interview-field { display: grid; gap: 0.2rem; font-size: 0.76rem; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .application-interview-form input { min-height: 44px; }
+body.chrome-v6.dashboard-v4 .application-interview-form input[name="interview-notes"],
+body.chrome-v6.dashboard-v4 .application-interview-form input[name="interview-who"] { flex: 1 1 10rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 .application-interview-editor[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .application-interview-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; }
+body.chrome-v6.dashboard-v4 .application-interview-with { color: var(--v4-ink); font-size: 0.82rem; }
+body.chrome-v6.dashboard-v4 .application-interview-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-left: auto; }
+body.chrome-v6.dashboard-v4 .application-interview-actions button { min-height: 44px; }
+body.chrome-v6.dashboard-v4 .application-interview-editor { margin-top: 0.4rem; width: 100%; }
+body.chrome-v6.dashboard-v4 .application-interview-form button { min-height: 44px; }
+body.chrome-v6.dashboard-v4 .application-interview-error { flex-basis: 100%; margin: 0; }
 body.chrome-v6.dashboard-v4 .app-card-interview { font-size: 0.76rem; font-weight: 650; color: var(--v4-ink); }
 
 /* The Interviews count tile in My job search: a calendar icon, the same white card with a blue top edge as its neighbours. */
@@ -467,4 +467,8 @@ body.chrome-v6.dashboard-v4 .stat-prep { --tile-icon: url("data:image/svg+xml,%3
 
 /* Build My Resume is the red tool: its tile has a red top edge and a red Open button (the site's crimson). */
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .tool-build { --edge: var(--c6-crimson); }
-
+/* The Upcoming interviews box: its own card under My job search, one row per round, with the application named on each. */
+body.chrome-v6.dashboard-v4 .interviews-card { display: grid; gap: 0.6rem; }
+body.chrome-v6.dashboard-v4 .application-interview-role { font-weight: 650; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .interviews-card .application-interview-form select { min-height: 44px; flex: 1 1 14rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 #interview-add-slot { border-top: 1px solid var(--v4-line); padding-top: 0.6rem; }
