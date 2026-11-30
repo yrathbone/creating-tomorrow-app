@@ -469,6 +469,7 @@ body.chrome-v6.dashboard-v4 .stat-prep { --tile-icon: url("data:image/svg+xml,%3
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .tool-build { --edge: var(--c6-crimson); }
 /* The Upcoming interviews box: its own card under My job search, one row per round, with the application named on each. */
 body.chrome-v6.dashboard-v4 .interviews-card { display: grid; gap: 0.6rem; }
+body.chrome-v6.dashboard-v4 .interviews-card[hidden] { display: none; }
 body.chrome-v6.dashboard-v4 .application-interview-role { font-weight: 650; color: var(--v4-ink); }
 body.chrome-v6.dashboard-v4 .interviews-card .application-interview-form select { min-height: 44px; flex: 1 1 14rem; min-width: 0; }
 body.chrome-v6.dashboard-v4 #interview-add-slot { border-top: 1px solid var(--v4-line); padding-top: 0.6rem; }
@@ -486,4 +487,9 @@ body.chrome-v6.dashboard-v4 .application-interview-widget { display: grid; gap: 
 body.chrome-v6.dashboard-v4 .application-interview-add[hidden] { display: none; }
 body.chrome-v6.dashboard-v4 .upcoming-add { display: grid; gap: 0.6rem; }
 body.chrome-v6.dashboard-v4 .upcoming-add-toggle { justify-self: start; min-height: 44px; }
-body.chrome-v6.dashboard-v4 .scan-tracked { margin: 0; font-weight: 650; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .scan-tracked { margin: 0; font-size: 0.86rem; font-weight: 650; color: var(--v4-ink); }
+
+/* Job scan cards: Did you apply? sits beside Open report, Download report and Delete on a narrow card, so the buttons wrap instead of
+   squeezing their text onto several lines or pushing Delete off the card. */
+body.chrome-v6.dashboard-v4 #scan-history-list .vcard-actions { flex-wrap: wrap; justify-content: flex-start; }
+body.chrome-v6.dashboard-v4 #scan-history-list .vcard-actions button { white-space: nowrap; min-height: 40px; padding: 0.3rem 0.7rem; font-size: 0.86rem; }

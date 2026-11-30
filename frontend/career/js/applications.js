@@ -377,7 +377,7 @@ function buildRoundForm(entry, onSaved) {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(formatErrorDetail(err.detail, "Couldn’t add that interview."));
+        throw new Error(interviewSaveMessage(res, err, "Couldn’t add that interview."));
       }
       await onSaved();
     } catch (err) {
@@ -545,6 +545,14 @@ function buildInterviewItem(app, interview) {
   return item;
 }
 
+// The message when a round cannot be saved: the server's own reason when it gives one, otherwise the fallback with the status the server
+// answered, so a failure can be reported as it happened. Pure helper (unit-tested).
+function interviewSaveMessage(res, body, fallback) {
+  const reason = formatErrorDetail(body && body.detail, "");
+  const status = res && res.status ? res.status : "an error";
+  return reason || fallback + " (the server answered " + status + ")";
+}
+
 // A labelled input for the interview forms.
 function interviewField(text, type, name, value) {
   const label = document.createElement("label");
@@ -673,7 +681,7 @@ function buildInterviewAddForm() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(formatErrorDetail(err.detail, "Couldn’t add that interview."));
+        throw new Error(interviewSaveMessage(res, err, "Couldn’t add that interview."));
       }
       form.reset();
       upcomingAddOpen = false;
