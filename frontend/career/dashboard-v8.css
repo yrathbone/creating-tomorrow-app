@@ -410,6 +410,10 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-contact { grid-col
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { grid-column: 2; grid-row: 2 / span 2; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 3; grid-row: 3; align-self: end; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1 / -1; }
+/* Beside the links, the Your name box has the same top edge and height as the LinkedIn box. */
+@media (min-width: 801px) {
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-name input#profile-display-name { margin-top: 0.4rem; height: 38px; box-sizing: border-box; }
+}
 @media (max-width: 800px) {
   body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { grid-template-columns: minmax(0, 1fr); }
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-text,
