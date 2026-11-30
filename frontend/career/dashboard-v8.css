@@ -480,3 +480,7 @@ body.chrome-v6.dashboard-v4 .app-card-interview { font-size: 0.76rem; font-weigh
 /* The Interviews count tile in My job search: a calendar icon, the same white card with a blue top edge as its neighbours. */
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-interviews { --edge: var(--c6-blue); background: var(--v4-card); }
 body.chrome-v6.dashboard-v4 .stat-interviews { --tile-icon: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%230756ed%22%20stroke-width=%222.5%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Crect%20x=%223%22%20y=%225%22%20width=%2218%22%20height=%2216%22%20rx=%222%22/%3E%3Cpath%20d=%22M3%2010h18M8%203v4M16%203v4%22/%3E%3C/svg%3E"); }
+
+/* The Interview Prep tool tile in Your tools: a speech-bubble icon and a blue top edge. */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-prep { --edge: var(--c6-blue); }
+body.chrome-v6.dashboard-v4 .stat-prep { --tile-icon: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%230756ed%22%20stroke-width=%222.5%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M21%2012a8%208%200%200%201-11.5%207.2L4%2020l1-4.5A8%208%200%201%201%2021%2012z%22/%3E%3C/svg%3E"); }
