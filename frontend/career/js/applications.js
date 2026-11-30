@@ -123,6 +123,7 @@ async function loadApplications() {
     applicationsUnavailable = true;
   }
   renderApplications();
+  renderUpcomingInterviews();
   if (typeof updateDashboardSummary === "function") updateDashboardSummary();
 }
 
@@ -253,9 +254,6 @@ function buildApplicationCard(entry) {
   });
   extra.push(notes);
 
-  // The Interviews box opens at Interview, and stays while any interview is held (so a round is never hidden by a later status).
-  if (entry.status === "interview" || (entry.interviews || []).length) extra.push(buildInterviewBox(entry));
-
   return buildVisualCard({
     kind: "application",
     tone: info.tone,
@@ -273,41 +271,65 @@ function buildApplicationCard(entry) {
   });
 }
 
-// The Interviews box on a card: the rounds still to come, each with Change time and Cancel interview, and a form to add one.
-// Past rounds stay saved but are not shown here.
-function buildInterviewBox(entry) {
-  const box = document.createElement("section");
-  box.className = "application-interviews";
-  box.setAttribute("aria-label", "Upcoming interviews for " + entry.job_title);
-
-  const head = document.createElement("h4");
-  head.className = "application-interviews-head";
-  head.textContent = "Upcoming interviews";
-  box.appendChild(head);
-
-  const upcoming = upcomingInterviews(entry.interviews);
-  if (upcoming.length === 0) {
-    const none = document.createElement("p");
-    none.className = "hint application-interviews-none";
-    none.textContent = "No upcoming interviews. Add one below.";
-    box.appendChild(none);
-  } else {
-    const list = document.createElement("ul");
-    list.className = "application-interview-list";
-    for (const interview of upcoming) list.appendChild(buildInterviewItem(entry, interview));
-    box.appendChild(list);
+// The Upcoming interviews box: its own card under My job search. Every round still to come, across all the applications, with the
+// application each one belongs to. Change time and Cancel interview work on each round; the form at the bottom adds a round to any
+// application. Past rounds stay saved but are not shown.
+function upcomingInterviewRows() {
+  const rows = [];
+  for (const app of allApplications) {
+    for (const interview of upcomingInterviews(app.interviews)) rows.push({ app, interview });
   }
-  box.appendChild(buildInterviewAddForm(entry));
-  return box;
+  return rows.sort((a, b) => interviewStartsAt(a.interview) - interviewStartsAt(b.interview));
 }
 
-// One upcoming round: when, who with, its notes, and the two actions. Change time opens an editor under the round.
-function buildInterviewItem(entry, interview) {
+function renderUpcomingInterviews() {
+  const list = document.getElementById("interview-list");
+  const slot = document.getElementById("interview-add-slot");
+  if (!list || !slot) return;
+  list.textContent = "";
+  const rows = upcomingInterviewRows();
+  if (rows.length === 0) {
+    const none = document.createElement("p");
+    none.className = "hint application-interviews-none";
+    none.textContent = allApplications.length
+      ? "No upcoming interviews. Add one below."
+      : "Track an application first; then its interviews can be added here.";
+    list.appendChild(none);
+  } else {
+    const ul = document.createElement("ul");
+    ul.className = "application-interview-list";
+    for (const row of rows) ul.appendChild(buildInterviewItem(row.app, row.interview));
+    list.appendChild(ul);
+  }
+  if (slot.childElementCount === 0) slot.appendChild(buildInterviewAddForm());
+  refreshInterviewApplicationOptions(slot.querySelector('select[name="interview-application"]'));
+}
+
+// The application picker in the add form: every tracked application, keeping the choice made before a refresh.
+function refreshInterviewApplicationOptions(select) {
+  if (!select) return;
+  const keep = select.value;
+  select.textContent = "";
+  for (const app of allApplications) {
+    const option = document.createElement("option");
+    option.value = String(app.id);
+    option.textContent = app.job_title + (app.company ? " at " + app.company : "");
+    select.appendChild(option);
+  }
+  if (keep && [...select.options].some((o) => o.value === keep)) select.value = keep;
+}
+
+// One upcoming round: the application it belongs to, when, who with, its notes, and the two actions.
+function buildInterviewItem(app, interview) {
   const item = document.createElement("li");
   item.className = "application-interview";
 
   const row = document.createElement("div");
   row.className = "application-interview-row";
+  const role = document.createElement("span");
+  role.className = "application-interview-role";
+  role.textContent = app.job_title + (app.company ? " · " + app.company : "");
+  row.appendChild(role);
   const when = document.createElement("span");
   when.className = "application-interview-when";
   when.textContent = formatInterviewWhen(interview.scheduled_on, interview.scheduled_time);
@@ -325,7 +347,7 @@ function buildInterviewItem(entry, interview) {
     row.appendChild(notes);
   }
 
-  const editor = buildInterviewEditor(entry, interview);
+  const editor = buildInterviewEditor(app, interview);
   editor.hidden = true;
   const actions = document.createElement("span");
   actions.className = "application-interview-actions";
@@ -335,7 +357,7 @@ function buildInterviewItem(entry, interview) {
   }));
   actions.appendChild(visualButton("Cancel interview", "entry-remove-btn", async () => {
     if (!window.confirm("Cancel this interview? It will be removed from your tracker.")) return;
-    const res = await authedFetch("/api/career/applications/" + entry.id + "/interviews/" + interview.id, { method: "DELETE" });
+    const res = await authedFetch("/api/career/applications/" + app.id + "/interviews/" + interview.id, { method: "DELETE" });
     if (!res.ok) {
       window.alert("Couldn’t cancel that interview.");
       return;
@@ -370,7 +392,7 @@ function interviewFormError() {
 }
 
 // Change time for one round: its date, time and who it is with. Keep this time closes it without saving.
-function buildInterviewEditor(entry, interview) {
+function buildInterviewEditor(app, interview) {
   const form = document.createElement("form");
   form.className = "application-interview-form application-interview-editor";
   const dateField = interviewField("Date", "date", "interview-date", interview.scheduled_on);
@@ -398,7 +420,7 @@ function buildInterviewEditor(entry, interview) {
     }
     save.disabled = true;
     try {
-      const res = await authedFetch("/api/career/applications/" + entry.id + "/interviews/" + interview.id, {
+      const res = await authedFetch("/api/career/applications/" + app.id + "/interviews/" + interview.id, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -422,10 +444,16 @@ function buildInterviewEditor(entry, interview) {
   return form;
 }
 
-// Adds a round: date and time are needed; who it is with and notes are optional.
-function buildInterviewAddForm(entry) {
+// Adds a round to the application chosen in the picker: date and time are needed; who it is with and notes are optional.
+function buildInterviewAddForm() {
   const form = document.createElement("form");
   form.className = "application-interview-form application-interview-add";
+  const appField = document.createElement("label");
+  appField.className = "application-interview-field";
+  appField.textContent = "Application";
+  const picker = document.createElement("select");
+  picker.name = "interview-application";
+  appField.appendChild(picker);
   const dateField = interviewField("Date", "date", "interview-date", "");
   const timeField = interviewField("Time", "time", "interview-time", "");
   const whoField = interviewField("Who with", "text", "interview-who", "");
@@ -437,11 +465,17 @@ function buildInterviewAddForm(entry) {
   submit.className = "btn-secondary";
   submit.textContent = "Add interview";
   const error = interviewFormError();
-  form.append(dateField, timeField, whoField, notesField, submit, error);
+  form.append(appField, dateField, timeField, whoField, notesField, submit, error);
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     error.hidden = true;
+    const app = allApplications.find((a) => String(a.id) === picker.value);
+    if (!app) {
+      error.textContent = "Choose the application this interview is for.";
+      error.hidden = false;
+      return;
+    }
     const scheduledOn = dateField.querySelector("input").value;
     const scheduledTime = timeField.querySelector("input").value;
     if (!scheduledOn || !scheduledTime) {
@@ -451,7 +485,7 @@ function buildInterviewAddForm(entry) {
     }
     submit.disabled = true;
     try {
-      const res = await authedFetch("/api/career/applications/" + entry.id + "/interviews", {
+      const res = await authedFetch("/api/career/applications/" + app.id + "/interviews", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -465,10 +499,12 @@ function buildInterviewAddForm(entry) {
         const err = await res.json().catch(() => ({}));
         throw new Error(formatErrorDetail(err.detail, "Couldn’t add that interview."));
       }
+      form.reset();
       await loadApplications();
     } catch (err) {
       error.textContent = err.message;
       error.hidden = false;
+    } finally {
       submit.disabled = false;
     }
   });

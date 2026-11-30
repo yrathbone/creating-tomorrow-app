@@ -65,12 +65,17 @@ test("only the interviews still to come are listed, soonest first; a round whose
   assert.deepStrictEqual(listed, ["2026-12-09 14:30", "2026-12-20 10:00"]);
 });
 
-test("the Interviews box opens at Interview and stays while any interview is held", () => {
-  assert.match(source, /if \(entry\.status === "interview" \|\| \(entry\.interviews \|\| \[\]\)\.length\) extra\.push\(buildInterviewBox\(entry\)\)/);
+test("the Upcoming interviews box is its own card under My job search, not inside an application card", () => {
+  const html = fs.readFileSync(path.join(FRONTEND, "login.html"), "utf8");
+  assert.match(html, /<div class="card span-2 interviews-card" id="interviews-card">/);
+  assert.match(html, /<div id="interview-list" aria-live="polite"><\/div>/);
+  assert.ok(html.indexOf('id="interviews-card"') < html.indexOf('id="tools-card"'), "the box sits above Your Tools");
+  assert.ok(!source.includes("buildInterviewBox(entry)"), "application cards no longer carry an interview box");
+  assert.match(source, /renderUpcomingInterviews\(\);/);
 });
 
 test("adding an interview posts its date, time and optional notes to the application, then reloads the list", () => {
-  assert.match(source, /"\/api\/career\/applications\/" \+ entry\.id \+ "\/interviews", \{\s*method: "POST"/);
+  assert.match(source, /"\/api\/career\/applications\/" \+ app\.id \+ "\/interviews", \{\s*method: "POST"/);
   assert.match(source, /interviewer: whoField\.querySelector\("input"\)\.value\.trim\(\) \|\| null/);
   assert.match(source, /Please enter the date and time of the interview\./);
 });
@@ -78,8 +83,8 @@ test("adding an interview posts its date, time and optional notes to the applica
 test("cancelling an interview asks first and calls its own address; changing its time saves with a PUT to that address", () => {
   assert.match(source, /window\.confirm\("Cancel this interview\?/);
   assert.match(source, /method: "PUT"/);
-  assert.match(source, /"\/api\/career\/applications\/" \+ entry\.id \+ "\/interviews\/" \+ interview\.id, \{\s*method: "PUT"/);
-  assert.match(source, /"\/api\/career\/applications\/" \+ entry\.id \+ "\/interviews\/" \+ interview\.id, \{ method: "DELETE" \}/);
+  assert.match(source, /"\/api\/career\/applications\/" \+ app\.id \+ "\/interviews\/" \+ interview\.id, \{\s*method: "PUT"/);
+  assert.match(source, /"\/api\/career\/applications\/" \+ app\.id \+ "\/interviews\/" \+ interview\.id, \{ method: "DELETE" \}/);
 });
 
 test("the date and time inputs and the add button meet the 44px tap height", () => {
