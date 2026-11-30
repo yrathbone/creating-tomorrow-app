@@ -17,7 +17,7 @@ test("the Discover card starts hidden, with a Close button, and sits right under
 });
 
 test("the Discover tile's button opens the card before pressing the real button, and Close hides it again", () => {
-  assert.match(loginJs, /const card = target && target\.closest\("\.job-card"\);\s*if \(card\) \{ card\.hidden = false;/);
+  assert.match(loginJs, /const card = target && \(target\.closest\("\.job-card"\) \|\| target\.closest\("\.resume-card"\)\);\s*if \(card\) \{ card\.hidden = false;/);
   assert.match(loginJs, /getElementById\("job-close-btn"\)\.addEventListener\("click", \(\) => \{ document\.getElementById\("job-card"\)\.hidden = true; \}\)/);
   assert.match(html, /data-tool-target="job-target-add-btn">\+ Add a job<\/button>/);
   assert.match(css, /\.job-card\[hidden\] \{ display: none; \}/);

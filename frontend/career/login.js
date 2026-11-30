@@ -577,12 +577,40 @@ function openSnapshotPanel(key, toggle) {
   }
 }
 
-// Showcase your experience (in My career details) opens the same builder as the Showcase card.
-// The Showcase card stays hidden until its button in My career profile opens it.
+// Showcase Experience (in My career profile) is a short view of the profile: roles, education, certifications, skills and languages,
+// all at once. It stays hidden until its button opens it, and each list is filled from what is saved right then.
+function renderShowcaseView() {
+  const fill = (id, names) => {
+    const list = document.getElementById(id);
+    if (!list) return;
+    list.textContent = "";
+    if (names.length === 0) {
+      const none = document.createElement("li");
+      none.className = "hint";
+      none.textContent = "None yet";
+      list.appendChild(none);
+      return;
+    }
+    for (const name of names) {
+      const item = document.createElement("li");
+      item.textContent = name;
+      list.appendChild(item);
+    }
+  };
+  const names = (list, pick) => (Array.isArray(list) ? list : []).map(pick).filter(Boolean);
+  fill("showcase-roles", names(allExperiences, (e) => e.title));
+  fill("showcase-education", names(allEducation, (e) => e.institution));
+  fill("showcase-certifications", names(allCertifications, (c) => c.name));
+  fill("showcase-skills", names(allSkills, (s) => s.name));
+  fill("showcase-languages", names(typeof allLanguages !== "undefined" ? allLanguages : [], (l) => l.name));
+}
 document.getElementById("showcase-open-btn").addEventListener("click", () => {
-  document.getElementById("general-resume-card").hidden = false;
-  document.getElementById("general-resume-start-btn").click();
+  renderShowcaseView();
+  const card = document.getElementById("showcase-card");
+  card.hidden = false;
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
 });
+document.getElementById("showcase-close-btn").addEventListener("click", () => { document.getElementById("showcase-card").hidden = true; });
 document.getElementById("general-close-btn").addEventListener("click", () => { document.getElementById("general-resume-card").hidden = true; });
 
 // Close the Discover card again, back to the tile.
@@ -600,8 +628,8 @@ document.getElementById("tools-card").addEventListener("click", (e) => {
   const link = e.target.closest("[data-tool-target]");
   if (!link) return;
   const target = document.getElementById(link.dataset.toolTarget);
-  // The Discover card stays hidden until its tile opens it.
-  const card = target && target.closest(".job-card");
+  // The Discover card and the Build My Resume card stay hidden until their tile opens them.
+  const card = target && (target.closest(".job-card") || target.closest(".resume-card"));
   if (card) { card.hidden = false; card.scrollIntoView({ behavior: "smooth", block: "start" }); }
   if (target && !target.hidden) target.click();
 });

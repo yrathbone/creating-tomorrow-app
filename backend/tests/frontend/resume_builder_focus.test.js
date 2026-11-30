@@ -68,14 +68,14 @@ test("the ready message has a persistent polite status region, not an alert", ()
   assert.match(region[0], /aria-atomic="true"/);
   assert.doesNotMatch(region[0], /\bhidden\b/); // always on the page, so a later change is announced
   assert.doesNotMatch(region[0], /role="alert"|aria-live="assertive"/);
-  const card = html.slice(html.indexOf('id="general-resume-card"'), html.indexOf('class="card span-2 snapshot-card activity-card"'));
+  const card = html.slice(html.indexOf('id="general-resume-card"'), html.indexOf('class="card span-2 opportunities-card"'));
   assert.ok(card.indexOf("general-resume-status") < card.indexOf('id="general-resume-done"'), "the region must sit outside the panel that is shown and hidden");
   assert.strictEqual((card.match(/role="alert"/g) || []).length, 2); // only the two error messages are alerts
 });
 
 test("the card heading and the loading panel can receive focus from a script, and the build error is an alert", () => {
   const html = read("login.html");
-  assert.match(html, /<h2 id="general-resume-heading" tabindex="-1">Showcase Experience<\/h2>/);
+  assert.match(html, /<h2 id="general-resume-heading" tabindex="-1">Build My Resume<\/h2>/);
   assert.match(html, /<div id="general-resume-loading"[^>]*tabindex="-1"/);
   assert.match(html, /<div id="general-resume-error" class="error" role="alert" hidden><\/div>/);
 });
