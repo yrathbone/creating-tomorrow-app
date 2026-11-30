@@ -285,7 +285,7 @@ body.chrome-v6.dashboard-v4 .activity-card .job-card .dashboard-card-header,
 body.chrome-v6.dashboard-v4 .profile-card .resume-card .dashboard-card-header { padding: 0; }
 
 /* Your tools tiles: the same look as the stat tiles above, with the title only. */
-body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { align-items: center; justify-content: center; text-align: center; gap: 0.5rem; padding: 14px 10px 12px; border: 1px solid var(--v4-line); border-radius: 12px; margin: 0; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { align-items: center; justify-content: flex-start; text-align: center; gap: 0.45rem; padding: 12px 10px; border: 1px solid var(--v4-line); border-radius: 12px; margin: 0; }
 body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item.tool-next { border: 1px solid var(--v4-line); }
 body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item .soon { margin-top: 0; }
 
@@ -296,8 +296,12 @@ body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-setting { display: fle
 body.chrome-v6.dashboard-v4 .export-row[hidden], body.chrome-v6.dashboard-v4 .export-hint[hidden] { display: none; }
 
 /* Your tools tiles: the same top colour bar, one font and one size as the stat tiles above. */
-body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { border-top: 3px solid var(--edge); min-height: 10rem; justify-content: center; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { border-top: 3px solid var(--edge); }
 body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .tool-tiles .stat-number { font-style: normal; color: var(--v4-ink); font-size: 0.98rem; font-weight: 750; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item > :last-child { margin-top: auto; }
+/* Refine My LinkedIn gets a pencil icon like the other tools (the stat tiles hide the icon for this one). */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-linkedin::before { display: block; }
+body.chrome-v6.dashboard-v4 .stat-linkedin { --tile-icon: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%230756ed%22%20stroke-width=%222.5%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M4%2020h4L19%209l-4-4L4%2016z%22/%3E%3Cpath%20d=%22M13.5%206.5l4%204%22/%3E%3C/svg%3E"); }
 /* One size and one blue for the dashboard tiles: My Career Profile, My Job Search and Your Tools share one height with the text centred,
    and the tile titles, numbers and labels, plus the Career Foundation title, use the card-heading blue.
    My Career Profile and My Job Search boxes have no extra height, so each row is as tall as its content. */
