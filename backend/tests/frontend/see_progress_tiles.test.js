@@ -9,12 +9,13 @@ const read = (...p) => fs.readFileSync(path.join(FRONTEND, ...p), "utf8");
 const html = read("career", "login.html");
 const loginJs = read("career", "login.js");
 
-test("My job search lists Job scans, Resumes built and Applications; Skills is in My career details", () => {
+test("My job search lists Job scans, Resumes built, Application Tracking and Interviews; Skills is in My career details", () => {
   const block = (name) => loginJs.slice(loginJs.indexOf(`const ${name} = [`), loginJs.indexOf("];", loginJs.indexOf(`const ${name} = [`)));
   const activity = block("activityStats");
   const profile = block("profileStats");
   const keys = [...activity.matchAll(/key: "([a-z]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(keys, ["history", "resumes", "applications"]);
+  assert.deepStrictEqual(keys, ["history", "resumes", "applications", "interviews"]);
+  assert.match(activity, /key: "interviews", panel: "applications", number: interviewCount, label: interviewCount === 1 \? "Interview" : "Interviews"/);
   assert.ok(profile.includes('key: "skills"'), "Skills is a My career details tile");
   assert.match(activity, /"Job Scan" : "Job Scans"/);
   assert.ok(!loginJs.includes("Job & Skill Scan"), "the old scan label is gone");

@@ -624,7 +624,9 @@ function updateDashboardSummary() {
     const scans = typeof scanHistoryTotal !== "undefined" ? scanHistoryTotal : typeof allScanHistory !== "undefined" ? allScanHistory.length : 0;
     const resumes = typeof allResumeVersions !== "undefined" ? allResumeVersions.length : 0;
     const applied = typeof allApplications !== "undefined" ? allApplications.length : 0;
-    // Each tile opens its own list right under its row (key -> #panel-<key>).
+    // Every interview round held across all applications (each application carries its interviews from the server).
+    const interviewCount = typeof allApplications !== "undefined" ? allApplications.reduce((n, a) => n + (a.interviews || []).length, 0) : 0;
+    // Each tile opens its own list right under its row (key -> #panel-<key>). The Interviews tile opens Application Tracking.
     const profileStats = [
       { key: "roles", number: allExperiences.length, label: allExperiences.length === 1 ? "Role" : "Roles" },
       { key: "education", number: allEducation.length, label: "Education" },
@@ -636,13 +638,15 @@ function updateDashboardSummary() {
       { key: "history", number: scans, label: scans === 1 ? "Job Scan" : "Job Scans" },
       { key: "resumes", number: resumes, label: resumes === 1 ? "Resume Built" : "Resumes Built" },
       { key: "applications", number: applied, label: "Application Tracking" },
+      { key: "interviews", panel: "applications", number: interviewCount, label: interviewCount === 1 ? "Interview" : "Interviews" },
     ];
     const addTiles = (row, stats) => {
       for (const s of stats) {
         const card = document.createElement("button");
+        const panel = s.panel || s.key;
         card.type = "button";
-        card.className = "stat-card stat-" + s.key + (activeSnapshotPanel === s.key ? " active" : "");
-        card.dataset.panel = s.key;
+        card.className = "stat-card stat-" + s.key + (activeSnapshotPanel === panel ? " active" : "");
+        card.dataset.panel = panel;
         const num = document.createElement("span");
         num.className = "stat-number";
         num.textContent = String(s.number);
