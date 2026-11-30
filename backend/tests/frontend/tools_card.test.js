@@ -22,18 +22,18 @@ test("the page order is My career profile, My job search, Your tools, then the w
   assert.ok(profile > 0 && profile < general && general < search && search < job && job < tools && tools < opp && opp < feedback);
 });
 
-test("Your tools holds four tiles, Build My Resume first; the next step sits under My job search", () => {
+test("Your tools holds five tiles in order: Build My Resume, Discover Your Fit, Interview Prep, Refine My LinkedIn, Job Matches; the next step sits under My job search", () => {
   const tools = html.indexOf('id="tools-card"');
   const block = html.slice(tools, html.indexOf('class="card span-2 opportunities-card"'));
   assert.match(html.slice(html.indexOf("<h2>My Job Search</h2>"), tools), /<section class="next-step" id="next-step"/);
   assert.ok(!block.includes('id="next-step"'), "the next step is no longer inside Your tools");
-  assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 4);
+  assert.strictEqual((block.match(/class="tool-links tool-tile-item/g) || []).length, 5);
   assert.match(block, /<span class="stat-number">Build My Resume<\/span><button type="button" class="btn-secondary" data-tool-target="showcase-open-btn">Open<\/button>/);
-  for (const name of ["Build My Resume", "Discover Your Fit", "Refine My LinkedIn", "Job Matches"]) {
-    assert.ok(block.includes(`<span class="stat-number">${name}</span>`), name);
-  }
+  const order = ["Build My Resume", "Discover Your Fit", "Interview Prep", "Refine My LinkedIn", "Job Matches"].map((name) => block.indexOf(`<span class="stat-number">${name}</span>`));
+  assert.ok(order.every((at) => at > 0) && order.every((at, i) => i === 0 || at > order[i - 1]), "the five tiles sit in the order asked for");
   assert.strictEqual((block.match(/Coming next/g) || []).length, 1);
   assert.match(block, /<a class="btn-secondary" href="\.\.\/spotlight\.html">Open<\/a>/);
+  assert.match(block, /<div class="tool-links tool-tile-item stat-card stat-prep"><span class="stat-number">Interview Prep<\/span><a class="btn-secondary" href="\.\.\/prepare\.html">Open<\/a><\/div>/);
   assert.match(block, /data-tool-target="job-target-add-btn"/);
 });
 
