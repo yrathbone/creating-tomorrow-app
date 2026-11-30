@@ -58,6 +58,33 @@ test("the Interview question sits in the card: Yes opens the round form, which s
   assert.match(source, /interviewPromptFor = null;\s*await loadApplications\(\);/);
 });
 
+test("a job scan finds its tracked application by the scan it came from, and only then", () => {
+  const sb = load();
+  const apps = [{ id: 1, scan_history_id: 7 }, { id: 2, scan_history_id: null }];
+  assert.strictEqual(sb.applicationForScan(apps, 7).id, 1);
+  assert.strictEqual(sb.applicationForScan(apps, 8), null);
+  assert.strictEqual(sb.applicationForScan(undefined, 7), null);
+});
+
+test("the Interview widget and the Upcoming add form open and close with their button, and close again after a save", () => {
+  assert.match(source, /let interviewWidget = null;/);
+  assert.match(source, /interviewWidget = interviewWidget && interviewWidget\.id === entry\.id \? null : \{ id: entry\.id, step: "ask" \};/);
+  assert.match(source, /Did you get an interview\?/);
+  assert.match(source, /function buildRoundForm\(entry, onSaved\)/);
+  assert.match(source, /interviewWidget = null;\s*await loadApplications\(\);/);
+  assert.match(source, /form\.hidden = !upcomingAddOpen;/);
+  assert.match(source, /toggle\.textContent = upcomingAddOpen \? "Close" : "\+ Add an interview";/);
+  assert.match(source, /form\.reset\(\);\s*upcomingAddOpen = false;/);
+});
+
+test("a job comparison offers Did you apply? until it is in the tracker, then says it is", () => {
+  const history = fs.readFileSync(path.join(FRONTEND, "js", "history.js"), "utf8");
+  assert.match(history, /canOfferApply\(entry\) \? \[visualButton\(applyScanOpen === entry\.id \? "Close" : "Did you apply\?"/);
+  assert.match(history, /!applicationForScan\(allApplications, entry\.id\)/);
+  assert.match(history, /In your application tracker\./);
+  assert.match(history, /scan_history_id: entry\.id,\s*resume_version_id: resume \? resume\.id : null/);
+});
+
 test("the card shows the next interview still to come, and none once they have all passed", () => {
   const sb = load();
   const held = [
