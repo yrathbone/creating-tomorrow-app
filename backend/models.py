@@ -278,6 +278,7 @@ class ApplicationInterview(Base):
     application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
     scheduled_on: Mapped[str] = mapped_column(String)
     scheduled_time: Mapped[str] = mapped_column(String)
+    interviewer: Mapped[str | None] = mapped_column(String, nullable=True)  # who the interview is with (migration 0015)
     notes: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

@@ -40,16 +40,29 @@ test("a date or time that cannot be read is shown as stored, never guessed at", 
   assert.strictEqual(sb.formatInterviewWhen("2026-12-02", ""), "2026-12-02");
 });
 
-test("the card shows the first interview still to come, else the most recent one", () => {
+test("the card shows the next interview still to come, and none once they have all passed", () => {
   const sb = load();
   const held = [
     { scheduled_on: "2026-12-20", scheduled_time: "10:00" },
     { scheduled_on: "2026-12-02", scheduled_time: "09:00" },
     { scheduled_on: "2026-12-09", scheduled_time: "14:30" },
   ];
-  assert.strictEqual(sb.nextInterview(held, "2026-12-05").scheduled_on, "2026-12-09");
-  assert.strictEqual(sb.nextInterview(held, "2027-01-15").scheduled_on, "2026-12-20");
-  assert.strictEqual(sb.nextInterview([], "2026-12-05"), null);
+  assert.strictEqual(sb.nextInterview(held, new Date("2026-12-05T00:00:00")).scheduled_on, "2026-12-09");
+  assert.strictEqual(sb.nextInterview(held, new Date("2026-12-10T00:00:00")).scheduled_on, "2026-12-20");
+  assert.strictEqual(sb.nextInterview(held, new Date("2027-01-15T00:00:00")), null);
+  assert.strictEqual(sb.nextInterview([], new Date("2026-12-05T00:00:00")), null);
+});
+
+test("only the interviews still to come are listed, soonest first; a round whose date cannot be read is left out", () => {
+  const sb = load();
+  const held = [
+    { scheduled_on: "2026-12-20", scheduled_time: "10:00" },
+    { scheduled_on: "2026-12-02", scheduled_time: "09:00" },
+    { scheduled_on: "2026-12-09", scheduled_time: "14:30" },
+    { scheduled_on: "someday", scheduled_time: "10:00" },
+  ];
+  const listed = sb.upcomingInterviews(held, new Date("2026-12-05T00:00:00")).map((i) => i.scheduled_on + " " + i.scheduled_time);
+  assert.deepStrictEqual(listed, ["2026-12-09 14:30", "2026-12-20 10:00"]);
 });
 
 test("the Interviews box opens at Interview and stays while any interview is held", () => {
@@ -58,12 +71,14 @@ test("the Interviews box opens at Interview and stays while any interview is hel
 
 test("adding an interview posts its date, time and optional notes to the application, then reloads the list", () => {
   assert.match(source, /"\/api\/career\/applications\/" \+ entry\.id \+ "\/interviews", \{\s*method: "POST"/);
-  assert.match(source, /JSON\.stringify\(\{ scheduled_on: dateInput\.value, scheduled_time: timeInput\.value, notes: notesInput\.value\.trim\(\) \|\| null \}\)/);
+  assert.match(source, /interviewer: whoField\.querySelector\("input"\)\.value\.trim\(\) \|\| null/);
   assert.match(source, /Please enter the date and time of the interview\./);
 });
 
-test("removing an interview asks first and calls its own address", () => {
-  assert.match(source, /window\.confirm\("Remove this interview\?"\)/);
+test("cancelling an interview asks first and calls its own address; changing its time saves with a PUT to that address", () => {
+  assert.match(source, /window\.confirm\("Cancel this interview\?/);
+  assert.match(source, /method: "PUT"/);
+  assert.match(source, /"\/api\/career\/applications\/" \+ entry\.id \+ "\/interviews\/" \+ interview\.id, \{\s*method: "PUT"/);
   assert.match(source, /"\/api\/career\/applications\/" \+ entry\.id \+ "\/interviews\/" \+ interview\.id, \{ method: "DELETE" \}/);
 });
 
