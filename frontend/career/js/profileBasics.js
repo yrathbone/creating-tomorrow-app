@@ -79,7 +79,7 @@ function renderProfileBasicsForm() {
 function renderLinkRows(links) {
   const list = document.getElementById("profile-links-list");
   if (!list) return;
-  parkLinkHint();
+  parkLinkControls();
   list.textContent = "";
   for (const link of links) addLinkRow(link);
   updateAddLinkButton();
@@ -124,7 +124,7 @@ function addLinkRow(link) {
   remove.className = "btn-danger profile-link-remove";
   remove.textContent = "Remove";
   remove.addEventListener("click", () => {
-    parkLinkHint();
+    parkLinkControls();
     row.remove();
     updateAddLinkButton();
   });
@@ -133,7 +133,12 @@ function addLinkRow(link) {
   kind.addEventListener("change", showName);
   showName();
 
-  row.append(kind, label, url, remove);
+  // Remove shares a line with Add a link (which moves to the first link). Each sits in one half of that line.
+  const actions = document.createElement("div");
+  actions.className = "profile-link-actions";
+  actions.append(remove);
+
+  row.append(kind, label, url, actions);
   list.appendChild(row);
   updateAddLinkButton();
   return row;
@@ -142,25 +147,40 @@ function addLinkRow(link) {
 function updateAddLinkButton() {
   const btn = document.getElementById("profile-link-add-btn");
   if (btn) btn.disabled = document.querySelectorAll("#profile-links-list .profile-link-row").length >= MAX_PROFILE_LINKS;
-  placeLinkHint();
+  placeLinkControls();
 }
 
-// The "Shown Resume Header" note sits between the first link's choice box and its address box, so it reads with that link.
-// With no links yet it sits under the Links heading.
-// Moves the note out of the link rows, so that clearing the list or removing a row cannot delete it.
-function parkLinkHint() {
-  const hint = document.getElementById("profile-links-hint");
+// The controls under the links move out of the link rows while the rows are cleared or one is removed, so nothing is lost.
+function parkLinkControls() {
   const list = document.getElementById("profile-links-list");
-  if (hint && list) list.before(hint);
+  if (!list) return;
+  const hint = document.getElementById("profile-links-hint");
+  const more = document.getElementById("profile-links-more");
+  const add = document.getElementById("profile-link-add-btn");
+  if (hint) list.before(hint);
+  if (more && add) {
+    list.after(more);
+    more.after(add);
+  }
 }
 
-function placeLinkHint() {
-  const hint = document.getElementById("profile-links-hint");
+// On the first link's lines: the "Shown Resume Header" note between the choice box and the address box, then More links,
+// then Add a link beside Remove. With no links yet, the note sits under the Links heading and the buttons stay under the list.
+function placeLinkControls() {
   const list = document.getElementById("profile-links-list");
-  if (!hint || !list) return;
+  if (!list) return;
+  const hint = document.getElementById("profile-links-hint");
+  const more = document.getElementById("profile-links-more");
+  const add = document.getElementById("profile-link-add-btn");
   const first = list.querySelector(".profile-link-row");
-  if (first) first.querySelector(".profile-link-kind").after(hint);
-  else list.before(hint);
+  if (!first) {
+    if (hint) list.before(hint);
+    return;
+  }
+  const actions = first.querySelector(".profile-link-actions");
+  if (hint) first.querySelector(".profile-link-kind").after(hint);
+  if (more && actions) actions.before(more);
+  if (add && actions) actions.prepend(add);
 }
 
 // The links as the form holds them now. A row with no address is left out.
