@@ -363,7 +363,7 @@ body.chrome-v6.dashboard-v4 .profile-link-row { display: grid; grid-template-col
 body.chrome-v6.dashboard-v4 .profile-link-row select { width: 100%; font: inherit; font-size: 0.92rem; padding: 0.5rem 0.6rem; border: 1px solid var(--v4-line); border-radius: 8px; background: transparent; min-width: 0; box-sizing: border-box; }
 body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-label,
 body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-url { width: 100%; min-width: 0; }
-body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-remove { width: 100%; min-height: 46px; box-sizing: border-box; border-radius: 8px; }
+body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-remove { width: 7.5rem; min-height: 46px; box-sizing: border-box; border-radius: 8px; }
 
 /* Manage Your Experience is gold, the same as the other start-here button. */
 body.chrome-v6.dashboard-v4 #upload-resume-btn { background: var(--v4-gold); border-color: var(--v4-gold); color: var(--v4-ink); }
@@ -400,6 +400,7 @@ body.chrome-v6.dashboard-v4 #next-step-btn { margin-left: 0.45rem; }
 body.chrome-v6.dashboard-v4 #profile-resume-layout,
 body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; min-height: 46px; box-sizing: border-box; font-size: 0.95rem; border-radius: 8px; }
 body.chrome-v6.dashboard-v4 #profile-link-add-btn { max-width: 350px; }
+body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 7.5rem; max-width: none; }
 
 /* The resume header form sits right under Edit Your Profile, on the same left edge. The heading starts the left column, and the name, then city, phone and email, sit directly under it. The links sit beside them, in their own column, and the preferred layout stays on the right. Save and Cancel sit under them, on the lane edge. */
 body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { max-width: none; margin: 0; padding-left: 1.75rem; display: grid; grid-template-columns: 250px minmax(0, 1fr) 230px; gap: 0.6rem 1.4rem; align-items: start; }
@@ -413,9 +414,18 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-colu
 body.chrome-v6.dashboard-v4 #profile-basics-form .profile-link-row > .hint { margin: 0.6rem 0 -1.3px; }
 /* The preview box shows one third of the three-page picture; data-layout picks which third. */
 body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview { margin: 0.6rem auto 0; width: 180px; }
-body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page { width: 180px; box-sizing: border-box; aspect-ratio: 1 / 1.26; border: 1px solid var(--v4-line); border-radius: 6px; background-image: url("layout-previews/resume-layouts.png"); background-repeat: no-repeat; background-size: 300% auto; background-position: 0% 0; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page { width: 180px; box-sizing: border-box; aspect-ratio: 1 / 1.26; border: 1px solid var(--v4-line); border-radius: 6px; background-image: url("layout-previews/resume-layouts.png"); background-repeat: no-repeat; background-size: 300% auto; background-position: 0% 0; padding: 0; display: block; cursor: zoom-in; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page[data-layout="modern"] { background-position: 50% 0; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page[data-layout="traditional"] { background-position: 100% 0; }
+/* The menu matches the Your name box: the same width and height, and its top edge on the same line. */
+body.chrome-v6.dashboard-v4 #profile-basics-form #profile-resume-layout { width: 250px; min-height: 38px; height: 38px; box-sizing: border-box; margin-top: 0.4rem; }
+/* The enlarged preview: the same picture at a larger size, in a dialog that opens when the small preview is clicked. */
+body.chrome-v6.dashboard-v4 .layout-preview-dialog { width: min(92vw, 520px); max-height: 92vh; padding: 1rem; border: 1px solid var(--v4-line); border-radius: 12px; box-shadow: var(--v4-shadow); }
+body.chrome-v6.dashboard-v4 .layout-preview-dialog::backdrop { background: var(--v4-ink); opacity: 0.5; }
+body.chrome-v6.dashboard-v4 .layout-preview-large { width: 100%; box-sizing: border-box; aspect-ratio: 1 / 1.26; border: 1px solid var(--v4-line); border-radius: 6px; background-image: url("layout-previews/resume-layouts.png"); background-repeat: no-repeat; background-size: 300% auto; background-position: 0% 0; }
+body.chrome-v6.dashboard-v4 .layout-preview-large[data-layout="modern"] { background-position: 50% 0; }
+body.chrome-v6.dashboard-v4 .layout-preview-large[data-layout="traditional"] { background-position: 100% 0; }
+body.chrome-v6.dashboard-v4 .layout-preview-close { margin-top: 0.75rem; }
 body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1 / -1; }
 /* Beside the links, the Your name box has the same top edge and height as the LinkedIn box. */
 @media (min-width: 801px) {

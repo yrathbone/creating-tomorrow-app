@@ -369,7 +369,7 @@
             </div>
           </div>
           <div class="mc-identity-section mc-identity-layout">
-            <label class="field"><span>Preferred resume layout</span>
+            <label class="field"><span>Preferred Resume Layout</span>
               <select id="profile-resume-layout" data-resume-layout>
                 <option value="classic">Classic: centered, shaded headings</option>
                 <option value="modern">Modern: clean, left-aligned, navy accents</option>
@@ -377,8 +377,12 @@
               </select>
             </label>
             <figure class="layout-preview">
-              <div class="layout-preview-page" id="profile-layout-preview" data-layout="classic" role="img" aria-label="Preview of the Classic resume"></div>
+              <button type="button" class="layout-preview-page" id="profile-layout-preview" data-layout="classic" aria-label="Enlarge the Classic resume preview"></button>
             </figure>
+            <dialog class="layout-preview-dialog" id="profile-layout-dialog" aria-label="Resume layout preview">
+              <div class="layout-preview-large" id="profile-layout-large" data-layout="classic" role="img" aria-label="Preview of the Classic resume"></div>
+              <button type="button" class="layout-preview-close" id="profile-layout-close">Close</button>
+            </dialog>
           </div>
           <div class="mc-identity-actions">
             <button type="submit" id="profile-basics-save-btn">Save</button>

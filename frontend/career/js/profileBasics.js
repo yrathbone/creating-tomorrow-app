@@ -79,6 +79,7 @@ function renderProfileBasicsForm() {
 function renderLinkRows(links) {
   const list = document.getElementById("profile-links-list");
   if (!list) return;
+  parkLinkHint();
   list.textContent = "";
   for (const link of links) addLinkRow(link);
   updateAddLinkButton();
@@ -123,6 +124,7 @@ function addLinkRow(link) {
   remove.className = "btn-danger profile-link-remove";
   remove.textContent = "Remove";
   remove.addEventListener("click", () => {
+    parkLinkHint();
     row.remove();
     updateAddLinkButton();
   });
@@ -145,6 +147,13 @@ function updateAddLinkButton() {
 
 // The "Shown Resume Header" note sits between the first link's choice box and its address box, so it reads with that link.
 // With no links yet it sits under the Links heading.
+// Moves the note out of the link rows, so that clearing the list or removing a row cannot delete it.
+function parkLinkHint() {
+  const hint = document.getElementById("profile-links-hint");
+  const list = document.getElementById("profile-links-list");
+  if (hint && list) list.before(hint);
+}
+
 function placeLinkHint() {
   const hint = document.getElementById("profile-links-hint");
   const list = document.getElementById("profile-links-list");
