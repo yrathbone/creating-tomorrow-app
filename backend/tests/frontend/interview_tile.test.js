@@ -10,8 +10,9 @@ const FRONTEND = path.join(__dirname, "..", "..", "..", "frontend", "career");
 const loginJs = fs.readFileSync(path.join(FRONTEND, "login.js"), "utf8");
 const css = fs.readFileSync(path.join(FRONTEND, "dashboard-v8.css"), "utf8");
 
-test("the Interviews count adds up every round held across all applications", () => {
-  assert.match(loginJs, /const interviewCount = typeof allApplications !== "undefined" \? allApplications\.reduce\(\(n, a\) => n \+ \(a\.interviews \|\| \[\]\)\.length, 0\) : 0;/);
+test("the Interviews count adds up only the rounds still to come, across all applications", () => {
+  assert.match(loginJs, /const interviewCount = typeof allApplications !== "undefined" && typeof upcomingInterviews === "function"\s*\?\s*allApplications\.reduce\(\(n, a\) => n \+ upcomingInterviews\(a\.interviews\)\.length, 0\)/);
+  assert.ok(!/n \+ \(a\.interviews \|\| \[\]\)\.length/.test(loginJs), "the tile no longer counts rounds already past");
 });
 
 test("the Interviews tile shows 0 when there are none, and reads Interview for one", () => {
