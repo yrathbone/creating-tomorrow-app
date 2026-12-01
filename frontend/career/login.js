@@ -1121,6 +1121,64 @@ certificationForm.addEventListener("submit", async (e) => {
   }
 });
 
+// The Add forms at the top of the Roles, Education and Certifications panels, the same way the Languages panel has one.
+// Each posts the same payload as the matching manual form in the editor, then reloads its own list.
+function wireInlineAdd(formId, submitId, errorId, endpoint, fallbackMessage, buildPayload, reload) {
+  const form = document.getElementById(formId);
+  if (!form) return;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errorEl = document.getElementById(errorId);
+    const btn = document.getElementById(submitId);
+    errorEl.hidden = true;
+    btn.disabled = true;
+    try {
+      const res = await authedFetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPayload()),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(formatErrorDetail(body.detail, fallbackMessage));
+      }
+      form.reset();
+      await reload();
+    } catch (err) {
+      errorEl.textContent = (err && err.message) || fallbackMessage;
+      errorEl.hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+function inlineFieldValue(id) {
+  return document.getElementById(id).value.trim();
+}
+
+wireInlineAdd("role-add-form", "role-add-submit", "role-add-error", "/api/career/experiences", "Couldn’t add that role.", () => ({
+  title: inlineFieldValue("role-add-title"),
+  organization: inlineFieldValue("role-add-organization"),
+  location: inlineFieldValue("role-add-location"),
+  start_date: inlineFieldValue("role-add-start"),
+  end_date: inlineFieldValue("role-add-end"),
+  description: inlineFieldValue("role-add-description"),
+}), loadExperiences);
+
+wireInlineAdd("education-add-form", "education-add-submit", "education-add-error", "/api/career/education", "Couldn’t add that education entry.", () => ({
+  institution: inlineFieldValue("education-add-institution"),
+  degree: inlineFieldValue("education-add-degree"),
+  field_of_study: inlineFieldValue("education-add-field"),
+  graduation_date: inlineFieldValue("education-add-graduation"),
+}), loadEducation);
+
+wireInlineAdd("certification-add-form", "certification-add-submit", "certification-add-error", "/api/career/certifications", "Couldn’t add that certification.", () => ({
+  name: inlineFieldValue("certification-add-name"),
+  issuer: inlineFieldValue("certification-add-issuer"),
+  date: inlineFieldValue("certification-add-date"),
+}), loadCertifications);
+
 skillForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   skillError.hidden = true;

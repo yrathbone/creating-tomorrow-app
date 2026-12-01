@@ -323,7 +323,8 @@ body.dashboard-v4 .snapshot-panel h4 { color: var(--v4-ink); }
 body.dashboard-v4 .entry-summary-card { border: 1px solid var(--v4-line); border-radius: 10px; background: #ffffff; padding: 0.85rem 1.05rem; }
 body.dashboard-v4 .recent-skills li { background: var(--v4-butter); border-color: #f1e3bd; color: #5b4300; }
 body.dashboard-v4 #language-form,
-body.dashboard-v4 #skill-quick-add-form { margin-bottom: 0.9rem; }
+body.dashboard-v4 #skill-quick-add-form,
+body.dashboard-v4 .inline-add-form { margin-bottom: 0.9rem; }
 
 /* ---------- Career Profile status strip: who, how complete, how much evidence, one action ---------- */
 body.dashboard-v4 .cp-status {
