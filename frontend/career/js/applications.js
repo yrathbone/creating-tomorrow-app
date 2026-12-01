@@ -244,8 +244,14 @@ function buildApplicationCard(entry) {
   statusSelect.value = entry.status;
   statusSelect.addEventListener("change", async () => {
     statusSelect.disabled = true;
+    // Moving to Interview opens the round form on this card straight away: no question first.
+    const opensRoundForm = statusSelect.value === "interview" && entry.status !== "interview";
     try {
       await saveApplication(entry, { status: statusSelect.value });
+      if (opensRoundForm) {
+        interviewWidget = { id: entry.id };
+        renderApplications();
+      }
     } catch (err) {
       window.alert(err.message);
       statusSelect.value = entry.status;
@@ -288,7 +294,7 @@ function buildApplicationCard(entry) {
     extra,
     footerText: "Applied " + (shortDate(entry.applied_on + "T00:00:00") || entry.applied_on),
     actions: [visualButton(interviewWidget && interviewWidget.id === entry.id ? "Close" : "Interview", "btn-secondary", () => {
-      interviewWidget = interviewWidget && interviewWidget.id === entry.id ? null : { id: entry.id, step: "ask" };
+      interviewWidget = interviewWidget && interviewWidget.id === entry.id ? null : { id: entry.id };
       renderApplications();
     }), visualButton("Delete", "entry-remove-btn", async () => {
       if (!window.confirm("Remove this application from your tracker?")) return;
@@ -352,37 +358,19 @@ function buildRoundForm(entry, onSaved) {
   return form;
 }
 
-// The Interview widget on an application card: "Did you get an interview?" Yes opens the round form. Saving closes it again, and the
-// Interview button stays on the card for the next round.
+// The round form on an application card. It opens from the Interview button, or straight after the status is set to Interview.
+// Saving closes it again, and the Interview button stays on the card for the next round.
 function buildInterviewWidget(entry) {
   const wrap = document.createElement("div");
   wrap.className = "application-interview-widget";
-  if (interviewWidget.step === "ask") {
-    const ask = document.createElement("p");
-    ask.className = "application-interview-ask";
-    ask.textContent = "Did you get an interview?";
-    const yes = visualButton("Yes", "btn-secondary", () => {
-      interviewWidget = { id: entry.id, step: "form" };
-      renderApplications();
-    });
-    const no = visualButton("No", "btn-secondary", () => {
-      interviewWidget = null;
-      renderApplications();
-    });
-    const choices = document.createElement("span");
-    choices.className = "application-interview-choices";
-    choices.append(yes, no);
-    wrap.append(ask, choices);
-  } else {
-    wrap.appendChild(buildRoundForm(entry, async () => {
-      interviewWidget = null;
-      await loadApplications();
-    }));
-    wrap.appendChild(visualButton("Cancel", "btn-secondary", () => {
-      interviewWidget = null;
-      renderApplications();
-    }));
-  }
+  wrap.appendChild(buildRoundForm(entry, async () => {
+    interviewWidget = null;
+    await loadApplications();
+  }));
+  wrap.appendChild(visualButton("Cancel", "btn-secondary", () => {
+    interviewWidget = null;
+    renderApplications();
+  }));
   return wrap;
 }
 

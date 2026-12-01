@@ -76,12 +76,19 @@ test("the Upcoming box lists the past rounds under a Previous interviews heading
   assert.match(source, /previous\.append\(head, pastList\);/);
 });
 
-test("setting a status to Interview only changes the status; the round is added from the Interview button", () => {
+test("setting a status to Interview opens the round form on that card straight away, with no question first", () => {
   assert.ok(!source.includes("shouldPromptForInterview"), "the status question is gone");
   assert.ok(!source.includes("Add an interview to your tracker?"), "the status question text is gone");
   assert.ok(!source.includes("function buildInterviewPrompt"), "the status question builder is gone");
-  assert.match(source, /statusSelect\.addEventListener\("change", async \(\) => \{\s*statusSelect\.disabled = true;\s*try \{\s*await saveApplication\(entry, \{ status: statusSelect\.value \}\);/);
+  assert.match(source, /const opensRoundForm = statusSelect\.value === "interview" && entry\.status !== "interview";/);
+  assert.match(source, /await saveApplication\(entry, \{ status: statusSelect\.value \}\);\s*if \(opensRoundForm\) \{\s*interviewWidget = \{ id: entry\.id \};\s*renderApplications\(\);/);
   assert.match(source, /function buildInterviewWidget\(entry\)/);
+});
+
+test("the Interview button opens the round form directly; the Did you get an interview? question is gone", () => {
+  assert.ok(!source.includes("Did you get an interview?"), "the Yes/No question is gone");
+  assert.ok(!source.includes("application-interview-ask"), "its markup is gone");
+  assert.match(source, /interviewWidget = interviewWidget && interviewWidget\.id === entry\.id \? null : \{ id: entry\.id \};/);
 });
 
 test("a job scan finds its tracked application by the scan it came from, and only then", () => {
@@ -94,8 +101,6 @@ test("a job scan finds its tracked application by the scan it came from, and onl
 
 test("the Interview widget and the Upcoming add form open and close with their button, and close again after a save", () => {
   assert.match(source, /let interviewWidget = null;/);
-  assert.match(source, /interviewWidget = interviewWidget && interviewWidget\.id === entry\.id \? null : \{ id: entry\.id, step: "ask" \};/);
-  assert.match(source, /Did you get an interview\?/);
   assert.match(source, /function buildRoundForm\(entry, onSaved\)/);
   assert.match(source, /interviewWidget = null;\s*await loadApplications\(\);/);
   assert.match(source, /form\.hidden = !upcomingAddOpen;/);
