@@ -754,6 +754,7 @@ async function showProfileStep() {
   if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
   if (typeof loadLanguages === "function") await loadLanguages();
   if (typeof loadProfileBasics === "function") await loadProfileBasics();
+  if (typeof loadMyUserId === "function") await loadMyUserId();
 }
 
 function revealCareerProfileSections(scrollToId) {
