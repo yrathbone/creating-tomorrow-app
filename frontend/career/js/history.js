@@ -86,8 +86,9 @@ function resumeCardInfo(entry, scans) {
 const SCAN_PAGE_SIZE = 50;
 let scanHistoryTotal = 0;
 
+// Job Scans lists job comparisons only. Skill scans from "Scan for missing skills" stay on the server, but are not listed or counted here.
 async function fetchScanPage(offset) {
-  const res = await authedFetch("/api/career/scan-history?limit=" + SCAN_PAGE_SIZE + "&offset=" + offset);
+  const res = await authedFetch("/api/career/scan-history?scan_type=job_comparison&limit=" + SCAN_PAGE_SIZE + "&offset=" + offset);
   if (!res.ok) return { entries: [], total: null };
   const entries = await res.json();
   const total = Number(res.headers && res.headers.get ? res.headers.get("X-Total-Count") : NaN);
@@ -272,7 +273,7 @@ function renderScanCards() {
   if (allScanHistory.length === 0) {
     const p = document.createElement("p");
     p.className = "hint";
-    p.textContent = "No job or skill scans yet.";
+    p.textContent = "No job scans yet.";
     container.appendChild(p);
     return;
   }

@@ -27,7 +27,7 @@ test("Open report reopens the saved comparison in the Discover Your Fit card and
 
 test("the scan list asks for one page at a time, newest first, and reads the total from the server", () => {
   assert.match(history, /const SCAN_PAGE_SIZE = 50;/);
-  assert.match(history, /"\/api\/career\/scan-history\?limit=" \+ SCAN_PAGE_SIZE \+ "&offset=" \+ offset/);
+  assert.match(history, /"\/api\/career\/scan-history\?scan_type=job_comparison&limit=" \+ SCAN_PAGE_SIZE \+ "&offset=" \+ offset/);
   assert.match(history, /res\.headers\.get\("X-Total-Count"\)/);
 });
 
