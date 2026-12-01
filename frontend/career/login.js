@@ -620,7 +620,10 @@ function updateDashboardSummary() {
     const resumes = typeof allResumeVersions !== "undefined" ? allResumeVersions.length : 0;
     const applied = typeof allApplications !== "undefined" ? allApplications.length : 0;
     // Every interview round held across all applications (each application carries its interviews from the server).
-    const interviewCount = typeof allApplications !== "undefined" ? allApplications.reduce((n, a) => n + (a.interviews || []).length, 0) : 0;
+    // Only the rounds still to come: a round already past is on record under Previous interviews, not counted here.
+    const interviewCount = typeof allApplications !== "undefined" && typeof upcomingInterviews === "function"
+      ? allApplications.reduce((n, a) => n + upcomingInterviews(a.interviews).length, 0)
+      : 0;
     // Each tile opens its own list right under its row (key -> #panel-<key>). The Interviews tile opens the Upcoming interviews box.
     const profileStats = [
       { key: "roles", number: allExperiences.length, label: allExperiences.length === 1 ? "Role" : "Roles" },
