@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -34,6 +34,7 @@ from auth.dependencies import get_current_user
 from career.ingestion import IngestionError, discover, ElevateError, start_resume_review
 from career.job_match import JobMatchError, build_general_resume, compare_to_job
 from career.job_fit import compute_job_fit
+from career.linkedin_build import LinkedInBuildError, build_linkedin_draft
 from career.linkedin_compare import compare_roles, compare_skills
 from career.resume_quality import candidate_answers_text, denials_from_history, drop_unsourced_bullets
 from career import suggestions
@@ -1319,6 +1320,56 @@ async def skill_scan(
         scan_history_id = scan.id
 
     return {**result, "scan_history_id": scan_history_id}
+
+
+# Build my LinkedIn: the wording for each LinkedIn section, from the saved Career Profile and, if the person chooses, one resume
+# for this request only. Nothing is saved or posted; the person copies the draft into LinkedIn.
+MAX_LINKEDIN_RESUME_BYTES = 5 * 1024 * 1024
+
+
+def _has_saved_facts(db: Session, profile: CareerProfile) -> bool:
+    """True when at least one role, education entry, certification, skill or language is saved. The profile text always has
+    its section headings, so it can't be used to tell an empty profile from a full one."""
+    for model in (Experience, Education, Certification, Skill, Language):
+        if db.query(model.id).filter_by(career_profile_id=profile.id).first() is not None:
+            return True
+    return False
+
+
+@router.post("/linkedin-build", dependencies=AI_ROUTE_GUARDS)
+async def linkedin_build(
+    use_resume: bool = Form(False),
+    resume_file: UploadFile | None = File(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    if not _has_saved_facts(db, profile):
+        raise HTTPException(status_code=400, detail="Add something to your Career Profile first, then build your LinkedIn draft.")
+    profile_text = _build_profile_text(db, profile)
+
+    resume_text = ""
+    if use_resume:
+        if resume_file is None:
+            raise HTTPException(status_code=400, detail="Choose a resume file to use with your Career Profile.")
+        content = await resume_file.read()
+        if len(content) > MAX_LINKEDIN_RESUME_BYTES:
+            raise HTTPException(status_code=413, detail="File too large (5 MB max).")
+        try:
+            resume_text = await extract_text_async(resume_file.filename, content)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        if not resume_text.strip():
+            raise HTTPException(status_code=400, detail="Could not extract any text from that file.")
+
+    release_db_connection(db)  # don't hold a database connection during the slow AI call
+    try:
+        result = await run_in_threadpool(build_linkedin_draft, profile_text, resume_text)
+    except LinkedInBuildError as e:
+        raise ai_failure(e)
+    except Exception as e:
+        raise internal_error(e)
+    return {**result, "used_resume": bool(resume_text)}
 
 
 class SkillScanFactAssignment(BaseModel):
