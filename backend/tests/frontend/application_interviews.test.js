@@ -73,7 +73,7 @@ test("rounds already past are listed most recent first, apart from the ones stil
 test("the Upcoming box lists the past rounds under a Previous interviews heading", () => {
   assert.match(source, /function pastInterviewRows\(\)/);
   assert.match(source, /head\.textContent = "Previous interviews";/);
-  assert.match(source, /list\.append\(head, pastList\);/);
+  assert.match(source, /previous\.append\(head, pastList\);/);
 });
 
 test("moving an application into Interview asks about the round; only that move asks", () => {
@@ -121,6 +121,15 @@ test("a job comparison offers Did you apply? until it is in the tracker, then sa
   assert.match(history, /visualButton\("In your tracker", "btn-secondary"/);
   assert.match(history, /"Next interview: " \+ formatInterviewWhen/);
   assert.match(history, /scan_history_id: entry\.id,\s*resume_version_id: resume \? resume\.id : null/);
+});
+
+test("Upcoming sits on the left and Previous on the right, with a line between; it stacks on a phone", () => {
+  assert.match(source, /list\.classList\.add\("has-previous"\);/);
+  assert.match(source, /previous\.className = "interview-col interview-col-previous";/);
+  const css = fs.readFileSync(path.join(FRONTEND, "dashboard-v8.css"), "utf8");
+  assert.match(css, /@media \(min-width: 720px\) \{/);
+  assert.match(css, /#interview-list\.has-previous \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\);/);
+  assert.match(css, /\.interview-col-previous \{ border-top: 0; padding-top: 0; border-left: 1px solid var\(--v4-line\);/);
 });
 
 test("the card shows the next interview still to come, and none once they have all passed", () => {
