@@ -417,6 +417,10 @@ function renderUpcomingInterviews() {
   // Upcoming on the left and Previous on the right when there are past rounds: two columns on a wide screen, one stacked column on a phone.
   const upcoming = document.createElement("div");
   upcoming.className = "interview-col interview-col-upcoming";
+  const upcomingHead = document.createElement("h3");
+  upcomingHead.className = "interview-col-head";
+  upcomingHead.textContent = "Upcoming";
+  upcoming.appendChild(upcomingHead);
   if (rows.length === 0) {
     const none = document.createElement("p");
     none.className = "hint application-interviews-none";
@@ -436,8 +440,8 @@ function renderUpcomingInterviews() {
     const previous = document.createElement("div");
     previous.className = "interview-col interview-col-previous";
     const head = document.createElement("h3");
-    head.className = "interview-subhead";
-    head.textContent = "Previous interviews";
+    head.className = "interview-col-head";
+    head.textContent = "Previous";
     const pastList = document.createElement("ul");
     pastList.className = "application-interview-list interview-previous";
     for (const row of past) pastList.appendChild(buildInterviewItem(row.app, row.interview));
@@ -486,32 +490,27 @@ function refreshInterviewApplicationOptions(select) {
   if (keep && [...select.options].some((o) => o.value === keep)) select.value = keep;
 }
 
-// One upcoming round: the application it belongs to, when, who with, its notes, and the two actions.
+// One round in the box, laid out the same way in both columns: the application and employer (two lines reserved), the date and
+// time, who it is with (a line reserved even when empty), any notes, then Change time and Cancel interview on their own row.
 function buildInterviewItem(app, interview) {
   const item = document.createElement("li");
-  item.className = "application-interview";
+  item.className = "application-interview application-interview-card";
 
-  const row = document.createElement("div");
-  row.className = "application-interview-row";
-  const role = document.createElement("span");
+  const role = document.createElement("p");
   role.className = "application-interview-role";
   role.textContent = app.job_title + (app.company ? " · " + app.company : "");
-  row.appendChild(role);
-  const when = document.createElement("span");
+  const when = document.createElement("p");
   when.className = "application-interview-when";
   when.textContent = formatInterviewWhen(interview.scheduled_on, interview.scheduled_time);
-  row.appendChild(when);
-  if (interview.interviewer) {
-    const who = document.createElement("span");
-    who.className = "application-interview-with";
-    who.textContent = "With " + interview.interviewer;
-    row.appendChild(who);
-  }
+  const who = document.createElement("p");
+  who.className = "application-interview-with";
+  who.textContent = interview.interviewer ? "With " + interview.interviewer : "";
+  item.append(role, when, who);
   if (interview.notes) {
-    const notes = document.createElement("span");
+    const notes = document.createElement("p");
     notes.className = "application-interview-notes";
     notes.textContent = interview.notes;
-    row.appendChild(notes);
+    item.appendChild(notes);
   }
 
   const editor = buildInterviewEditor(app, interview);
@@ -531,8 +530,7 @@ function buildInterviewItem(app, interview) {
     }
     await loadApplications();
   }));
-  row.appendChild(actions);
-  item.append(row, editor);
+  item.append(actions, editor);
   return item;
 }
 

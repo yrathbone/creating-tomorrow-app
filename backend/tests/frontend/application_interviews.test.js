@@ -72,7 +72,7 @@ test("rounds already past are listed most recent first, apart from the ones stil
 
 test("the Upcoming box lists the past rounds under a Previous interviews heading", () => {
   assert.match(source, /function pastInterviewRows\(\)/);
-  assert.match(source, /head\.textContent = "Previous interviews";/);
+  assert.match(source, /head\.textContent = "Previous";/);
   assert.match(source, /previous\.append\(head, pastList\);/);
 });
 
