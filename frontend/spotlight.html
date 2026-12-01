@@ -54,6 +54,65 @@
   </header>
 
   <main>
+    <div class="spotlight-tabs" role="group" aria-label="Choose what to do">
+      <button type="button" id="tab-review" class="btn-primary" aria-pressed="true">Review my profile</button>
+      <button type="button" id="tab-build" class="btn-secondary" aria-pressed="false">Build my LinkedIn</button>
+    </div>
+
+    <section class="card" id="build-linkedin" hidden>
+      <h2>Build my LinkedIn</h2>
+      <p class="hint">Draft the wording for each LinkedIn section from your saved Career Profile. Nothing is posted to LinkedIn, and nothing is saved here: you copy what you choose into LinkedIn yourself.</p>
+      <p class="hint">Your Career Profile, and any resume you choose, are sent securely to our AI provider to write the draft. The draft is not kept after it is made.</p>
+
+      <div id="build-signin-block">
+        <p class="hint">Sign in to build the draft from your Career Profile.</p>
+        <form id="build-signin-form">
+          <label class="field"><span>Email</span><input type="email" id="build-email" autocomplete="username" required /></label>
+          <label class="field"><span>Password</span><input type="password" id="build-password" autocomplete="current-password" required /></label>
+          <button type="submit" id="build-signin-btn" class="btn-primary">Sign in</button>
+        </form>
+      </div>
+
+      <div id="build-options" hidden>
+        <fieldset class="build-source">
+          <legend>What should the draft use?</legend>
+          <label><input type="radio" name="build-source" value="profile" checked /> Only my Career Profile</label>
+          <label><input type="radio" name="build-source" value="resume" /> My Career Profile and a resume I upload</label>
+        </fieldset>
+        <div id="build-resume-panel" hidden>
+          <label class="field"><span>Resume (.docx, .pdf or .txt, 5 MB max). It is used for this draft only.</span><input type="file" id="build-resume-input" accept=".docx,.pdf,.txt" /></label>
+        </div>
+        <button type="button" id="build-run-btn" class="btn-primary">Build my LinkedIn draft</button>
+      </div>
+
+      <div id="build-error" class="error" role="alert" hidden></div>
+      <p class="hint" id="build-loading" hidden>Building your draft. This usually takes about 30 to 60 seconds. Please keep this page open.</p>
+
+      <div id="build-results" hidden>
+        <h3>Headline</h3>
+        <p class="hint">Choose one, or write your own. Each option is at most 220 characters, LinkedIn’s limit.</p>
+        <div id="build-headlines"></div>
+
+        <h3>About</h3>
+        <div id="build-about" class="build-copy-text" style="white-space: pre-line;"></div>
+        <button type="button" class="btn-secondary copy-btn" data-copy-target="build-about">Copy About</button>
+
+        <h3>Experience</h3>
+        <p class="hint">One entry for each role in your Career Profile, in the same order. Check the dates against your records.</p>
+        <div id="build-experience"></div>
+
+        <h3>Skills to add</h3>
+        <div id="build-skills" class="build-copy-text" style="white-space: pre-line;"></div>
+        <button type="button" class="btn-secondary copy-btn" data-copy-target="build-skills">Copy skills</button>
+
+        <h3>Questions to answer first</h3>
+        <p class="hint">Answering these would add real detail where your profile is thin. Add the answers to your Career Profile, then build the draft again.</p>
+        <ul id="build-questions"></ul>
+
+        <p class="hint">Check every line against your own records before you paste it into LinkedIn.</p>
+      </div>
+    </section>
+
     <section class="card" id="step-input">
       <div class="guide-intro-line">
         <span class="guide-icon" aria-hidden="true">

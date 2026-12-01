@@ -436,6 +436,173 @@ document.getElementById("step-results").addEventListener("click", (e) => {
   copyToClipboard(btn, target.textContent, target);
 });
 
+// --- Build my LinkedIn ------------------------------------------------------
+// A second tab on this page. It drafts LinkedIn section wording from the signed-in person's saved Career Profile, and
+// optionally from one resume for this request only. Nothing is saved or posted. The access token is kept in memory only,
+// as the comparison section above does. The review sections are hidden while this tab is open and put back as they were.
+const REVIEW_BLOCKS = ["step-input", "step-loading", "step-results", "profile-compare-block"];
+let buildToken = null;
+let reviewBlockState = null;
+
+function showSpotlightTab(tab) {
+  const building = tab === "build";
+  const reviewTab = document.getElementById("tab-review");
+  const buildTab = document.getElementById("tab-build");
+  reviewTab.setAttribute("aria-pressed", String(!building));
+  buildTab.setAttribute("aria-pressed", String(building));
+  reviewTab.className = building ? "btn-secondary" : "btn-primary";
+  buildTab.className = building ? "btn-primary" : "btn-secondary";
+
+  if (building && reviewBlockState === null) {
+    reviewBlockState = {};
+    for (const id of REVIEW_BLOCKS) {
+      const el = document.getElementById(id);
+      if (el) {
+        reviewBlockState[id] = el.hidden;
+        el.hidden = true;
+      }
+    }
+  } else if (!building && reviewBlockState !== null) {
+    for (const id of REVIEW_BLOCKS) {
+      const el = document.getElementById(id);
+      if (el && id in reviewBlockState) el.hidden = reviewBlockState[id];
+    }
+    reviewBlockState = null;
+  }
+
+  const section = document.getElementById("build-linkedin");
+  section.hidden = !building;
+  if (building) section.scrollIntoView({ block: "start" });
+}
+
+document.getElementById("tab-review").addEventListener("click", () => showSpotlightTab("review"));
+document.getElementById("tab-build").addEventListener("click", () => showSpotlightTab("build"));
+
+document.getElementById("build-signin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("build-signin-btn");
+  const errorEl = document.getElementById("build-error");
+  errorEl.hidden = true;
+  btn.disabled = true;
+  try {
+    const { accessToken } = await signIn(
+      document.getElementById("build-email").value.trim(),
+      document.getElementById("build-password").value
+    );
+    buildToken = accessToken;
+    document.getElementById("build-password").value = "";
+    document.getElementById("build-signin-block").hidden = true;
+    document.getElementById("build-options").hidden = false;
+  } catch (err) {
+    showError(errorEl, (err && err.message) || "Couldn’t sign in. Please try again.");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+for (const radio of document.querySelectorAll('input[name="build-source"]')) {
+  radio.addEventListener("change", () => {
+    const useResume = document.querySelector('input[name="build-source"]:checked').value === "resume";
+    document.getElementById("build-resume-panel").hidden = !useResume;
+  });
+}
+
+function buildCopyButton(targetId) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn-secondary copy-btn";
+  button.dataset.copyTarget = targetId;
+  button.textContent = "Copy";
+  return button;
+}
+
+function renderBuildDraft(data) {
+  const headlines = document.getElementById("build-headlines");
+  headlines.textContent = "";
+  (data.headline_options || []).forEach((text, i) => {
+    const id = "build-headline-" + i;
+    const line = document.createElement("p");
+    line.id = id;
+    line.textContent = text;
+    headlines.append(line, buildCopyButton(id));
+  });
+
+  document.getElementById("build-about").textContent = data.about || "";
+  document.getElementById("build-skills").textContent = (data.skills || []).join("\n");
+
+  const experience = document.getElementById("build-experience");
+  experience.textContent = "";
+  (data.experience || []).forEach((role, i) => {
+    const id = "build-role-" + i;
+    const block = document.createElement("div");
+    block.className = "build-role";
+    const text = document.createElement("div");
+    text.id = id;
+    text.className = "build-copy-text";
+    text.style.whiteSpace = "pre-line";
+    const heading = role.title + (role.organization ? " at " + role.organization : "") + (role.dates ? " (" + role.dates + ")" : "");
+    text.textContent = [heading].concat((role.bullets || []).map((b) => "• " + b)).join("\n");
+    block.append(text, buildCopyButton(id));
+    experience.appendChild(block);
+  });
+
+  const questions = document.getElementById("build-questions");
+  questions.textContent = "";
+  for (const q of data.questions || []) {
+    const item = document.createElement("li");
+    item.textContent = q;
+    questions.appendChild(item);
+  }
+  document.getElementById("build-results").hidden = false;
+}
+
+document.getElementById("build-run-btn").addEventListener("click", async () => {
+  const errorEl = document.getElementById("build-error");
+  const runBtn = document.getElementById("build-run-btn");
+  const loading = document.getElementById("build-loading");
+  errorEl.hidden = true;
+  document.getElementById("build-results").hidden = true;
+
+  const useResume = document.querySelector('input[name="build-source"]:checked').value === "resume";
+  const file = document.getElementById("build-resume-input").files[0];
+  if (useResume && !file) {
+    showError(errorEl, "Choose a resume file to use with your Career Profile, or pick the Career Profile option.");
+    return;
+  }
+
+  const body = new FormData();
+  body.append("use_resume", useResume ? "true" : "false");
+  if (useResume) body.append("resume_file", file);
+
+  runBtn.disabled = true;
+  loading.hidden = false;
+  try {
+    const res = await fetch("/api/career/linkedin-build", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + buildToken },
+      body,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(typeof err.detail === "string" ? err.detail : `Request failed (${res.status})`);
+    }
+    renderBuildDraft(await res.json());
+  } catch (err) {
+    showError(errorEl, (err && err.message) || "Couldn’t build your draft. Please try again.");
+  } finally {
+    loading.hidden = true;
+    runBtn.disabled = false;
+  }
+});
+
+document.getElementById("build-linkedin").addEventListener("click", (e) => {
+  const btn = e.target.closest(".copy-btn");
+  if (!btn) return;
+  const target = document.getElementById(btn.dataset.copyTarget);
+  if (!target) return;
+  copyToClipboard(btn, target.textContent, target);
+});
+
 // --- Compare with the signed-in person's Career Profile skills -------------
 // The public review can't know who is looking, so this section asks for a sign-in.
 // This page uses the access token from that sign-in from memory only (compareToken),
