@@ -122,6 +122,13 @@ test("Upcoming sits on the left and Previous on the right, with a line between; 
   assert.match(css, /\.interview-col-previous \{ border-top: 0; padding-top: 0; border-left: 1px solid var\(--v4-line\);/);
 });
 
+test("the box is headed Interviews, centred above the two columns", () => {
+  const html = fs.readFileSync(path.join(FRONTEND, "login.html"), "utf8");
+  assert.match(html, /<div class="dashboard-card-header"><h2>Interviews<\/h2><\/div>/);
+  const css = fs.readFileSync(path.join(FRONTEND, "dashboard-v8.css"), "utf8");
+  assert.match(css, /\.interviews-card \.dashboard-card-header \{ justify-content: center; text-align: center; \}/);
+});
+
 test("the box shows a 30-day calendar under the two columns, with a dot on each day that has an upcoming round", () => {
   assert.match(source, /function buildInterviewCalendar\(rows, today\)/);
   assert.match(source, /"Next 30 days, " \+ shortDate\(first\) \+ " to " \+ shortDate\(last\)/);
