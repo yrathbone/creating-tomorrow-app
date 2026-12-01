@@ -25,7 +25,7 @@ Newest first. Commit hashes are on main unless marked as pending.
 | Date | Change | Where | Source and approval |
 |---|---|---|---|
 | 30 Nov 2026 | Hero copy and buttons changed to "Free career tools that help you create resumes…", "Start Free Tools", "Learn Career Skills", "Free to use". | Homepage hero | PR #215 (74efd3e), from the task set 2 PDF |
-| 30 Nov 2026 | Hero copy reverted to "Career tools to build your tomorrow.", "Career Tools", "Learn", "No cost. No barriers.", and the lock line. | Homepage hero | PR #216 (pending), founder's request |
+| 30 Nov 2026 | Hero copy reverted to "Career tools to build your tomorrow.", "Career Tools", "Learn", "No cost. No barriers.", and the lock line. | Homepage hero | PR #216 (e0b9c87), founder's request. Founder chose to keep the homepage subline in sentence case. |
 | 30 Nov 2026 | Dashboard "My User ID" card added. Name, email and user ID shown. | Dashboard, bottom | PR #214 (89c72b6), from the task set 2 PDF. Not copy-reviewed; check the card wording. |
 | 22 Nov 2026 | Headings in Title Case ("Shape Your Future.", "Start With The Basics."). Hero line given a full stop. Guide descriptions shortened and given full stops. | Homepage | PR #90 (ec7c494). Title Case applied to headings only. |
 | 3 Nov 2026 | Dashboard hero subtitle set to "See Your Value. Build Your Tomorrow." | Dashboard hero | 0ebcda9, founder-approved brand line |
@@ -35,8 +35,8 @@ Newest first. Commit hashes are on main unless marked as pending.
 
 ## Open questions
 
-- Should the homepage subline under "Career Tools." read "Build your tomorrow." (sentence case, as on main now) or "Build Your Tomorrow." (Title Case, as on the dashboard)? Not decided.
-- Should hero buttons read "Career Tools" and "Learn" (matching the header) or "Start Free Tools" and "Learn Career Skills" (sentence case under BUTTON-SCHEME.md)? Not decided.
+- Decided 30 Nov 2026: the homepage subline under "Career Tools." stays "Build your tomorrow." (sentence case). It is not "Build Your Tomorrow." (Title Case, as on the dashboard).
+- Decided 30 Nov 2026: hero buttons are "Career Tools" and "Learn", matching the header. "Start Free Tools" and "Learn Career Skills" were reverted.
 - Are card titles such as "Improve Your Resume" Title Case (like headings) or sentence case (like buttons)? Not decided.
 
 ## How to add an entry
