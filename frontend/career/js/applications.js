@@ -448,9 +448,78 @@ function renderUpcomingInterviews() {
     previous.append(head, pastList);
     list.appendChild(previous);
   }
+  list.appendChild(buildInterviewCalendar(rows, new Date()));
   if (slot.childElementCount === 0) slot.appendChild(buildUpcomingAddBlock());
   refreshInterviewApplicationOptions(slot.querySelector('select[name="interview-application"]'));
   syncUpcomingAdd(slot);
+}
+
+// The next 30 days as a month grid, Monday first, with a dot on each day that has an upcoming round. Sits under the two columns.
+function buildInterviewCalendar(rows, today) {
+  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const dayKey = (d) => d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+  const shortDate = (d) => dayNames[d.getDay()] + " " + monthNames[d.getMonth()] + " " + d.getDate();
+  const first = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const last = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 29);
+
+  const wrap = document.createElement("div");
+  wrap.className = "interview-calendar";
+  const caption = document.createElement("p");
+  caption.className = "interview-calendar-caption";
+  caption.textContent = "Next 30 days, " + shortDate(first) + " to " + shortDate(last);
+  wrap.appendChild(caption);
+
+  const weekdays = document.createElement("div");
+  weekdays.className = "interview-calendar-grid interview-calendar-head";
+  for (const name of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
+    const label = document.createElement("span");
+    label.textContent = name;
+    weekdays.appendChild(label);
+  }
+  wrap.appendChild(weekdays);
+
+  const byDay = new Map();
+  for (const row of rows) {
+    const at = interviewStartsAt(row.interview);
+    if (!at) continue;
+    const key = dayKey(at);
+    byDay.set(key, (byDay.get(key) || []).concat([row]));
+  }
+
+  const grid = document.createElement("div");
+  grid.className = "interview-calendar-grid";
+  const lead = (first.getDay() + 6) % 7;
+  for (let i = 0; i < lead; i++) grid.appendChild(document.createElement("span"));
+  for (let i = 0; i < 30; i++) {
+    const d = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i);
+    const cell = document.createElement("div");
+    cell.className = "interview-calendar-day";
+    const number = document.createElement("span");
+    number.textContent = (d.getDate() === 1 ? monthNames[d.getMonth()] + " " : "") + d.getDate();
+    cell.appendChild(number);
+    const todays = byDay.get(dayKey(d));
+    if (todays) {
+      cell.title = todays.map((r) => r.app.job_title + (r.app.company ? " at " + r.app.company : "") + ", " + formatInterviewWhen(r.interview.scheduled_on, r.interview.scheduled_time)).join("; ");
+      const dot = document.createElement("span");
+      dot.className = "interview-calendar-dot";
+      dot.setAttribute("aria-hidden", "true");
+      cell.appendChild(dot);
+    }
+    grid.appendChild(cell);
+  }
+  wrap.appendChild(grid);
+
+  const legend = document.createElement("p");
+  legend.className = "interview-calendar-legend";
+  const key = document.createElement("span");
+  key.className = "interview-calendar-dot";
+  key.setAttribute("aria-hidden", "true");
+  const text = document.createElement("span");
+  text.textContent = "Upcoming round";
+  legend.append(key, text);
+  wrap.appendChild(legend);
+  return wrap;
 }
 
 // The add form under Upcoming interviews sits behind a button: press it to open the form, press again to close it. Closed by default.

@@ -478,6 +478,16 @@ body.chrome-v6.dashboard-v4 .application-interview-card .application-interview-w
 body.chrome-v6.dashboard-v4 .application-interview-card .application-interview-with { display: block; margin: 2px 0 0; font-size: 13px; min-height: 18px; color: var(--v4-muted); }
 body.chrome-v6.dashboard-v4 .application-interview-card .application-interview-notes { display: block; margin: 2px 0 0; font-size: 13px; color: var(--v4-muted); }
 body.chrome-v6.dashboard-v4 .application-interview-card .application-interview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+body.chrome-v6.dashboard-v4 .interview-calendar { grid-column: 1 / -1; margin-top: 16px; padding-top: 16px; border-top: 0.5px solid var(--v4-line); }
+body.chrome-v6.dashboard-v4 .interview-calendar-caption { margin: 0 0 8px; font-size: 13px; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .interview-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+body.chrome-v6.dashboard-v4 .interview-calendar-head { font-size: 11px; color: var(--v4-muted); text-align: center; margin-bottom: 4px; }
+body.chrome-v6.dashboard-v4 .interview-calendar-day { position: relative; min-height: 40px; border: 0.5px solid var(--v4-line); border-radius: var(--radius); padding: 4px 6px; font-size: 12px; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .interview-calendar-dot { position: absolute; left: 6px; bottom: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--c6-blue); }
+body.chrome-v6.dashboard-v4 .interview-calendar-legend { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 12px; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .interview-calendar-legend .interview-calendar-dot { position: static; }
+body.chrome-v6.dashboard-v4 .interview-calendar-day > span { white-space: nowrap; }
+@media (max-width: 480px) { body.chrome-v6.dashboard-v4 .interview-calendar-day { padding: 3px 4px; font-size: 11px; } }
 /* Upcoming on the left and Previous on the right with a line between on a wide screen; stacked with a line above Previous on a phone. */
 body.chrome-v6.dashboard-v4 #interview-list { display: grid; gap: 0.6rem; }
 body.chrome-v6.dashboard-v4 .interview-col-previous { border-top: 1px solid var(--v4-line); padding-top: 0.7rem; }
