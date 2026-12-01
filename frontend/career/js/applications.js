@@ -411,29 +411,38 @@ function renderUpcomingInterviews() {
   const slot = document.getElementById("interview-add-slot");
   if (!list || !slot) return;
   list.textContent = "";
+  list.classList.remove("has-previous");
   const rows = upcomingInterviewRows();
+  const past = pastInterviewRows();
+  // Upcoming on the left and Previous on the right when there are past rounds: two columns on a wide screen, one stacked column on a phone.
+  const upcoming = document.createElement("div");
+  upcoming.className = "interview-col interview-col-upcoming";
   if (rows.length === 0) {
     const none = document.createElement("p");
     none.className = "hint application-interviews-none";
     none.textContent = allApplications.length
       ? "No upcoming interviews. Add one below."
       : "Track an application first; then its interviews can be added here.";
-    list.appendChild(none);
+    upcoming.appendChild(none);
   } else {
     const ul = document.createElement("ul");
     ul.className = "application-interview-list";
     for (const row of rows) ul.appendChild(buildInterviewItem(row.app, row.interview));
-    list.appendChild(ul);
+    upcoming.appendChild(ul);
   }
-  const past = pastInterviewRows();
+  list.appendChild(upcoming);
   if (past.length > 0) {
+    list.classList.add("has-previous");
+    const previous = document.createElement("div");
+    previous.className = "interview-col interview-col-previous";
     const head = document.createElement("h3");
     head.className = "interview-subhead";
     head.textContent = "Previous interviews";
     const pastList = document.createElement("ul");
     pastList.className = "application-interview-list interview-previous";
     for (const row of past) pastList.appendChild(buildInterviewItem(row.app, row.interview));
-    list.append(head, pastList);
+    previous.append(head, pastList);
+    list.appendChild(previous);
   }
   if (slot.childElementCount === 0) slot.appendChild(buildUpcomingAddBlock());
   refreshInterviewApplicationOptions(slot.querySelector('select[name="interview-application"]'));
