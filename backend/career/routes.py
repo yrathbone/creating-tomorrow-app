@@ -1403,12 +1403,15 @@ async def list_scan_history(
     response: Response,
     offset: int = Query(0, ge=0, le=100000),
     limit: int = Query(MAX_HISTORY_LIST, ge=1, le=MAX_HISTORY_LIST),
+    scan_type: str | None = Query(None, pattern="^(job_comparison|skill_scan)$"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    # One page at a time, newest first. X-Total-Count is every saved scan, so the list can offer "Load more" and count them all.
+    # One page at a time, newest first. X-Total-Count is every saved scan of the kind asked for, so the list can offer "Load more" and count them all.
     profile = get_career_profile_or_404(db, current_user)
     scans = db.query(ScanHistory).filter_by(career_profile_id=profile.id)
+    if scan_type is not None:
+        scans = scans.filter(ScanHistory.scan_type == scan_type)
     total = scans.count()
     entries = scans.order_by(ScanHistory.created_at.desc(), ScanHistory.id.desc()).offset(offset).limit(limit).all()
     response.headers["X-Total-Count"] = str(total)

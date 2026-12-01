@@ -131,6 +131,23 @@ class InterviewRoutes(unittest.TestCase):
 
         self.assertEqual(self.client.get("/api/career/scan-history", params={"limit": 500}).status_code, 422)
 
+    def test_the_saved_scan_list_can_be_asked_for_job_scans_only(self):
+        db = self.Session()
+        db.add(ScanHistory(career_profile_id=self.my_profile_id, scan_type="job_comparison", summary_text="job", result_data={}))
+        db.add(ScanHistory(career_profile_id=self.my_profile_id, scan_type="skill_scan", summary_text="skill", result_data={}))
+        db.commit()
+        db.close()
+
+        jobs = self.client.get("/api/career/scan-history", params={"scan_type": "job_comparison"})
+        self.assertEqual(jobs.status_code, 200)
+        self.assertEqual(jobs.headers["X-Total-Count"], "1")
+        self.assertEqual([s["scan_type"] for s in jobs.json()], ["job_comparison"])
+
+        everything = self.client.get("/api/career/scan-history")
+        self.assertEqual(everything.headers["X-Total-Count"], "2")
+
+        self.assertEqual(self.client.get("/api/career/scan-history", params={"scan_type": "other"}).status_code, 422)
+
 
     def test_an_interview_records_who_it_is_with_and_its_time_can_be_changed(self):
         app_id = self.make_application()
