@@ -1020,6 +1020,17 @@
             <p class="error" id="delete-error" role="alert" hidden></p>
           </section>
         </div>
+
+        <div class="card span-2 data-card" id="my-user-id-card">
+          <div class="dashboard-card-header"><h2>My User ID</h2></div>
+          <p class="hint">The details your sign-in account holds. Your name comes from your Career Profile.</p>
+          <p><strong>Name:</strong> <span id="my-user-id-name">Loading…</span></p>
+          <p><strong>Email:</strong> <span id="my-user-id-email">Loading…</span></p>
+          <p><strong>User ID:</strong> <span id="my-user-id-number">Loading…</span></p>
+          <button type="button" id="my-user-id-code-btn" class="btn-secondary" disabled>Email me a password code</button>
+          <p class="hint" id="my-user-id-code-msg" role="status" hidden></p>
+          <div id="my-user-id-code-error" class="error" role="alert" hidden></div>
+        </div>
       </div>
       </div>
 
@@ -1050,6 +1061,7 @@
   <script src="js/resumeDownload.js"></script>
   <script src="login.js"></script>
   <script src="js/profileBasics.js"></script>
+  <script src="js/myUserId.js"></script>
   <script src="js/languages.js"></script>
   <script src="js/dashboardVisuals.js"></script>
   <script src="js/resumeReview.js"></script>
