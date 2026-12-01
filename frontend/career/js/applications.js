@@ -97,16 +97,6 @@ function nextInterview(interviews, now) {
   return upcomingInterviews(interviews, now)[0] || null;
 }
 
-// Pure helper (unit-tested): moving an application into Interview is the moment to offer adding that round to the tracker.
-// Only the move into Interview asks; a card already at Interview, or one moving on from it, does not.
-function shouldPromptForInterview(previousStatus, nextStatus) {
-  return nextStatus === "interview" && previousStatus !== "interview";
-}
-
-// The application whose card is asking "Add an interview to your tracker?" (null when none). A status change to Interview sets it;
-// answering the question, or moving the card on, clears it.
-let interviewPromptFor = null;
-
 // The Interview widget on an application card: { id, step } while open - "ask" the question, then the round "form". null when closed.
 let interviewWidget = null;
 
@@ -254,13 +244,9 @@ function buildApplicationCard(entry) {
   statusSelect.value = entry.status;
   statusSelect.addEventListener("change", async () => {
     statusSelect.disabled = true;
-    const asking = shouldPromptForInterview(entry.status, statusSelect.value);
-    if (asking) interviewPromptFor = entry.id;
-    else if (interviewPromptFor === entry.id) interviewPromptFor = null;
     try {
       await saveApplication(entry, { status: statusSelect.value });
     } catch (err) {
-      interviewPromptFor = null;
       window.alert(err.message);
       statusSelect.value = entry.status;
       statusSelect.disabled = false;
@@ -268,7 +254,6 @@ function buildApplicationCard(entry) {
   });
 
   const extra = [statusSelect];
-  if (interviewPromptFor === entry.id) extra.push(buildInterviewPrompt(entry));
   if (interviewWidget && interviewWidget.id === entry.id) extra.push(buildInterviewWidget(entry));
   // Gentle nudge: still "waiting" after two weeks is worth a status update.
   if (info.stale) {
@@ -313,39 +298,7 @@ function buildApplicationCard(entry) {
   });
 }
 
-// Asked when an application moves to Interview: "Add an interview to your tracker?". Yes opens the round's date, time, who-with and
-// notes right here and saves it to this application; Not now clears the question. The round then shows in the Upcoming interviews box.
-function buildInterviewPrompt(entry) {
-  const wrap = document.createElement("div");
-  wrap.className = "application-interview-prompt";
-
-  const ask = document.createElement("p");
-  ask.className = "application-interview-ask";
-  ask.textContent = "Add an interview to your tracker?";
-
-  const form = buildRoundForm(entry, async () => {
-    interviewPromptFor = null;
-    await loadApplications();
-  });
-  form.hidden = true;
-  const yes = visualButton("Yes, add it", "btn-secondary", () => {
-    yes.hidden = true;
-    form.hidden = false;
-    form.querySelector('input[name="interview-date"]').focus();
-  });
-  const later = visualButton("Not now", "btn-secondary", () => {
-    interviewPromptFor = null;
-    renderApplications();
-  });
-  const choices = document.createElement("span");
-  choices.className = "application-interview-choices";
-  choices.append(yes, later);
-
-  wrap.append(ask, choices, form);
-  return wrap;
-}
-
-// The round form shared by the status question and the Interview widget: date and time are needed; who it is with and notes are
+// The round form used by the Interview widget: date and time are needed; who it is with and notes are
 // optional. It saves the round to this application, then calls onSaved.
 function buildRoundForm(entry, onSaved) {
   const form = document.createElement("form");

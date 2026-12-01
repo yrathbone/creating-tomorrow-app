@@ -76,22 +76,12 @@ test("the Upcoming box lists the past rounds under a Previous interviews heading
   assert.match(source, /list\.append\(head, pastList\);/);
 });
 
-test("moving an application into Interview asks about the round; only that move asks", () => {
-  const sb = load();
-  assert.strictEqual(sb.shouldPromptForInterview("applied", "interview"), true);
-  assert.strictEqual(sb.shouldPromptForInterview("rejected", "interview"), true);
-  assert.strictEqual(sb.shouldPromptForInterview("interview", "interview"), false);
-  assert.strictEqual(sb.shouldPromptForInterview("interview", "rejected"), false);
-  assert.strictEqual(sb.shouldPromptForInterview("applied", "rejected"), false);
-});
-
-test("the Interview question sits in the card: Yes opens the round form, which saves to that application, and an answer clears it", () => {
-  assert.match(source, /shouldPromptForInterview\(entry\.status, statusSelect\.value\)/);
-  assert.match(source, /if \(interviewPromptFor === entry\.id\) extra\.push\(buildInterviewPrompt\(entry\)\);/);
-  assert.match(source, /Add an interview to your tracker\?/);
-  assert.match(source, /function buildInterviewPrompt\(entry\)/);
-  assert.match(source, /authedFetch\("\/api\/career\/applications\/" \+ entry\.id \+ "\/interviews", \{\s*method: "POST"/);
-  assert.match(source, /interviewPromptFor = null;\s*await loadApplications\(\);/);
+test("setting a status to Interview only changes the status; the round is added from the Interview button", () => {
+  assert.ok(!source.includes("shouldPromptForInterview"), "the status question is gone");
+  assert.ok(!source.includes("Add an interview to your tracker?"), "the status question text is gone");
+  assert.ok(!source.includes("function buildInterviewPrompt"), "the status question builder is gone");
+  assert.match(source, /statusSelect\.addEventListener\("change", async \(\) => \{\s*statusSelect\.disabled = true;\s*try \{\s*await saveApplication\(entry, \{ status: statusSelect\.value \}\);/);
+  assert.match(source, /function buildInterviewWidget\(entry\)/);
 });
 
 test("a job scan finds its tracked application by the scan it came from, and only then", () => {

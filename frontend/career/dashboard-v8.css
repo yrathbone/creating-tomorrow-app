@@ -476,8 +476,7 @@ body.chrome-v6.dashboard-v4 .application-interview-role { font-weight: 650; colo
 body.chrome-v6.dashboard-v4 .interviews-card .application-interview-form select { min-height: 44px; flex: 1 1 14rem; min-width: 0; }
 body.chrome-v6.dashboard-v4 #interview-add-slot { border-top: 1px solid var(--v4-line); padding-top: 0.6rem; }
 
-/* The question an application card asks when its status moves to Interview: a line, two choices, and the round form once Yes is picked. */
-body.chrome-v6.dashboard-v4 .application-interview-prompt { display: grid; gap: 0.5rem; }
+/* The Interview widget's question on an application card: a line and two choices. */
 body.chrome-v6.dashboard-v4 .application-interview-ask { margin: 0; font-size: 0.86rem; font-weight: 650; color: var(--v4-ink); }
 body.chrome-v6.dashboard-v4 .application-interview-choices { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 body.chrome-v6.dashboard-v4 .application-interview-choices button { min-height: 44px; }
