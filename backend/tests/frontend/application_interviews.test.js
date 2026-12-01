@@ -55,6 +55,27 @@ test("a round that cannot be saved reports the server's reason, or the status it
   assert.strictEqual(sb.interviewSaveMessage({}, {}, "Couldn’t add that interview."), "Couldn’t add that interview. (the server answered an error)");
 });
 
+test("rounds already past are listed most recent first, apart from the ones still to come", () => {
+  const sb = load();
+  const held = [
+    { scheduled_on: "2026-12-02", scheduled_time: "09:00" },
+    { scheduled_on: "2026-11-20", scheduled_time: "14:00" },
+    { scheduled_on: "2026-12-09", scheduled_time: "14:30" },
+    { scheduled_on: "someday", scheduled_time: "10:00" },
+  ];
+  const now = new Date("2026-12-05T00:00:00");
+  const past = sb.previousInterviews(held, now).map((i) => i.scheduled_on + " " + i.scheduled_time);
+  assert.deepStrictEqual(past, ["2026-12-02 09:00", "2026-11-20 14:00"]);
+  const upcoming = sb.upcomingInterviews(held, now).map((i) => i.scheduled_on + " " + i.scheduled_time);
+  assert.deepStrictEqual(upcoming, ["2026-12-09 14:30"]);
+});
+
+test("the Upcoming box lists the past rounds under a Previous interviews heading", () => {
+  assert.match(source, /function pastInterviewRows\(\)/);
+  assert.match(source, /head\.textContent = "Previous interviews";/);
+  assert.match(source, /list\.append\(head, pastList\);/);
+});
+
 test("moving an application into Interview asks about the round; only that move asks", () => {
   const sb = load();
   assert.strictEqual(sb.shouldPromptForInterview("applied", "interview"), true);

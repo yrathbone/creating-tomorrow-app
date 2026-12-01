@@ -82,6 +82,16 @@ function upcomingInterviews(interviews, now) {
     .map((row) => row.interview);
 }
 
+// Pure helper (unit-tested): rounds that have already happened, most recent first. A round whose date or time cannot be read is left out.
+function previousInterviews(interviews, now) {
+  const moment = now || new Date();
+  return (Array.isArray(interviews) ? interviews : [])
+    .map((interview) => ({ interview, at: interviewStartsAt(interview) }))
+    .filter((row) => row.at && row.at.getTime() < moment.getTime())
+    .sort((a, b) => b.at - a.at)
+    .map((row) => row.interview);
+}
+
 // Pure helper (unit-tested): the interview a card or the board shows - the next one still to come, or none.
 function nextInterview(interviews, now) {
   return upcomingInterviews(interviews, now)[0] || null;
@@ -425,13 +435,22 @@ function buildInterviewWidget(entry) {
 
 // The Upcoming interviews box: its own card under My job search. Every round still to come, across all the applications, with the
 // application each one belongs to. Change time and Cancel interview work on each round; the form at the bottom adds a round to any
-// application. Past rounds stay saved but are not shown.
+// application. Rounds already past are listed under Previous interviews.
 function upcomingInterviewRows() {
   const rows = [];
   for (const app of allApplications) {
     for (const interview of upcomingInterviews(app.interviews)) rows.push({ app, interview });
   }
   return rows.sort((a, b) => interviewStartsAt(a.interview) - interviewStartsAt(b.interview));
+}
+
+// The rounds already past, across all the applications, most recent first. Shown under Upcoming interviews so a round stays on record.
+function pastInterviewRows() {
+  const rows = [];
+  for (const app of allApplications) {
+    for (const interview of previousInterviews(app.interviews)) rows.push({ app, interview });
+  }
+  return rows.sort((a, b) => interviewStartsAt(b.interview) - interviewStartsAt(a.interview));
 }
 
 function renderUpcomingInterviews() {
@@ -452,6 +471,16 @@ function renderUpcomingInterviews() {
     ul.className = "application-interview-list";
     for (const row of rows) ul.appendChild(buildInterviewItem(row.app, row.interview));
     list.appendChild(ul);
+  }
+  const past = pastInterviewRows();
+  if (past.length > 0) {
+    const head = document.createElement("h3");
+    head.className = "interview-subhead";
+    head.textContent = "Previous interviews";
+    const pastList = document.createElement("ul");
+    pastList.className = "application-interview-list interview-previous";
+    for (const row of past) pastList.appendChild(buildInterviewItem(row.app, row.interview));
+    list.append(head, pastList);
   }
   if (slot.childElementCount === 0) slot.appendChild(buildUpcomingAddBlock());
   refreshInterviewApplicationOptions(slot.querySelector('select[name="interview-application"]'));

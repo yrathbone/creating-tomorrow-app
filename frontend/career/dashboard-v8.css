@@ -470,6 +470,8 @@ body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .tool-bui
 /* The Upcoming interviews box: its own card under My job search, one row per round, with the application named on each. */
 body.chrome-v6.dashboard-v4 .interviews-card { display: grid; gap: 0.6rem; }
 body.chrome-v6.dashboard-v4 .interviews-card[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .interview-subhead { margin: 0.9rem 0 0.2rem; font-size: 0.95rem; font-weight: 650; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .interview-previous { opacity: 0.85; }
 body.chrome-v6.dashboard-v4 .application-interview-role { font-weight: 650; color: var(--v4-ink); }
 body.chrome-v6.dashboard-v4 .interviews-card .application-interview-form select { min-height: 44px; flex: 1 1 14rem; min-width: 0; }
 body.chrome-v6.dashboard-v4 #interview-add-slot { border-top: 1px solid var(--v4-line); padding-top: 0.6rem; }
