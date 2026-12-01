@@ -134,12 +134,12 @@ test("Inter is hosted on our own site (no outside fonts) and is the homepage typ
   assert.ok(!/googleapis|gstatic/.test(css7 + html), "no outside fonts");
 });
 
-test("the hero: new headline, new line, Career Tools opens the Guide popup, Learn opens the article popup, and both are real links", () => {
+test("the hero: new headline, new line, Start Free Tools opens the Guide popup, Learn Career Skills opens the article popup, and both are real links", () => {
   assert.match(html, /<h1 id="hero-h">Shape Your Future\.<\/h1>/);
-  assert.match(html, /<p class="h7-lead">Career tools to build your tomorrow\.<\/p>/);
-  assert.match(html, /<a href="tool\.html" aria-haspopup="dialog" class="h7-btn h7-btn-green" data-guide-open>Career Tools<\/a>/);
-  assert.match(html, /<a href="learn\.html" aria-haspopup="dialog" class="h7-btn h7-btn-gold" data-learn-open>Learn<\/a>/);
-  assert.match(html, /<span>No cost\. No barriers\.<\/span>/);
+  assert.match(html, /<p class="h7-lead">Free career tools that help you create resumes, improve applications, prepare for interviews, and build confidence in your next step\.<\/p>/);
+  assert.match(html, /<a href="tool\.html" aria-haspopup="dialog" class="h7-btn h7-btn-green" data-guide-open>Start Free Tools<\/a>/);
+  assert.match(html, /<a href="learn\.html" aria-haspopup="dialog" class="h7-btn h7-btn-gold" data-learn-open>Learn Career Skills<\/a>/);
+  assert.match(html, /<span>Free to use<\/span>/);
   assert.ok(html.indexOf("h7-cta") < html.indexOf("h7-free"), "the line sits after the buttons");
   assert.match(html, /<blockquote><p>“The best way to predict the future is to invent it\.”<\/p><\/blockquote>\s*<figcaption>— Alan Kay<\/figcaption>/);
   assert.ok(!html.includes("how we begin") && !html.includes('id="how"'), "the three-steps section is gone");
@@ -306,9 +306,9 @@ test("copy and layout polish: card images keep the drawing's shape at every widt
   for (const x of texts) assert.ok(/[.]$/.test(x) && /^[A-Z][a-z]/.test(x), `"${x}": starts with a capital and ends with a full stop`);
 });
 
-test("the trust line, the sunflower mascot, hover lift, an aligned footer, normal-case titles and the arrow on Start", () => {
-  assert.match(html, /<p class="h7-trust"><svg[^>]*aria-hidden="true">[\s\S]*?<\/svg><span>Our free tools don’t keep your resume or job posting\.<\/span><\/p>/);
-  assert.ok(html.indexOf("h7-free") < html.indexOf("h7-trust"), "the trust line sits under the no-cost line");
+test("the lock line is out of the hero (the footer keeps it), the sunflower mascot, hover lift, an aligned footer, normal-case titles and the arrow on Start", () => {
+  assert.ok(!html.includes('class="h7-trust"'), "the hero has no lock line");
+  assert.match(html, /<p class="h5-footer-privacy"><span class="h5-nosave">Our free tools don’t keep your resume<\/span> or job posting\./);
   assert.match(html, /<img class="h7-mascot" src="mascot-welcome\.png" alt="" width="245" height="291" \/>/);
   assert.ok(fs.existsSync(path.join(FRONTEND, "mascot-welcome.png")));
   assert.ok(html.indexOf('class="h7-mascot"') > html.indexOf('class="h7-closing"') && html.indexOf('class="h7-mascot"') < html.indexOf("</main>"), "the mascot stands at the bottom of the closing band");
