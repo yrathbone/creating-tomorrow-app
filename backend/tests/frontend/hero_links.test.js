@@ -29,12 +29,14 @@ test("Upload my resume opens the one upload flow, with no per-source wording swi
   assert.ok(!loginJs.includes('"Import from LinkedIn"'));
 });
 
-test("the LinkedIn tip is always visible inside the upload form and says how to export a LinkedIn profile", () => {
-  const tip = html.match(/<p class="hint" id="resume-linkedin-tip"[^>]*>[\s\S]*?<\/p>/)[0];
+test("the LinkedIn tip is always visible inside the upload form and lists the three steps to export a LinkedIn profile", () => {
+  const tip = html.match(/<div class="hint" id="resume-linkedin-tip"[^>]*>[\s\S]*?<\/ol>\s*<\/div>/)[0];
   assert.ok(!/\bhidden\b/.test(tip.slice(0, tip.indexOf(">"))), "not hidden");
   assert.match(tip, /<strong>Using LinkedIn\?<\/strong>/);
-  assert.match(tip, /<strong>More<\/strong>, then <strong>Save to PDF<\/strong>/);
-  assert.match(tip, /href="\.\.\/spotlight\.html"/);  // the LinkedIn review link is kept
+  assert.match(tip, /<li>On your profile, select <strong>More<\/strong> → <strong>Save to PDF<\/strong>\.<\/li>/);
+  assert.match(tip, /<li>Upload PDF or Copy and Paste Profile Text\.<\/li>/);
+  assert.match(tip, /<li>Confirm Career Profile\. Only New Details Added\.<\/li>/);
+  assert.ok(!tip.includes("spotlight.html"), "the LinkedIn review link is no longer in the tip; the Refine My LinkedIn tile still opens it");
   assert.ok(html.indexOf('id="resume-file"') < html.indexOf('id="resume-linkedin-tip"') + 2000, "the tip sits in the upload form");
 });
 
