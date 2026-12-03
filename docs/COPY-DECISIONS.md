@@ -24,6 +24,7 @@ Newest first. Commit hashes are on main unless marked as pending.
 
 | Date | Change | Where | Source and approval |
 |---|---|---|---|
+| 3 Dec 2026 (proposed, not on the site) | Account deletion and backups. The live pages say the provider "does not keep backup copies" and that deletion is "straight away". Render's documentation (read 2 Dec) says paid databases keep point-in-time recovery for 3 days on the Hobby workspace, which Creating Tomorrow is on, and logical exports for 7 days. Proposed wording for both pages: "If you delete your account, your saved information is removed from our live database straight away. Copies in our hosting provider’s database backups are kept for a limited time and then expire. The provider currently keeps these backups for three days." Not approved. Still to decide: whether an encrypted copy kept outside the hosting provider is made, and how long it is kept; and whether manual database exports are kept, since Render keeps those for 7 days. The wording must cover any of these that happen. | frontend/privacy.html line 74; frontend/career/login.html line 132. Nothing changed on the pages. | Claude draft on branch review/privacy-copy-proposal, from ops handoff 2026-12-03 (Render backup check). Not published. Founder decision needed in chat before any change to the pages. |
 | 30 Nov 2026 | Hero copy and buttons changed to "Free career tools that help you create resumes…", "Start Free Tools", "Learn Career Skills", "Free to use". | Homepage hero | PR #215 (74efd3e), from the task set 2 PDF |
 | 30 Nov 2026 | Hero copy reverted to "Career tools to build your tomorrow.", "Career Tools", "Learn", "No cost. No barriers.", and the lock line. | Homepage hero | PR #216 (e0b9c87), founder's request. Founder chose to keep the homepage subline in sentence case. |
 | 30 Nov 2026 | Dashboard "My User ID" card added. Name, email and user ID shown. | Dashboard, bottom | PR #214 (89c72b6), from the task set 2 PDF. Not copy-reviewed; check the card wording. |
@@ -38,6 +39,9 @@ Newest first. Commit hashes are on main unless marked as pending.
 - Decided 30 Nov 2026: the homepage subline under "Career Tools." stays "Build your tomorrow." (sentence case). It is not "Build Your Tomorrow." (Title Case, as on the dashboard).
 - Decided 30 Nov 2026: hero buttons are "Career Tools" and "Learn", matching the header. "Start Free Tools" and "Learn Career Skills" were reverted.
 - Are card titles such as "Improve Your Resume" Title Case (like headings) or sentence case (like buttons)? Not decided.
+- Privacy page, free tools: the short version says "we don’t keep a copy" of what is pasted or uploaded, but the section on free tools says "we keep a copy of what you paste into a job comparison". These cannot both be right for the same user. Check the anonymous-tool code paths before any privacy wording is changed. Not yet checked.
+- Privacy page, free tools: "the provider typically deletes it from its systems within 30 days" describes the AI provider's retention, not ours. Not verified in this pass. Check the provider’s current terms before the sentence stays on the page.
+- Privacy page, drafts: "until you save or discard that draft" is accurate on main today, because nothing expires drafts yet. Once PR #75 is merged and a member route calls live_draft() or the sweep cron runs, the page must say drafts are removed 30 days after the last change. Do not change this copy before that decision.
 
 ## How to add an entry
 
