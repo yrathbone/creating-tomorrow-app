@@ -1,5 +1,4 @@
-"""Daily sweep for interview drafts. render.yaml declares it as the Render cron service creating-tomorrow-draft-sweep, which
-is NOT created yet, so nothing runs this on a schedule.
+"""Daily sweep for interview drafts. This branch does not declare a Render cron job for it; that job is added only after a separate approval.
 
 Deletes every resume_ingestion_drafts row with no update for 30 days (career/draft_retention.py). Prints a count only.
 Draft content is never read or printed here.
