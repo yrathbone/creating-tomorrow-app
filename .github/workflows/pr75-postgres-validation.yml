@@ -32,8 +32,9 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost" \
             -keyout "$RUNNER_TEMP/pgcerts/server.key" -out "$RUNNER_TEMP/pgcerts/server.crt"
           # The official PostgreSQL image runs as uid 999, which must own a private key readable only by it.
-          sudo chown 999:999 "$RUNNER_TEMP/pgcerts/server.key"
+          # Set the mode first (the runner user still owns the file), then hand ownership to uid 999.
           chmod 600 "$RUNNER_TEMP/pgcerts/server.key"
+          sudo chown 999:999 "$RUNNER_TEMP/pgcerts/server.key"
 
       - name: Start PostgreSQL 18 (throwaway, TLS on, localhost only)
         run: |
