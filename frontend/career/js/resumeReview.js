@@ -199,7 +199,7 @@ let currentDraft = null;
 // leaving mid-interview and coming back later (or from another device)
 // doesn't lose their place.
 const resumeExpiredNotice = document.getElementById("resume-expired-notice");
-const EXPIRED_DRAFT_NOTICE = "Your previous interview draft expired after 30 days of inactivity. You can start a new interview by uploading your resume.";
+const EXPIRED_DRAFT_NOTICE = "Your previous interview draft expired 30 days after your last saved change. You can start a new interview by uploading your resume.";
 
 async function checkForResumeDraft() {
   resumeDraftPrompt.hidden = true;

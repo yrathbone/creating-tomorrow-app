@@ -7,7 +7,7 @@ const path = require("node:path");
 const FRONTEND = path.join(__dirname, "..", "..", "..", "frontend");
 const read = (p) => fs.readFileSync(path.join(FRONTEND, p), "utf8");
 
-const COPY = "Your previous interview draft expired after 30 days of inactivity. You can start a new interview by uploading your resume.";
+const COPY = "Your previous interview draft expired 30 days after your last saved change. You can start a new interview by uploading your resume.";
 
 test("the notice has a live-region element inside the upload step, empty until a draft has expired", () => {
   const html = read("career/login.html");
