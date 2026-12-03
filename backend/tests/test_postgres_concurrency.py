@@ -147,7 +147,7 @@ class PostgresConcurrencyIsolation(unittest.TestCase):
     def test_server_identity_is_the_expected_test_branch_and_tls(self):
         self.assertEqual(VERIFIED["database"], EXPECTED_DB)
         self.assertTrue(VERIFIED["tls"])
-        print(f"\n[pg] server major version {VERIFIED['server_major_version']}; PostgreSQL 16 is NOT established by this run.")
+        print(f"\n[pg] server major version {VERIFIED['server_major_version']} (configured target: {CFG['major']}).")
 
     # ------------------------------------------------------------------ 200-link cap under concurrency
     def test_200_link_cap_holds_under_ten_simultaneous_creates(self):
