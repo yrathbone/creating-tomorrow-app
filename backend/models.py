@@ -179,6 +179,11 @@ class ResumeIngestionDraft(Base):
     discovered_facts: Mapped[list] = mapped_column(JSON, default=list)
     round_number: Mapped[int] = mapped_column(default=1)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    # Retention lifecycle (migration 0016, career/draft_retention.py). Set when the draft passes its 30-day limit: the
+    # draft is then hidden from the member and kept until the sweep purges it. notice_pending stays true until the
+    # frontend acknowledges the one-time expiry notice. Neither column is draft content.
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notice_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
     career_profile: Mapped["CareerProfile"] = relationship()
 

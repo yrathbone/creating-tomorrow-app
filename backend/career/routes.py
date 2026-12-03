@@ -40,7 +40,7 @@ from career.resume_quality import candidate_answers_text, denials_from_history, 
 from career import suggestions
 from career.term_pipeline import build_checked_resume, dedupe_skills, keyword_check_with_plan, suggest_skill_keywords, tidy_candidates
 from career.skill_scan import SkillScanError, start_skill_scan
-from career.draft_retention import check_draft, live_draft
+from career.draft_retention import acknowledge_notice, check_draft, live_draft
 from db import get_db_session, release_db_connection
 from extractor import extract_text_async
 from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
@@ -614,13 +614,25 @@ async def get_resume_draft(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    draft, expired_now = check_draft(db, profile.id)  # an expired draft is deleted here and counts as no draft
+    draft, notice_pending = check_draft(db, profile.id)  # an expired draft is marked and kept, and counts as no draft
     if draft is not None:
         return _draft_to_dict(draft)
-    if expired_now:
-        # Only on the one request that removed the draft: the member is told it expired, once. The next request gets null.
+    if notice_pending:
+        # Repeats on every load until the frontend acknowledges it (POST /resume-draft/expiry-ack), so a lost response
+        # is shown again instead of being lost.
         return {"expired": True}
     return None
+
+
+@router.post("/resume-draft/expiry-ack")
+async def acknowledge_resume_draft_expiry(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    """The member has seen the expiry notice. Idempotent. Clears only the pending flag, never draft content."""
+    profile = get_career_profile_or_404(db, current_user)
+    acknowledge_notice(db, profile.id)
+    return {"acknowledged": True}
 
 
 @router.delete("/resume-draft")

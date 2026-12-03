@@ -1,4 +1,5 @@
-"""The daily draft sweep job (FOR REVIEW ONLY, 2026-11-22): it deletes expired interview drafts and prints a count only.
+"""The draft sweep job (FOR REVIEW ONLY, two-phase lifecycle, 2026-12-03): phase 1 marks a draft unchanged for 30 days as
+expired and keeps it; phase 2 deletes a draft marked at least 7 days ago. It prints counts only.
 
 Run from the backend folder:  python -m unittest tests.test_draft_sweep -v
 Uses the in-memory SQLite test database. Nothing is scheduled or deployed by these tests.
@@ -28,7 +29,7 @@ class DraftSweepJob(OwnershipTestCase):
         with self.Session() as s:
             return s.query(ResumeIngestionDraft).count()
 
-    def test_the_job_deletes_only_expired_drafts_and_prints_a_count(self):
+    def test_the_job_marks_expired_drafts_on_the_first_run_and_deletes_none(self):
         self.onboard(self.a)
         self.onboard(self.b)
         now = datetime.now(timezone.utc)
@@ -38,8 +39,21 @@ class DraftSweepJob(OwnershipTestCase):
         with mock.patch.object(draft_sweep, "get_session", lambda: self.Session()), contextlib.redirect_stdout(out):
             code = draft_sweep.main()
         self.assertEqual(code, 0)
-        self.assertEqual(out.getvalue().strip(), "interview drafts deleted: 1")
-        self.assertEqual(self.draft_rows(), 1)
+        self.assertEqual(out.getvalue().strip(), "interview drafts marked: 1, deleted: 0")
+        self.assertEqual(self.draft_rows(), 2, "the marked draft is kept until the grace period ends")
+
+    def test_the_job_deletes_a_draft_marked_at_least_seven_days_ago(self):
+        from career import draft_retention
+        self.onboard(self.a)
+        now = datetime.now(timezone.utc)
+        self.put_draft(SUB_A, now - timedelta(days=40))
+        with self.Session() as s:
+            draft_retention.sweep_stale_drafts(s, now=now - timedelta(days=7))  # marked 7 days before the run below
+        out = io.StringIO()
+        with mock.patch.object(draft_sweep, "get_session", lambda: self.Session()), contextlib.redirect_stdout(out):
+            draft_sweep.main()
+        self.assertEqual(out.getvalue().strip(), "interview drafts marked: 0, deleted: 1")
+        self.assertEqual(self.draft_rows(), 0)
 
     def test_the_job_prints_no_draft_content(self):
         self.onboard(self.a)

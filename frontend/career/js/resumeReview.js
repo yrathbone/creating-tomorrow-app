@@ -214,10 +214,12 @@ async function checkForResumeDraft() {
     currentDraft = await res.json();
 
     if (currentDraft && currentDraft.expired) {
-      // The server removed a draft that passed its 30-day limit on this request. Say so once; the next load shows no notice.
+      // The server has marked a draft that passed its 30-day limit. The notice repeats on every load until it is
+      // acknowledged here, after it is on screen, so a lost response is not a lost notice.
       currentDraft = null;
       resumeExpiredNotice.textContent = EXPIRED_DRAFT_NOTICE;
       resumeUploadState.hidden = false;
+      authedFetch("/api/career/resume-draft/expiry-ack", { method: "POST" }).catch(() => {});
     } else if (currentDraft) {
       document.getElementById("draft-updated-at").textContent = currentDraft.updated_at
         ? new Date(currentDraft.updated_at).toLocaleString()

@@ -1,7 +1,8 @@
-"""Daily sweep for interview drafts. This branch does not declare a Render cron job for it; that job is added only after a separate approval.
+"""Sweep for interview drafts (two phases, career/draft_retention.py). This branch does not declare a Render cron job for
+it; that job is added only after a separate approval.
 
-Deletes every resume_ingestion_drafts row with no update for 30 days (career/draft_retention.py). Prints a count only.
-Draft content is never read or printed here.
+Phase 1 marks a draft with no update for 30 days as expired (the row is kept). Phase 2 deletes a draft marked at least
+7 days ago. Prints counts only. Draft content is never read or printed here.
 
 Run from backend/:  python -m career.draft_sweep
 Needs DATABASE_URL in the environment. FOR REVIEW ONLY: not scheduled or deployed.
@@ -15,10 +16,10 @@ from db import get_session
 def main() -> int:
     session = get_session()
     try:
-        deleted = sweep_stale_drafts(session)
+        counts = sweep_stale_drafts(session)
     finally:
         session.close()
-    print(f"interview drafts deleted: {deleted}")
+    print(f"interview drafts marked: {counts['marked']}, deleted: {counts['purged']}")
     return 0
 
 

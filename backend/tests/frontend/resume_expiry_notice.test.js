@@ -27,3 +27,13 @@ test("the script shows the approved copy only when the server says a draft expir
   // a plain null (no draft, or already shown) still opens the upload step without the notice
   assert.ok(fn.includes("resumeUploadState.hidden = false;"));
 });
+
+test("the script acknowledges the notice after showing it, and ignores a failed acknowledgement (the notice repeats on the next load)", () => {
+  const js = read("career/js/resumeReview.js");
+  const fn = js.slice(js.indexOf("async function checkForResumeDraft()"), js.indexOf("function loadDraftIntoState"));
+  const shown = fn.indexOf("resumeExpiredNotice.textContent = EXPIRED_DRAFT_NOTICE;");
+  const ackCall = 'authedFetch("/api/career/resume-draft/expiry-ack", { method: "POST" })';
+  const ack = fn.indexOf(ackCall);
+  assert.ok(shown > 0 && ack > shown, "the acknowledgement comes after the notice is set");
+  assert.ok(fn.slice(ack).startsWith(ackCall + ".catch(() => {});"), "a failed acknowledgement is not surfaced");
+});

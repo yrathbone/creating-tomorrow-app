@@ -121,7 +121,7 @@ class DraftSweepOnPostgresql(unittest.TestCase):
             with self.assertRaises(sa.exc.IntegrityError):
                 c.execute(sa.text("update resume_ingestion_drafts set updated_at = null where id = :id"), {"id": did})
 
-    def test_sweep_removes_only_drafts_past_thirty_days(self):
+    def test_sweep_marks_drafts_past_thirty_days_on_the_first_run_and_purges_nothing(self):
         now = datetime.now(timezone.utc)
         with self.Session() as s:
             expired = [
@@ -135,16 +135,65 @@ class DraftSweepOnPostgresql(unittest.TestCase):
             ]
             s.commit()
         with self.Session() as s:
-            removed = dr.sweep_stale_drafts(s, now=now)
-        self.assertEqual(removed, 3)
+            counts = dr.sweep_stale_drafts(s, now=now)
+        self.assertEqual(counts, {"marked": 3, "purged": 0})
         with self.Session() as s:
-            remaining = {r[0] for r in s.query(ResumeIngestionDraft.id).all()}
-        self.assertEqual(remaining, set(kept))
-        self.assertTrue(remaining.isdisjoint(expired))
+            rows = {r.id: r for r in s.query(ResumeIngestionDraft).all()}
+        self.assertEqual(set(rows), set(expired) | set(kept), "marked rows are kept on the first run")
+        for did in expired:
+            self.assertIsNotNone(rows[did].expired_at)
+            self.assertTrue(rows[did].notice_pending)
+        for did in kept:
+            self.assertIsNone(rows[did].expired_at)
+
+    def test_sweep_purges_a_marked_draft_only_after_the_grace_period(self):
+        now = datetime.now(timezone.utc)
+        with self.Session() as s:
+            did = self._draft(s, self._profile(s), now - timedelta(days=31))
+            s.commit()
+        with self.Session() as s:
+            dr.sweep_stale_drafts(s, now=now)  # marks it at `now`
+        with self.Session() as s:
+            self.assertEqual(dr.sweep_stale_drafts(s, now=now + timedelta(days=6, hours=23)), {"marked": 0, "purged": 0})
+            self.assertIsNotNone(s.get(ResumeIngestionDraft, did))
+        with self.Session() as s:
+            self.assertEqual(dr.sweep_stale_drafts(s, now=now + timedelta(days=7)), {"marked": 0, "purged": 1})
+            self.assertIsNone(s.get(ResumeIngestionDraft, did))
+
+    def test_marking_does_not_move_updated_at_on_postgresql(self):
+        old = datetime.now(timezone.utc) - timedelta(days=31)
+        with self.Session() as s:
+            did = self._draft(s, self._profile(s), updated_at=old)
+            s.commit()
+        with self.Session() as s:
+            row = s.get(ResumeIngestionDraft, did)
+            dr.check_draft(s, row.career_profile_id)
+        with self.Session() as s:
+            row = s.get(ResumeIngestionDraft, did)
+            self.assertIsNotNone(row.expired_at)
+            self.assertLess(abs((row.updated_at - old).total_seconds()), 1)
+
+    def test_acknowledging_the_notice_is_idempotent_and_keeps_updated_at(self):
+        old = datetime.now(timezone.utc) - timedelta(days=31)
+        with self.Session() as s:
+            pid = self._profile(s)
+            did = self._draft(s, pid, old)
+            s.commit()
+        with self.Session() as s:
+            dr.check_draft(s, pid)  # marks and flags
+        with self.Session() as s:
+            dr.acknowledge_notice(s, pid)
+            dr.acknowledge_notice(s, pid)  # second call changes nothing
+        with self.Session() as s:
+            row = s.get(ResumeIngestionDraft, did)
+            self.assertFalse(row.notice_pending)
+            self.assertIsNotNone(row.expired_at)
+            self.assertLess(abs((row.updated_at - old).total_seconds()), 1)
+            self.assertEqual(dr.check_draft(s, pid), (None, False))
 
     def test_sweep_on_an_empty_table_removes_nothing(self):
         with self.Session() as s:
-            self.assertEqual(dr.sweep_stale_drafts(s), 0)
+            self.assertEqual(dr.sweep_stale_drafts(s), {"marked": 0, "purged": 0})
 
     def test_live_draft_deletes_an_expired_row_and_returns_nothing(self):
         now = datetime.now(timezone.utc)
@@ -191,10 +240,10 @@ class DraftSweepOnPostgresql(unittest.TestCase):
             s.commit()
         with self.Session() as s:
             started = time.perf_counter()
-            removed = dr.sweep_stale_drafts(s, now=now)
+            counts = dr.sweep_stale_drafts(s, now=now)
             elapsed_ms = (time.perf_counter() - started) * 1000
-        print(f"sweep timing: {n} synthetic rows, {removed} removed, {elapsed_ms:.0f} ms")
-        self.assertEqual(removed, n // 2)
+        print(f"sweep timing: {n} synthetic rows, {counts['marked']} marked, {counts['purged']} purged, {elapsed_ms:.0f} ms")
+        self.assertEqual(counts, {"marked": n // 2, "purged": 0})
 
 
 if __name__ == "__main__":
