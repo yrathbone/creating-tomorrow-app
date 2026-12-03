@@ -38,7 +38,7 @@ from career.resume_quality import candidate_answers_text, denials_from_history, 
 from career import suggestions
 from career.term_pipeline import build_checked_resume, dedupe_skills, keyword_check_with_plan, suggest_skill_keywords, tidy_candidates
 from career.skill_scan import SkillScanError, start_skill_scan
-from career.draft_retention import live_draft
+from career.draft_retention import check_draft, live_draft
 from db import get_db_session, release_db_connection
 from extractor import extract_text_async
 from models import Application, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
@@ -612,8 +612,13 @@ async def get_resume_draft(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    draft = live_draft(db, profile.id)  # an expired draft is deleted here and counts as no draft
-    return _draft_to_dict(draft) if draft is not None else None
+    draft, expired_now = check_draft(db, profile.id)  # an expired draft is deleted here and counts as no draft
+    if draft is not None:
+        return _draft_to_dict(draft)
+    if expired_now:
+        # Only on the one request that removed the draft: the member is told it expired, once. The next request gets null.
+        return {"expired": True}
+    return None
 
 
 @router.delete("/resume-draft")

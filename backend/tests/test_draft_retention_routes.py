@@ -1,14 +1,17 @@
 """Member draft routes honour the 30-day interview-draft retention (PR #75, review branch). SQLite; synthetic members only.
 
-An expired draft is deleted by the first draft-loading route that touches it, and then counts as no draft: GET returns
-null, which the frontend already treats as "upload a resume". Nothing is sent to the AI for a draft that is gone, and a
-recent draft behaves as before.
+An expired draft is deleted by the first draft-loading route that touches it, and then counts as no draft. On the GET
+that removes it, the answer is {"expired": true} so the frontend can show a one-time notice; later GETs return null,
+which the frontend treats as "upload a resume". Nothing is sent to the AI for a draft that is gone, and a recent draft
+behaves as before.
 """
 import os
+import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import abuse_guard as guard
+from career.draft_retention import check_draft
 from models import ResumeIngestionDraft
 from tests.test_ownership import SUB_A, OwnershipTestCase
 
@@ -53,14 +56,19 @@ class DraftRetentionOnMemberRoutes(OwnershipTestCase):
         res = self.call("GET", "/resume-draft", self.a)
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json()["roles"], [{"title": "Kept"}])
+        self.assertNotIn("expired", res.json())  # no expiry notice for a live draft
         self.assertEqual(self.draft_rows(), 1)
 
-    def test_an_expired_draft_is_not_returned_and_is_removed(self):
+    def test_an_expired_draft_is_removed_and_only_the_request_that_removed_it_says_so(self):
         self.put_draft(days_old=31)
         res = self.call("GET", "/resume-draft", self.a)
         self.assertEqual(res.status_code, 200, res.text)
-        self.assertIsNone(res.json())
+        self.assertEqual(res.json(), {"expired": True})
         self.assertEqual(self.draft_rows(), 0)
+        # The notice is shown once: the next load finds no draft and no notice.
+        again = self.call("GET", "/resume-draft", self.a)
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertIsNone(again.json())
 
     def test_with_no_draft_the_answer_is_none(self):
         res = self.call("GET", "/resume-draft", self.a)
@@ -114,6 +122,39 @@ class DraftRetentionOnMemberRoutes(OwnershipTestCase):
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(self.draft_rows(), 0)
         self.assertIsNone(self.call("GET", "/resume-draft", self.a).json())
+
+
+class CheckDraftExpiryFlag(unittest.TestCase):
+    """check_draft() reports expired_now only for a draft that had a recorded last change and passed the limit."""
+
+    def _db_with(self, draft):
+        db = mock.MagicMock()
+        db.query.return_value.filter_by.return_value.one_or_none.return_value = draft
+        return db
+
+    def test_an_expired_draft_with_a_last_change_is_removed_and_flagged(self):
+        draft = type("Row", (), {"updated_at": datetime.now(timezone.utc) - timedelta(days=31)})()
+        db = self._db_with(draft)
+        got, expired = check_draft(db, 1)
+        self.assertIsNone(got)
+        self.assertTrue(expired)
+        db.delete.assert_called_once_with(draft)
+
+    def test_an_expired_draft_without_a_last_change_is_removed_without_the_flag(self):
+        draft = type("Row", (), {"updated_at": None})()
+        db = self._db_with(draft)
+        got, expired = check_draft(db, 1)
+        self.assertIsNone(got)
+        self.assertFalse(expired)
+        db.delete.assert_called_once_with(draft)
+
+    def test_a_live_draft_is_returned_unflagged_and_kept(self):
+        draft = type("Row", (), {"updated_at": datetime.now(timezone.utc) - timedelta(days=2)})()
+        db = self._db_with(draft)
+        got, expired = check_draft(db, 1)
+        self.assertIs(got, draft)
+        self.assertFalse(expired)
+        db.delete.assert_not_called()
 
 
 if __name__ == "__main__":

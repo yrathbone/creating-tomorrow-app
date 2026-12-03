@@ -6,9 +6,10 @@ each UPDATE of the row (the ORM's onupdate), so reassigning a field moves it. An
 is not written and does not move it. Reads do not extend it.
 
 Two enforcement points, both server-side and both deleting the row:
-  - live_draft(): deletes an expired draft when a draft-loading member route calls it (career/routes.py: GET, DELETE,
-    resume-start, resume-discover and resume-save). An expired draft then counts as no draft: GET returns null, and the
-    frontend shows the upload step, as it does for a member with no draft.
+  - check_draft() / live_draft(): deletes an expired draft when a draft-loading member route calls it (career/routes.py:
+    GET, DELETE, resume-start, resume-discover and resume-save). On GET, the request that removed the draft answers
+    {"expired": true}, so the frontend can show a one-time notice; every later GET answers null. Nothing is stored
+    about the expiry. A draft with no recorded last change is removed without the notice.
   - sweep_stale_drafts(): removes every expired draft in one pass. career/draft_sweep.py runs it. The Render cron that
     would run that job is declared in render.yaml but not created, so no scheduled deletion happens yet. Drafts that are
     never read again are removed only by the sweep, once it is scheduled.
@@ -34,17 +35,25 @@ def _expired(draft: ResumeIngestionDraft, now: datetime) -> bool:
     return last is None or now - last >= DRAFT_RETENTION
 
 
-def live_draft(db: Session, career_profile_id: int, now: datetime | None = None) -> ResumeIngestionDraft | None:
-    """The profile's draft if it is still within retention. An expired draft is deleted here and None is returned."""
+def check_draft(db: Session, career_profile_id: int, now: datetime | None = None) -> tuple[ResumeIngestionDraft | None, bool]:
+    """(draft, expired_now). An expired draft is deleted here and (None, True) is returned, so the one request that
+    removed it can tell the member. expired_now is True only for a draft that had a recorded last change, so a
+    member is never told about a draft that did not actually expire. Nothing is stored about the expiry itself."""
     now = now or datetime.now(timezone.utc)
     draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=career_profile_id).one_or_none()
     if draft is None:
-        return None
+        return None, False
     if _expired(draft, now):
+        had_last_change = draft.updated_at is not None
         db.delete(draft)
         db.commit()
-        return None
-    return draft
+        return None, had_last_change
+    return draft, False
+
+
+def live_draft(db: Session, career_profile_id: int, now: datetime | None = None) -> ResumeIngestionDraft | None:
+    """The profile's draft if it is still within retention. An expired draft is deleted here and None is returned."""
+    return check_draft(db, career_profile_id, now)[0]
 
 
 def sweep_stale_drafts(db: Session, now: datetime | None = None) -> int:
