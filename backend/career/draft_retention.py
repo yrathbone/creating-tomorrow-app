@@ -1,14 +1,16 @@
 """Interview-draft retention (Jo direction, 2026-11-22): a resume-interview draft expires DRAFT_RETENTION after its last
 change, and the member can discard it sooner (DELETE /api/career/resume-draft, unchanged).
 
-"Last activity" is ResumeIngestionDraft.updated_at, which the database sets on every write to the draft. Reads do not
-extend it.
+"Last activity" is ResumeIngestionDraft.updated_at. The database sets it when the row is inserted. SQLAlchemy sets it on
+each UPDATE of the row (the ORM's onupdate), so reassigning a field moves it. An in-place change to a list or dict field
+is not written and does not move it. Reads do not extend it.
 
-Two enforcement points, both server-side and both deleting the row:
-  - live_draft(): every read or write path that loads the draft uses it, so an expired draft is never returned.
-  - sweep_stale_drafts(): removes every expired draft in one pass. Nothing calls it on a schedule yet, so until a
-    scheduler runs it, a draft that is never read again is kept in the database. Do not describe the 30-day rule as
-    active for unread drafts until that scheduler is wired and reviewed.
+Two enforcement points, both server-side and both deleting the row. Neither is fully active yet:
+  - live_draft(): deletes an expired draft when it is called. On this branch no member route calls it, so
+    GET /api/career/resume-draft still returns an expired draft until the sweep runs.
+  - sweep_stale_drafts(): removes every expired draft in one pass. career/draft_sweep.py runs it. The Render cron that
+    would run that job is declared in render.yaml but not created, so no scheduled deletion happens yet. Do not describe
+    the 30-day rule as active until a member route calls live_draft() or the cron is created and reviewed.
 """
 from datetime import datetime, timedelta, timezone
 

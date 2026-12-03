@@ -12,7 +12,7 @@ Required settings (names only; values are never printed):
   CT_TEST_POSTGRES_DB                the test database name (must be marked as the C-52 test database, for example ct_c52_test)
   CT_TEST_DISPOSABLE_CONFIRMED=yes   the founder confirms this database is disposable and holds no real member data
 Optional:
-  CT_TEST_PG_MAJOR                   default 16 (the server major version the run must report)
+  CT_TEST_PG_MAJOR                   default 18 (the server major version the run must report; production and staging run 18)
 
 Checks before any test or migration runs
 - The mode must be selfhosted.
@@ -63,7 +63,7 @@ def load() -> dict:
     expected_host = _setting("CT_TEST_SELFHOSTED_HOST", fv).lower()
     expected_db = _setting("CT_TEST_POSTGRES_DB", fv)
     confirmed = _setting("CT_TEST_DISPOSABLE_CONFIRMED", fv).lower()
-    major = int(_setting("CT_TEST_PG_MAJOR", fv, "16"))
+    major = int(_setting("CT_TEST_PG_MAJOR", fv, "18"))
     if not (url and expected_host and expected_db):
         raise ConfigError("NOT CONFIGURED: missing CT_TEST_POSTGRES_URL, CT_TEST_SELFHOSTED_HOST or CT_TEST_POSTGRES_DB (in the environment or the local test file).")
     if confirmed != "yes":
