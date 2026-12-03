@@ -18,7 +18,7 @@ Lifecycle:
 """
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 
 from models import ResumeIngestionDraft
@@ -39,19 +39,28 @@ def _expired(draft: ResumeIngestionDraft, now: datetime) -> bool:
     return last is None or now - last >= DRAFT_RETENTION
 
 
-def _mark_expired(db: Session, draft: ResumeIngestionDraft, now: datetime, commit: bool = True) -> bool:
-    """Mark an expired draft and keep it. The notice is pending only if the draft had a recorded last change, so a member
-    is never told about a draft that did not actually expire. updated_at is written back to itself: the ORM would
-    otherwise move it, and the last-change clock must stay what the member last did. Returns the notice flag."""
+def _mark_expired(db: Session, draft: ResumeIngestionDraft, now: datetime, commit: bool = True) -> tuple[bool, bool]:
+    """Mark an expired draft and keep it. Returns (marked_by_this_call, notice_pending).
+
+    The write is compare-and-set: it applies only if the row still has the updated_at we read and is not yet marked. A
+    member's save that lands after our read changes updated_at, so the mark does not apply and the fresh draft survives.
+    The notice is pending only if the draft had a recorded last change. updated_at is written back to itself, so marking
+    never moves the last-change clock."""
     had_last_change = draft.updated_at is not None
-    db.execute(
+    result = db.execute(
         update(ResumeIngestionDraft)
-        .where(ResumeIngestionDraft.id == draft.id)
+        .where(
+            ResumeIngestionDraft.id == draft.id,
+            ResumeIngestionDraft.expired_at.is_(None),
+            ResumeIngestionDraft.updated_at == draft.updated_at,
+        )
         .values(expired_at=now, notice_pending=had_last_change, updated_at=ResumeIngestionDraft.updated_at)
+        .execution_options(synchronize_session=False)
     )
     if commit:
         db.commit()
-    return had_last_change
+    marked = result.rowcount == 1
+    return marked, marked and had_last_change
 
 
 def check_draft(db: Session, career_profile_id: int, now: datetime | None = None) -> tuple[ResumeIngestionDraft | None, bool]:
@@ -64,19 +73,26 @@ def check_draft(db: Session, career_profile_id: int, now: datetime | None = None
     if draft.expired_at is not None:
         return None, bool(draft.notice_pending)
     if _expired(draft, now):
-        return None, _mark_expired(db, draft, now)
+        marked, notice = _mark_expired(db, draft, now)
+        if marked:
+            return None, notice
+        # Another request marked it, or a save landed after our read. Answer from the row as it is now.
+        db.refresh(draft)
+        if draft.expired_at is not None:
+            return None, bool(draft.notice_pending)
+        return (None, False) if _expired(draft, now) else (draft, False)
     return draft, False
 
 
 def live_draft(db: Session, career_profile_id: int, now: datetime | None = None) -> ResumeIngestionDraft | None:
     """The profile's draft for a route that writes or discards it. An expired or marked draft is deleted here, so a new
-    draft can take its place, and None is returned."""
+    draft can take its place, and None is returned. The delete is by id, so a row the sweep already removed is not an error."""
     now = now or datetime.now(timezone.utc)
     draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=career_profile_id).one_or_none()
     if draft is None:
         return None
     if draft.expired_at is not None or _expired(draft, now):
-        db.delete(draft)
+        db.execute(delete(ResumeIngestionDraft).where(ResumeIngestionDraft.id == draft.id).execution_options(synchronize_session=False))
         db.commit()
         return None
     return draft
@@ -102,11 +118,14 @@ def sweep_stale_drafts(db: Session, now: datetime | None = None) -> dict:
     for draft in db.query(ResumeIngestionDraft).all():
         if draft.expired_at is None:
             if _expired(draft, now):
-                _mark_expired(db, draft, now, commit=False)
-                marked += 1
+                done, _ = _mark_expired(db, draft, now, commit=False)
+                marked += 1 if done else 0
         elif _utc(draft.expired_at) <= now - PURGE_GRACE:
-            db.delete(draft)
-            purged += 1
+            # Delete by id: a row a member's save or discard removed meanwhile matches nothing and is not an error.
+            result = db.execute(
+                delete(ResumeIngestionDraft).where(ResumeIngestionDraft.id == draft.id).execution_options(synchronize_session=False)
+            )
+            purged += result.rowcount
     if marked or purged:
         db.commit()
     return {"marked": marked, "purged": purged}

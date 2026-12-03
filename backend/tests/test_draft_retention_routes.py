@@ -177,6 +177,7 @@ class LifecycleFunctions(unittest.TestCase):
     def _db_with(self, draft):
         db = mock.MagicMock()
         db.query.return_value.filter_by.return_value.one_or_none.return_value = draft
+        db.execute.return_value.rowcount = 1  # the compare-and-set mark applied
         return db
 
     def _row(self, updated_at, expired_at=None, notice_pending=False):
@@ -231,7 +232,8 @@ class LifecycleFunctions(unittest.TestCase):
         draft = self._row(datetime.now(timezone.utc) - timedelta(days=31), expired_at=datetime.now(timezone.utc), notice_pending=True)
         db = self._db_with(draft)
         self.assertIsNone(live_draft(db, 1))
-        db.delete.assert_called_once_with(draft)
+        db.execute.assert_called_once()  # a delete by id, so a row the sweep already removed is not an error
+        db.delete.assert_not_called()
 
 
 if __name__ == "__main__":

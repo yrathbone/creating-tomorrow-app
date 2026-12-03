@@ -64,6 +64,26 @@ class DraftSweepJob(OwnershipTestCase):
         self.assertNotIn("roles", out.getvalue())
         self.assertNotIn("history", out.getvalue())
 
+    def test_a_save_that_lands_after_the_read_stops_the_mark(self):
+        # A member saves between the sweep's read and its mark. The mark must not apply, so the fresh draft is not hidden.
+        from career import draft_retention
+        self.onboard(self.a)
+        pid = self.profile_id_for(SUB_A)
+        now = datetime.now(timezone.utc)
+        self.put_draft(SUB_A, now - timedelta(days=40))
+        with self.Session() as reader:
+            stale = reader.query(ResumeIngestionDraft).filter_by(career_profile_id=pid).one()
+            with self.Session() as writer:
+                row = writer.query(ResumeIngestionDraft).filter_by(career_profile_id=pid).one()
+                row.roles = [{"title": "Saved just now"}]
+                writer.commit()
+            marked, notice = draft_retention._mark_expired(reader, stale, now)
+        self.assertEqual((marked, notice), (False, False))
+        with self.Session() as s:
+            row = s.query(ResumeIngestionDraft).filter_by(career_profile_id=pid).one()
+            self.assertIsNone(row.expired_at)
+            self.assertEqual(row.roles, [{"title": "Saved just now"}])
+
     def test_the_render_cron_is_not_declared_on_this_branch(self):
         with open(os.path.join(ROOT, "render.yaml"), encoding="utf-8") as f:
             text = f.read()
