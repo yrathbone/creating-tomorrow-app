@@ -50,17 +50,11 @@ class DraftSweepJob(OwnershipTestCase):
         self.assertNotIn("roles", out.getvalue())
         self.assertNotIn("history", out.getvalue())
 
-    def test_the_render_cron_is_declared_for_review_and_not_auto_deployed(self):
+    def test_the_render_cron_is_not_declared_on_this_branch(self):
         with open(os.path.join(ROOT, "render.yaml"), encoding="utf-8") as f:
             text = f.read()
-        block = text[text.index("name: creating-tomorrow-draft-sweep"):]
-        self.assertIn("type: cron", text[text.rindex("- type: cron", 0, text.index("name: creating-tomorrow-draft-sweep")):text.index("name: creating-tomorrow-draft-sweep")])
-        self.assertIn('schedule: "17 3 * * *"', block)
-        self.assertIn('startCommand: "cd backend && python -m career.draft_sweep"', block)
-        self.assertIn('autoDeployTrigger: "off"', block)
-        self.assertIn("DATABASE_URL", block)
-        self.assertNotIn("postgres://", block)
-        self.assertNotIn("postgresql://", block)
+        self.assertNotIn("creating-tomorrow-draft-sweep", text)
+        self.assertNotIn("draft_sweep", text)
 
 
 class NullTimestampIsExpired(unittest.TestCase):
