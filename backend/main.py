@@ -110,7 +110,16 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="Creating Tomorrow API", lifespan=lifespan)
+# The interactive API pages and the route list are off unless CT_API_DOCS=1 is set (for a developer's own machine).
+# They name every route, so they are not published on the live site or on staging by default.
+_API_DOCS_ON = os.environ.get("CT_API_DOCS") == "1"
+app = FastAPI(
+    title="Creating Tomorrow API",
+    lifespan=lifespan,
+    docs_url="/docs" if _API_DOCS_ON else None,
+    redoc_url="/redoc" if _API_DOCS_ON else None,
+    openapi_url="/openapi.json" if _API_DOCS_ON else None,
+)
 app.include_router(career_router, prefix="/api/career")
 app.include_router(opportunities_router, prefix="/api/career")
 
@@ -598,6 +607,11 @@ async def health(request: Request):
             database_status = "connected"
         except Exception as e:
             database_status = f"error: {type(e).__name__}"
+
+    # The public answer is status and database state only. The configuration details below (key presence, bot check,
+    # pause state, how visitors are told apart) are for the founder's own checks, so they appear only with CT_HEALTH_DETAIL=1.
+    if os.environ.get("CT_HEALTH_DETAIL") != "1":
+        return {"status": "ok", "database": database_status}
 
     return {
         "status": "ok",

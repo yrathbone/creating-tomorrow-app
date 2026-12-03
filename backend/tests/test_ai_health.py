@@ -2,6 +2,8 @@
 import contextlib
 import io
 import os
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -143,7 +145,7 @@ class EndpointTests(unittest.TestCase):
         ai_health.forget()
 
     def get(self, path, status):
-        with mock.patch.object(main, "check_ai_key", lambda: status), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": SECRET}):
+        with mock.patch.object(main, "check_ai_key", lambda: status), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": SECRET, "CT_HEALTH_DETAIL": "1"}):
             return self.client.get(path)
 
     def test_health_always_answers_200_and_reports_the_key(self):
@@ -157,8 +159,31 @@ class EndpointTests(unittest.TestCase):
                 self.assertIn("api_key_configured", body)
                 self.assertIn("database", body)
 
+    def test_the_public_health_answer_shows_status_and_database_only(self):
+        with mock.patch.object(main, "check_ai_key", lambda: "ok"), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": SECRET}):
+            body = self.client.get("/api/health").json()
+        self.assertEqual(set(body), {"status", "database"})
+        self.assertEqual(body["status"], "ok")
+        self.assertNotIn(SECRET, str(body))
+
+    def test_api_docs_are_not_published_by_default(self):
+        for path in ("/docs", "/redoc", "/openapi.json"):
+            with self.subTest(path):
+                self.assertEqual(self.client.get(path).status_code, 404)
+
+    def test_api_docs_come_on_only_when_the_developer_switch_is_set(self):
+        # The switch is read when the app is built, so check it in a fresh interpreter.
+        backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = dict(os.environ, CT_API_DOCS="1")
+        out = subprocess.run(
+            [sys.executable, "-c", "import main; print(main.app.docs_url)"],
+            cwd=backend, env=env, capture_output=True, text=True, timeout=180,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr[-800:])
+        self.assertEqual(out.stdout.strip().splitlines()[-1], "/docs")
+
     def test_the_health_page_says_how_visitors_are_told_apart_without_showing_any_address(self):
-        with mock.patch.object(main, "check_ai_key", lambda: "ok"):
+        with mock.patch.object(main, "check_ai_key", lambda: "ok"), mock.patch.dict(os.environ, {"CT_HEALTH_DETAIL": "1"}):
             plain = self.client.get("/api/health").json()
             via_cloudflare = self.client.get("/api/health", headers={"CF-Ray": "abc-ORD", "CF-Connecting-IP": "203.0.113.9"})
         self.assertEqual(plain["visitor_address_source"], "direct")
@@ -189,7 +214,7 @@ class EndpointTests(unittest.TestCase):
     def test_a_refused_key_shows_on_the_real_page_through_the_real_check(self):
         ai_health.forget()
         request_status = status_error(anthropic.AuthenticationError, 401)
-        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": SECRET}), \
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": SECRET, "CT_HEALTH_DETAIL": "1"}), \
              mock.patch.object(ai_health.anthropic, "Anthropic", lambda **kw: FakeClient(request_status, [])), \
              contextlib.redirect_stdout(io.StringIO()):
             res = self.client.get("/api/health")
