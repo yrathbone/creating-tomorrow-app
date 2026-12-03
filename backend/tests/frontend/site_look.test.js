@@ -46,7 +46,6 @@ test("the signed-in dashboard uses the locked palette: flat, two-tone icons, no 
   }
   for (const gone of ["6d28d9", "be185d", "%236d28d9", "%23be185d", "%23047857", "%23b45309"]) assert.ok(!css.includes(gone), `leftover colour ${gone}`);
   assert.match(css, /--v4-shadow: none/);
-  assert.match(css, /\.next-step \{ background: var\(--v4-gold-wash\); background-image: none; \}/);
 });
 
 test("the inner pages never scroll sideways: the centred Career Tools panel (sized by 100vw, which counts the scrollbar) is clipped by the body", () => {
@@ -84,17 +83,19 @@ test("chrome-v6.css is scoped to the public pages, never the signed-in dashboard
   assert.ok(!read("career/dashboard-v4.css").includes("chrome-v6"));
 });
 
-test("every footer says Privacy & Terms (two links, one crimson unit), and the free-tools line uses the new wording", () => {
+test("every footer has Terms first in its legal row, one Privacy link under the logo, and the new sentence", () => {
   for (const name of PUBLIC) {
     const html = read(name + ".html");
     const prefix = name.startsWith("career/") ? "../" : name === "not-found" ? "/" : "";
-    assert.ok(html.includes(`<a href="${prefix}privacy.html">Privacy</a> <span class="h5-amp">&amp;</span> <a href="${prefix}terms.html">Terms</a>`), name + " footer pair");
-    assert.ok(!/Privacy<\/a>\s*·\s*<a href="[^"]*terms\.html">/.test(html), name + " has no dotted Privacy · Terms left");
+    assert.ok(html.includes(`<p class="footer-links"><a href="${prefix}terms.html">Terms</a> · `), name + " legal row starts with Terms");
+    assert.ok(html.includes(`<p class="h5-footer-privacy-link" id="privacy-note"><a href="${prefix}privacy.html">Privacy</a></p>`), name + " one Privacy link, under the logo");
+    assert.ok(!html.includes(`<p class="footer-links"><a href="${prefix}privacy.html">`), name + " no second Privacy link in the legal row");
     const m = html.match(/<p class="h5-footer-privacy">([\s\S]*?)<\/p>/);
     if (!m) continue;
     if (name.startsWith("career/")) { assert.match(m[1], /Career Profile is an early, invite-only preview/); continue; }
-    assert.match(m[1], /^<span class="h5-nosave">We do not keep your [a-z ]+<\/span>/, name + " opens with the underlined promise");
-    assert.match(m[1], /normally deletes (them|it) within 30 days\.$/, name + " says 'normally', never 'always'");
+    assert.match(m[1], /^<span class="h5-nosave">(?:We (?:don’t store|do not keep) your [a-z ]+|Our free tools (?:don’t keep|do not keep) your [a-z ]+)<\/span>/, name + " opens with the underlined promise");
+    assert.match(m[1], /deletes (them|it) within 30 days\.$/, name + " says when the provider deletes it");
+    assert.ok(!/always/.test(m[1]), name + " never says 'always'");
     assert.ok(!/typically deleted|don't save/.test(m[1]), name + " no old wording");
   }
 });
@@ -104,11 +105,13 @@ test("the chrome rules hold their contrast and layout: cobalt header, gold butto
   assert.match(css, /--c6-blue: #003395;/);
   assert.match(css, /\.site-nav \{ background: var\(--c6-blue\); border-bottom: 0; \}/);
   assert.match(css, /\.nav-links a\.nav-account \{ background: var\(--c6-gold\); border-color: var\(--c6-gold\); color: #071c42; \}/);
-  assert.match(css, /grid-template-areas: "nav legal" "privacy privacy" "copy brand";/);
-  assert.match(css, /\.h5-footer-privacy \{ grid-area: privacy; justify-self: center; max-width: none;/);
-  assert.match(css, /\.h5-footer-brand \{ grid-area: brand; justify-self: end; background: var\(--c6-blue\); padding: 0\.55rem 0\.9rem; border-radius: 10px; \}/); // F-12: wordmark sits on the navy band
+  assert.match(css, /grid-template-areas: "nav legal" "copy brand" "privacy plink";/);
+  assert.match(css, /\.h5-footer-privacy \{ grid-area: privacy; justify-self: start; max-width: none;/);
+  assert.match(css, /\.h5-footer-privacy-link \{ grid-area: plink; justify-self: end;/);
+  assert.match(css, /\.h5-footer-brand \{ grid-area: brand; justify-self: end; background: none; padding: 0; border-radius: 0; \}/); // the sun mark alone in the bottom-right corner, no navy panel
+  assert.match(css, /\.h5-footer-brand \.nav-wordmark \{ position: absolute; width: 1px; height: 1px; overflow: hidden;/); // wordmark kept for screen readers
   assert.match(css, /\.h5-footer \.nav-wordmark-gold \{ color: var\(--c6-gold\); \}/); // F-12: header gold on the navy band
-  assert.match(css, /footer\.h5-footer::after \{ content: ""; display: block; height: 3\.25rem;/);
+  assert.match(css, /footer\.h5-footer::after \{ content: ""; display: block; height: 2\.5rem;/);
   const hex = (n) => parseInt(n, 16) / 255;
   const lin = (c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
   const lum = (h) => 0.2126 * lin(hex(h.slice(0, 2))) + 0.7152 * lin(hex(h.slice(2, 4))) + 0.0722 * lin(hex(h.slice(4, 6)));

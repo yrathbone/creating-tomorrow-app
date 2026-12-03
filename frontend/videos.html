@@ -46,13 +46,13 @@
 
   <header class="page-header">
     <h1>Videos</h1>
-<a class="privacy-mark" href="#privacy-note">* Privacy: see the note at the bottom of this page</a>
+<a class="privacy-mark privacy-under-hero" href="#privacy-note">Privacy</a>
     <p class="tagline">Quick explainers, for when reading isn’t the easiest way in.</p>
   </header>
 
-  <main>
+  <main class="pv-main">
     <section class="card pv-panel pv-band">
-      <div id="video-list" class="article-list"></div>
+      <div id="video-list" class="hv-guides pv-guides"></div>
     </section>
   </main>
 
@@ -61,13 +61,14 @@
       <div class="h5-footer-row">
         <div class="h5-footer-brand">
           <a href="index.html" class="nav-logo"><img src="logo-icon.png" alt="" /><span class="nav-wordmark"><span class="nav-wordmark-title">Creating <span class="nav-wordmark-gold">Tomorrow</span></span></span></a>
-          <p>Tools today. Brighter tomorrow.</p>
+          <p>Tools today. <span class="nav-wordmark-gold">Brighter tomorrow.</span></p>
         </div>
         <nav class="h5-footer-nav" aria-label="Footer"><a href="index.html">Home</a><a href="learn.html">Learn</a><a href="videos.html">Videos</a><a href="about.html">About</a><a href="tool.html">Career Tools</a></nav>
-        <p class="footer-links"><a href="privacy.html">Privacy</a> <span class="h5-amp">&amp;</span> <a href="terms.html">Terms</a> · <a href="accessibility.html">Accessibility</a> · <a href="contact.html">Contact</a></p>
+        <p class="footer-links"><a href="terms.html">Terms</a> · <a href="accessibility.html">Accessibility</a> · <a href="contact.html">Contact</a></p>
       </div>
-      <p class="h5-footer-privacy"><span class="h5-nosave">We do not keep your resume</span> or job posting. We send them securely to our AI provider, which normally deletes them within 30 days.</p>
+      <p class="h5-footer-privacy"><span class="h5-nosave">Our free tools don’t keep your resume</span> or job posting. Our AI provider typically deletes them within 30 days.</p>
       <p class="h5-footer-copy">© 2026 Creating Tomorrow. All rights reserved.</p>
+      <p class="h5-footer-privacy-link" id="privacy-note"><a href="privacy.html">Privacy</a></p>
     </div>
   </footer>
 
@@ -76,28 +77,24 @@
     const list = document.getElementById("video-list");
     VIDEOS.forEach((v) => {
       const card = document.createElement("div");
-      card.className = "article-card video-card";
+      card.className = "hv-guide";
 
       if (v.youtube_id) {
         card.innerHTML = `
-          <strong>${v.title}</strong>
-          <span>${v.summary}</span>
-          <div class="video-embed">
-            <iframe src="https://www.youtube.com/embed/${v.youtube_id}"
-                    title="${v.title}" allowfullscreen></iframe>
-          </div>`;
+          <span class="pv-img pv-img-guide"><iframe src="https://www.youtube.com/embed/${v.youtube_id}"
+                  title="${v.title}" allowfullscreen></iframe></span>
+          <b>${v.title}</b>
+          <span class="hv-vdesc">${v.summary}</span>`;
       } else {
         card.innerHTML = `
-          <strong>${v.title} <span class="coming-soon">Coming soon</span></strong>
-          <span>${v.summary} (${v.duration})</span>`;
+          <span class="pv-img pv-img-guide pv-img-video" aria-hidden="true"><span class="pv-play"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5.5v13l10-6.5z" fill="currentColor"/></svg></span></span>
+          <span class="hv-vtop"><span class="hv-vtype">Video · ${v.duration}</span></span>
+          <b>${v.title}</b>
+          <span class="hv-vdesc">${v.summary}</span>
+          <span class="hv-vfoot">Coming soon</span>`;
       }
       list.appendChild(card);
     });
   </script>
-<section id="privacy-note" class="site-privacy-note" aria-labelledby="privacy-note-title">
-  <h2 id="privacy-note-title">Privacy</h2>
-  <p>We keep your information only while your account exists. When you delete your account, we delete it from our database straight away. Our hosting provider does not keep backup copies of your information.</p>
-  <p><a href="privacy.html">Privacy details</a></p>
-</section>
 </body>
 </html>

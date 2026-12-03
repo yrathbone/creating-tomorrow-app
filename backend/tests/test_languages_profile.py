@@ -101,18 +101,18 @@ class ProfileBasicsRoutes(OwnershipTestCase):
         self.onboard(self.a)
         res = self.call("GET", "/profile", self.a)
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json(), {"display_name": None, "contact_line": None})
+        self.assertEqual(res.json(), {"display_name": None, "contact_line": None, "links": []})
 
     def test_save_and_reload_with_trimming_and_blank_clearing(self):
         self.onboard(self.a)
         saved = self.call("PUT", "/profile", self.a, json={"display_name": "  Ada Lovelace ", "contact_line": " London | ada@example.com "})
-        self.assertEqual((saved.status_code, saved.json()), (200, {"display_name": "Ada Lovelace", "contact_line": "London | ada@example.com"}))
-        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": "Ada Lovelace", "contact_line": "London | ada@example.com"})
+        self.assertEqual((saved.status_code, saved.json()), (200, {"display_name": "Ada Lovelace", "contact_line": "London | ada@example.com", "links": []}))
+        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": "Ada Lovelace", "contact_line": "London | ada@example.com", "links": []})
         # blank means "none"; omitted means "none" too (the PUT replaces both fields)
         self.call("PUT", "/profile", self.a, json={"display_name": "   ", "contact_line": "only contact"})
-        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": None, "contact_line": "only contact"})
+        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": None, "contact_line": "only contact", "links": []})
         self.call("PUT", "/profile", self.a, json={})
-        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": None, "contact_line": None})
+        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": None, "contact_line": None, "links": []})
 
     def test_length_limits(self):
         self.onboard(self.a)
@@ -125,7 +125,7 @@ class ProfileBasicsRoutes(OwnershipTestCase):
         self.onboard(self.b)
         self.call("PUT", "/profile", self.a, json={"display_name": "Name A", "contact_line": "Contact A"})
         # B sees its own (empty) profile, never A's
-        self.assertEqual(self.call("GET", "/profile", self.b).json(), {"display_name": None, "contact_line": None})
+        self.assertEqual(self.call("GET", "/profile", self.b).json(), {"display_name": None, "contact_line": None, "links": []})
         # B tries to point the write at A's profile / user through the body
         a_profile = self.profile_id_for(SUB_A)
         res = self.call("PUT", "/profile", self.b, json={
@@ -133,8 +133,8 @@ class ProfileBasicsRoutes(OwnershipTestCase):
             "id": a_profile, "career_profile_id": a_profile, "profile_id": a_profile, "user_id": 1, "cognito_sub": SUB_A,
         })
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": "Name A", "contact_line": "Contact A"})
-        self.assertEqual(self.call("GET", "/profile", self.b).json(), {"display_name": "Written by B", "contact_line": "B contact"})
+        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": "Name A", "contact_line": "Contact A", "links": []})
+        self.assertEqual(self.call("GET", "/profile", self.b).json(), {"display_name": "Written by B", "contact_line": "B contact", "links": []})
         # there is no route that takes a profile id at all
         for method in ("GET", "PUT"):
             self.assertIn(self.call(method, f"/profile/{a_profile}", self.b, json={}).status_code, (404, 405))

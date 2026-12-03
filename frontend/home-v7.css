@@ -51,7 +51,7 @@ body.home-v7 main { max-width: none; margin: 0; padding: 0; }
 .h7-cta { display: grid; grid-template-columns: repeat(2, 9.4rem); gap: 0.75rem; }
 .h7-btn {
   display: flex; align-items: center; justify-content: center; gap: 0.4rem;
-  min-height: 46px; padding: 0 1.25rem; border: 0; border-radius: 8px;
+  min-height: 46px; padding: 0 1.25rem; border: 0; border-radius: 10px;
   font-family: inherit; font-size: 0.875rem; font-weight: 500; line-height: 1; text-decoration: none; cursor: pointer;
 }
 .h7-btn-green { background: var(--green); color: #ffffff; }
@@ -77,7 +77,13 @@ body.home-v7 main { max-width: none; margin: 0; padding: 0; }
 .h7-statement blockquote { display: flex; align-items: center; gap: 1.25rem; margin: 0; }
 .h7-statement blockquote::before, .h7-statement blockquote::after { content: ""; flex: 1; height: 1px; background: #f1d68a; }
 .h7-statement p { margin: 0; text-align: center; font-size: 0.6875rem; font-style: italic; line-height: 1.4; color: var(--muted); }
-.h7-statement figcaption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.h7-statement figcaption { margin-top: 0.5rem; text-align: center; font-size: 0.875rem; color: var(--ink); }
+/* The Alan Kay quote: on phones only, a gold line under it, before Career Basics. Desktop has no line. */
+@media (max-width: 620px) {
+  /* Phone: its own break after Privacy, with the same space above as the Einstein quote gets from the band above it. */
+  .h7-statement-kay { padding-top: 3rem; padding-bottom: 3.25rem; }
+  .h7-statement-kay::after { content: ""; display: block; height: 1.5px; margin-top: 2.5rem; margin-bottom: 2.5rem; background: var(--amber); }
+}
 
 /* ---------- hover and keyboard focus: a soft shadow; the small lift only when the visitor has not asked for less motion ---------- */
 .h7-guide:hover .h7-img, .h7-guide:focus-visible .h7-img, .h7-tool:hover .h7-img, .h7-tool:focus-visible .h7-img { box-shadow: 0 10px 20px rgba(0, 51, 149, 0.18); }
@@ -107,8 +113,9 @@ body.home-v7 main { max-width: none; margin: 0; padding: 0; }
 
 .h7-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem 1.75rem; }
 .h7-tool { display: flex; flex-direction: column; text-align: left; text-decoration: none; color: inherit; }
-.h7-tool .h7-img { aspect-ratio: 400 / 150; }
-.h7-tool-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.75rem; }
+.h7-tool .h7-img { aspect-ratio: 3 / 1; }
+.h7-tool-row { display: flex; flex-direction: column; gap: 0; margin-top: 0.75rem; }
+.h7-tool .h7-link { padding-top: 0.75rem; }
 .h7-tool-body { min-width: 0; }
 .h7-tool .h7-title { margin: 0 0 0.25rem; }
 
@@ -143,10 +150,70 @@ body.home-v7 .h5-footer .h5-wrap { max-width: 920px; padding-left: 3rem; padding
 
 /* ---------- phone ---------- */
 @media (max-width: 620px) {
-  .h7-wrap { padding-left: 1.1rem; padding-right: 1.1rem; }
+  .h7-wrap { padding-left: 1rem; padding-right: 1rem; }
   .h7-hero-photo { margin-right: 1rem; }
   .h7-cta { grid-template-columns: 1fr 1fr; }
-  body.home-v7 .h5-footer .h5-wrap { padding-left: 1.1rem; padding-right: 1.1rem; }
+  body.home-v7 .h5-footer .h5-wrap { padding-left: 1rem; padding-right: 1rem; }
   .h7-guides, .h7-tools { grid-template-columns: 1fr; }
   .h7-closing .h7-btn { display: flex; width: 100%; }
+}
+/* Phone (620px and under): the stacked tool and guide cards get the same gold separators and blue closing line as Career Tools and Learn. */
+@media (max-width: 620px) {
+  .h7-tools { row-gap: 2rem; }
+  .h7-guides { row-gap: 1.75rem; }
+  .h7-tool, .h7-guide { position: relative; }
+  .h7-tools > .h7-tool + .h7-tool::after,
+  .h7-guides > .h7-guide + .h7-guide::after { content: ""; position: absolute; left: 0; right: 0; height: 1.5px; background: var(--amber); }
+  .h7-tools > .h7-tool + .h7-tool::after { top: calc(-1rem - 0.75px); }
+  .h7-guides > .h7-guide + .h7-guide::after { top: calc(-0.875rem - 0.75px); }
+  .h7-tools::after, .h7-guides::after { content: ""; grid-column: 1 / -1; height: 1.5px; margin-top: 1.5rem; background: var(--amber); }
+  /* Gold separators: one above the hero photo (after the trust line), one above Start With The Basics. */
+  .h7-hero-copy::after { content: ""; display: block; height: 1.5px; margin-top: 2rem; background: var(--amber); }
+  body.home-v7.chrome-v6:not(.dashboard-v4) main #basics::before { content: ""; display: block; height: 1.5px; margin: 0 0 2rem; background: var(--amber); }
+}
+
+/* Tablet (621px to 1000px, such as an iPad): the same section gold lines as the phone, above the hero photo, above Start With The Basics, under each card grid, and under the Alan Kay quote. Cards sit two to a row here, so the card-to-card lines are not used. */
+@media (min-width: 621px) and (max-width: 1000px) {
+  .h7-statement-kay::after { content: ""; display: block; height: 1.5px; margin-top: 2.5rem; margin-bottom: 2.5rem; background: var(--amber); }
+  .h7-hero-copy::after { content: ""; display: block; height: 1.5px; margin-top: 2rem; background: var(--amber); }
+  body.home-v7.chrome-v6:not(.dashboard-v4) main #basics::before { content: ""; display: block; height: 1.5px; margin: 0 0 2rem; background: var(--amber); }
+  .h7-tools::after, .h7-guides::after { content: ""; grid-column: 1 / -1; height: 1.5px; margin-top: 1.5rem; background: var(--amber); }
+}
+
+/* Public type scale: Home. Matches Learn, Videos and the Career Basics articles. */
+body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-lead { font-size: 20px; }
+body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-sub { font-size: 16px; }
+body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-title { font-size: 20px; }
+body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-text,
+body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-link { font-size: 16px; }
+body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-free,
+body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-trust { font-size: 16px; }
+body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool .h7-link { white-space: nowrap; }
+@media (min-width: 641px) {
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-h2 { font-size: 24px; }
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-closing h2 { font-size: 24px; }
+}
+/* Privacy link below the hero, right-aligned under the photo's corner: underlined, the word Privacy only. */
+body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-privacy { max-width: 920px; margin: 0.25rem auto 1rem; padding: 0 3rem; box-sizing: border-box; text-align: right; font-size: 1rem; }
+body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-privacy a { color: var(--royal); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Tool cards on desktop: three on the top row, then Improve Your Resume and Match centred under them (3-2). */
+@media (min-width: 1001px) {
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tools { grid-template-columns: repeat(6, minmax(0, 1fr)); column-gap: 2.2rem; row-gap: 2.2rem; }
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool { grid-column: span 2; position: relative; }
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool:nth-child(4) { grid-column: 2 / span 2; }
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool:nth-child(5) { grid-column: 4 / span 2; }
+  /* Amber dividers between neighbours in each row, as in Start with the basics. */
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool:nth-child(2)::before,
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool:nth-child(3)::before { content: ""; position: absolute; top: 0; bottom: -1.1rem; left: -1.1rem; width: 1.5px; background: var(--amber); }
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool:nth-child(5)::before { content: ""; position: absolute; top: -1.1rem; bottom: 0; left: -1.1rem; width: 1.5px; background: var(--amber); }
+  /* Amber line across the top row, as on Career Tools: from the first picture edge to the last, through the gaps. */
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool:nth-child(-n+3)::after { content: ""; position: absolute; left: 0; bottom: calc(-1.1rem - 0.75px); height: 1.5px; background: var(--amber); }
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool:nth-child(1)::after,
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool:nth-child(2)::after { right: -2.2rem; }
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-tool:nth-child(3)::after { right: 0; }
+}
+/* Phone: the Privacy line keeps the same side gutter as the hero. */
+@media (max-width: 620px) {
+  body.home-v7.chrome-v6:not(.dashboard-v4) main .h7-privacy { padding: 0 1rem; }
 }

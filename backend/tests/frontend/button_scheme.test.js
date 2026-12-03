@@ -11,14 +11,14 @@ const FRONTEND = path.join(__dirname, "..", "..", "..", "frontend");
 const read = (...p) => fs.readFileSync(path.join(FRONTEND, ...p), "utf8");
 
 const GREEN = {
-  "career/login.html": ["job-compare-btn", "job-start-interview-btn", "skill-scan-btn", "resume-upload-btn"],
+  "career/login.html": ["job-compare-btn", "job-start-interview-btn", "skill-scan-btn", "resume-upload-btn", "profile-link-add-btn"],
   "elevate.html": ["upload-btn"],
   "tool.html": ["analyze-btn"],
   "prepare.html": ["prepare-btn"],
   "spotlight.html": ["review-btn", "compare-signin-btn"],
 };
 const CRIMSON = {
-  "career/login.html": ["job-build-btn", "general-resume-build-btn"],
+  "career/login.html": ["build-resume-open-btn", "general-resume-build-btn", "job-build-btn"],
   "elevate.html": ["confirm-continue-btn"],
   "tool.html": ["generate-btn"],
   "scratch.html": ["generate-btn"],

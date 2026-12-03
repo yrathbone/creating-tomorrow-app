@@ -18,7 +18,7 @@ test("the consent screen has a pilot notice with the age line, the read-every-li
   assert.match(notice, /Please read: this is a pilot/);
   assert.match(notice, /for adults\. By continuing you confirm that you are 18 or older/);
   assert.match(notice, /Read every line of any resume we build before you use it/);
-  assert.match(notice, /Tell us how it went/);
+  assert.match(notice, /tell us through the Contact page/);
   assert.match(notice, /sent to our AI provider \(Anthropic\)/);
   assert.match(notice, /ID numbers, bank details, or other people’s private information/);
   assert.match(notice, /Our hosting provider does not keep backup copies of your information\./);
@@ -47,6 +47,6 @@ test("Privacy and Terms carry the same adults-only rule and the deletion/backup 
 
 test("the existing feedback card and deletion sentence are still there", () => {
   const html = read("career", "login.html");
-  assert.match(html, /id="feedback-card"/);
+  assert.ok(!html.includes('id="feedback-card"'), "the feedback card is gone");
   assert.match(html, /You can delete your data and account yourself at any time, from Your Data on your dashboard/);
 });

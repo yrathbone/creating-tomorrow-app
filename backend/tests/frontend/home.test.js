@@ -35,9 +35,14 @@ test("the shared header, the privacy notice and the legal links are all present"
   assert.match(html, /class="nav-account"/); // auth-nav.js switches this to "My Career"
   assert.match(html, /<script src="auth-nav\.js"><\/script>/);
   for (const label of ["Home", "Learn", "Videos", "About", "Career Tools", "Sign In"]) assert.match(html, new RegExp(`>${label}</a>`), label);
-  assert.match(html, /<span class="h5-nosave">We do not keep your resume<\/span> or job posting\. We send them securely to our AI provider, which normally deletes them within 30 days\./);
-  assert.match(html, /class="footer-links"><a href="privacy\.html">Privacy<\/a> <span class="h5-amp">&amp;<\/span> <a href="terms\.html">Terms<\/a> · <a href="accessibility\.html">Accessibility<\/a> · <a href="contact\.html">Contact<\/a>/);
+  assert.match(html, /<span class="h5-nosave">Our free tools don’t keep your resume<\/span> or job posting\. Our AI provider typically deletes them within 30 days\./);
+  assert.match(html, /class="footer-links"><a href="terms\.html">Terms<\/a> · <a href="accessibility\.html">Accessibility<\/a> · <a href="contact\.html">Contact<\/a>/);
   assert.match(html, /© 2026 Creating Tomorrow\. All rights reserved\./);
+  for (const page of [html, read("learn.html")]) {
+    assert.doesNotMatch(page, /class="privacy-mark"/);
+    assert.match(page, /<p class="h5-footer-privacy-link" id="privacy-note"><a href="privacy\.html">Privacy<\/a><\/p>/);
+    assert.doesNotMatch(page, /<section id="privacy-note"/);
+  }
 });
 
 test("every referenced image exists and there are no broken relative paths", () => {
@@ -130,8 +135,8 @@ test("Inter is hosted on our own site (no outside fonts) and is the homepage typ
 });
 
 test("the hero: new headline, new line, Career Tools opens the Guide popup, Learn opens the article popup, and both are real links", () => {
-  assert.match(html, /<h1 id="hero-h">Your future is yours to shape\.<\/h1>/);
-  assert.match(html, /<p class="h7-lead">Career tools to build your tomorrow<\/p>/);
+  assert.match(html, /<h1 id="hero-h">Shape Your Future\.<\/h1>/);
+  assert.match(html, /<p class="h7-lead">Career tools to build your tomorrow\.<\/p>/);
   assert.match(html, /<a href="tool\.html" aria-haspopup="dialog" class="h7-btn h7-btn-green" data-guide-open>Career Tools<\/a>/);
   assert.match(html, /<a href="learn\.html" aria-haspopup="dialog" class="h7-btn h7-btn-gold" data-learn-open>Learn<\/a>/);
   assert.match(html, /<span>No cost\. No barriers\.<\/span>/);
@@ -166,26 +171,43 @@ test("four guide cards (ATS, Resume, LinkedIn, Interview) open the real articles
   const data = read("learn-data.js");
   for (const slug of slugs) assert.ok(data.includes(slug), `article ${slug} is not in learn-data.js`);
   const titles = [...html.matchAll(/class="h7-guide"[\s\S]*?<b class="h7-title">([^<]+)<\/b>\s*<span class="h7-text">([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
-  assert.deepStrictEqual(titles, [["ATS Basics", "How resume screening works"], ["Resume Basics", "Create a resume that works"], ["LinkedIn Basics", "Build your professional profile"], ["Interview Basics", "Prepare stories, not scripts"]]);
+  assert.deepStrictEqual(titles, [
+    ["ATS Basics", "How Applicant Tracking Systems Work."],
+    ["Resume Basics", "Your Resume Calling Card."],
+    ["LinkedIn Basics", "Your LinkedIn Professional Story."],
+    ["Interview Basics", "Prepare Great Stories."],
+  ]);
+  const learn = read("learn.html");
+  // The Learn cards use the same wording as Home (one short line, no extra description).
+  for (const title of ["How Applicant Tracking Systems Work.", "Your Resume Calling Card.", "Your LinkedIn Professional Story.", "Prepare Great Stories."]) {
+    assert.ok(learn.includes(`<b>${title}</b>`), `Learn is missing ${title}`);
+  }
+  assert.ok(!learn.includes("hv-vdesc"), "Learn cards have no extra description line");
   assert.strictEqual((html.match(/<span class="h7-link">Read <span aria-hidden="true">→<\/span><\/span>/g) || []).length, 4);
-  assert.match(html, /aria-label="ATS Basics: What Is an ATS, Really\? Read the guide\."/); // the full title stays for screen readers
+  assert.match(html, /aria-label="ATS Basics: How Applicant Tracking Systems Work\. Read the guide\."/); // the full title stays for screen readers
   assert.match(css7, /\.h7-link \{[^}]*text-decoration: none/, "no underline on the links");
 });
 
-test("six tool cards link to the same places the Guide recommends, with the short phrases, an image box and a plain Start link", () => {
-  const guideHrefs = [...guide.matchAll(/toolHref: "([^"]+)"/g)].map((m) => m[1]).sort();
-  const tileHrefs = [...html.matchAll(/<a class="h7-tool" href="([^"]+)"/g)].map((m) => m[1]).sort();
-  assert.strictEqual(tileHrefs.length, 6);
-  assert.deepStrictEqual(tileHrefs, guideHrefs);
-  const cards = [...html.matchAll(/<b class="h7-title">([^<]+)<\/b><span class="h7-text">([^<]+)<\/span><\/span>\s*<span class="h7-link">Start <span aria-hidden="true">→<\/span><\/span>/g)].map((m) => [m[1], m[2]]);
-  assert.deepStrictEqual(cards, [["Create", "Create your first resume"], ["Improve", "Optimize for screening"], ["Match", "Check your fit"], ["Discover", "Find hidden experiences"], ["LinkedIn", "Showcase your strengths"], ["Interview", "Master interview stories"]]);
-  assert.strictEqual((html.match(/class="h7-img h7-img-(blue|gold|green)" aria-hidden="true"/g) || []).length, 10, "an image box on every guide and tool card");
+test("five tool cards, each a single Start link: Improve Your Resume opens one entry page, and each card has a short phrase and an image box", () => {
+  const section = html.slice(html.indexOf('id="tools"'), html.indexOf("</section>", html.indexOf('id="tools"')));
+  const hrefs = [...section.matchAll(/<a class="h7-tool" href="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepStrictEqual(hrefs, ["scratch.html", "spotlight.html", "prepare.html", "improve.html", "tool.html?mode=analyze"]);
+  const titles = [...section.matchAll(/<b class="h7-title"[^>]*>([^<]+)<\/b>/g)].map((m) => m[1]);
+  assert.deepStrictEqual(titles, ["Create", "LinkedIn", "Interview", "Improve Your Resume", "Match"]);
+  const phrases = [...section.matchAll(/<span class="h7-text">([^<]+)<\/span>/g)].map((m) => m[1]);
+  assert.deepStrictEqual(phrases, ["Create your first resume.", "Showcase your strengths.", "Master interview stories.", "Polish or find.", "Check your fit."]);
+  assert.strictEqual((section.match(/<span class="h7-link">Start /g) || []).length, 5, "the same Start line on every card");
+  assert.strictEqual((section.match(/class="h7-img h7-img-(blue|gold|green)" aria-hidden="true"/g) || []).length, 5, "an image box on every tool card");
+  assert.ok(!section.includes("h7-path"), "no two-path links on the card");
 });
 
 test("the section headings, ids and closing line", () => {
-  assert.match(html, /<h2 id="basics-h" class="h7-h2">Start with the basics\.<\/h2>\s*<p class="h7-sub">Learn how careers, resumes, and interviews work\.<\/p>/);
-  assert.match(html, /<h2 id="tools-h" class="h7-h2">Career tools<\/h2>\s*<p class="h7-sub">Build your tomorrow\.<\/p>/);
+  assert.match(html, /<h2 id="basics-h" class="h7-h2">Start With The Basics\.<\/h2>\s*<p class="h7-sub">Learn how careers, resumes, and interviews work\.<\/p>/);
+  assert.match(html, /<h2 id="tools-h" class="h7-h2">Career Tools\.<\/h2>\s*<p class="h7-sub">Build your tomorrow\.<\/p>/);
   for (const id of ["basics", "tools"]) assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
+  assert.ok(html.indexOf('id="tools"') < html.indexOf('Imagination is more important') && html.indexOf('Imagination is more important') < html.indexOf('id="basics"'), "the Einstein quote sits between the tools and the basics");
+  assert.ok(html.indexOf('id="basics"') < html.indexOf('id="close-h"'), "the closing section follows the basics");
+  assert.match(html, /<\/section>\s*<!--[\s\S]*?-->\s*<figure class="h7-wrap h7-statement">\s*<blockquote><p>“Imagination is more important than knowledge\.”<\/p><\/blockquote>\s*<figcaption>— Albert Einstein<\/figcaption>\s*<\/figure>\s*<!--[\s\S]*?-->\s*<section class="h7-wrap h7-band" id="basics"/);
   assert.match(html, /<h2 id="close-h">We don’t invent your value\. We help you see it\.<\/h2>/);
   assert.match(html, /href="tool\.html" class="h7-btn h7-btn-gold">Get started today/);
 });
@@ -241,46 +263,47 @@ test("responsive: the hero stacks, the cards go 2-up then 1-up, and motion is li
 test("accessibility: every tool card has a full spoken name, and the two popup buttons announce that they open a dialog", () => {
   const labels = [...html.matchAll(/<a class="h7-tool" href="[^"]+" aria-label="([^"]+)"/g)].map((m) => m[1]);
   assert.deepStrictEqual(labels, [
-    "Create: Create your first resume. Start this tool.", "Improve: Optimize for screening. Start this tool.", "Match: Check your fit. Start this tool.",
-    "Discover: Find hidden experiences. Start this tool.", "LinkedIn: Showcase your strengths. Start this tool.", "Interview: Master interview stories. Start this tool.",
+    "Create: Create your first resume. Start this tool.", "LinkedIn: Showcase your strengths. Start this tool.",
+    "Interview: Master interview stories. Start this tool.", "Improve Your Resume: Polish or find. Start this tool.",
+    "Match: Check your fit. Start this tool.",
   ]);
   assert.strictEqual((html.match(/aria-haspopup="dialog"/g) || []).length, 2);
 });
 
-test("the four guide cards carry their own drawings (code, resume with red pen, LinkedIn, interview): real files, decorative, and safe SVG", () => {
-  const files = ["guide-ats", "guide-resume", "guide-linkedin", "guide-interview"];
-  const used = [...html.matchAll(/<img src="img\/home\/(guide-[a-z]+)\.svg" alt="" width="360" height="160" \/>/g)].map((m) => m[1]);
-  assert.deepStrictEqual(used, files, "each guide card shows its own drawing, in order, with empty alt text (decorative)");
-  for (const f of files) {
-    const svg = read("img", "home", `${f}.svg`);
-    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 360 160"/);
-    assert.ok(!/<script|onload=|onclick=|href=|<image|<foreignObject|<style/i.test(svg), `${f}.svg is plain shapes only`);
+test("Home, Learn, and the articles share the four guide images in order", () => {
+  const files = ["guide-ats-code.webp", "guide-resume-photo.jpg", "guide-linkedin-profile.webp", "guide-interview-photo.jpg"];
+  for (const page of [html, read("learn.html")]) {
+    const used = [...page.matchAll(/<img src="img\/home\/(guide-[\w-]+\.(?:png|webp|jpg))" alt=""/g)].map((m) => m[1]);
+    assert.deepStrictEqual(used, files);
   }
+  const heroes = [...read("article.html").matchAll(/<figure class="ats-hero"><img src="img\/home\/(guide-[\w-]+\.(?:png|webp|jpg))"[^>]+ alt="[^"]+"/g)].map((m) => m[1]);
+  assert.deepStrictEqual(heroes, files);
   assert.match(css7, /\.h7-img img \{[^}]*object-fit: cover/);
 });
 
-test("the six tool cards carry their own drawings (page being started, before and after, match meter, magnifier, profile card, interview), decorative and safe SVG", () => {
-  const files = ["tool-create", "tool-improve", "tool-match", "tool-discover", "tool-linkedin", "tool-interview"];
-  const used = [...html.matchAll(/<img src="img\/home\/(tool-[a-z]+)\.svg" alt="" width="400" height="150" \/>/g)].map((m) => m[1]);
+test("the five tool cards carry their own drawings (page being started, match meter, profile card, interview), with empty alt text (decorative)", () => {
+  const files = ["career-tool-create", "career-tool-linkedin", "career-tool-interview", "career-tool-improve-3d", "career-tool-match-3d"];
+  const used = [...html.matchAll(/<img src="img\/home\/((?:career-)?tool-[a-z]+(?:-result|-3d)?)\.(?:svg|webp|png)" alt="" width="\d+" height="\d+" \/>/g)].map((m) => m[1]);
   assert.deepStrictEqual(used, files, "each tool card shows its own drawing, in order, with empty alt text (decorative)");
   for (const f of files) {
-    const svg = read("img", "home", `${f}.svg`);
-    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 400 150"/);
-    assert.ok(!/<script|onload=|onclick=|href=|<image|<foreignObject|<style/i.test(svg), `${f}.svg is plain shapes only`);
+    const ext = /-(result|3d)$/.test(f) ? "png" : "webp";
+    assert.ok(fs.existsSync(path.join(FRONTEND, "img", "home", `${f}.${ext}`)), `${f}.${ext} exists`);
   }
   assert.ok(!/class="h7-img[^"]*" aria-hidden="true"><\/span>/.test(html), "no empty placeholder box is left on the homepage");
+  assert.ok(!html.includes("tool-discover"), "the Discover card is gone; Elevate is reached through the Improve card");
 });
 
 test("copy and layout polish: card images keep the drawing's shape at every width, and the page copy is punctuated the same way throughout", () => {
   assert.match(css7, /\.h7-img \{[^}]*aspect-ratio: 360 \/ 160/);
-  assert.match(css7, /\.h7-tool \.h7-img \{[^}]*aspect-ratio: 400 \/ 150/);
+  assert.match(css7, /\.h7-tool \.h7-img \{[^}]*aspect-ratio: 3 \/ 1/);
   assert.ok(!/\.h7-img \{[^}]*height:/.test(css7), "no fixed height that would crop the drawings at tablet width");
   assert.ok(!/Really\?\./.test(html), "no double punctuation in the spoken names");
   assert.ok(!html.includes("No Barriers"), "barriers is lower case");
   assert.match(html, /<p class="guide-modal-descriptor">Pick a guide to begin\.<\/p>/);
   const texts = [...html.matchAll(/<span class="h7-text">([^<]+)<\/span>/g)].map((m) => m[1]);
-  assert.strictEqual(texts.length, 10);
-  for (const x of texts) assert.ok(!/[.!?]$/.test(x) && /^[A-Z][a-z]/.test(x), `"${x}": starts with a capital, no ending period`);
+  assert.strictEqual(texts.length, 9);
+  // Every card description on the page ends with a full stop: the guides and the tool cards alike.
+  for (const x of texts) assert.ok(/[.]$/.test(x) && /^[A-Z][a-z]/.test(x), `"${x}": starts with a capital and ends with a full stop`);
 });
 
 test("the trust line, the sunflower mascot, hover lift, an aligned footer, normal-case titles and the arrow on Start", () => {
@@ -295,7 +318,7 @@ test("the trust line, the sunflower mascot, hover lift, an aligned footer, norma
   assert.match(css7, /prefers-reduced-motion: no-preference\) \{[\s\S]*translateY\(-3px\)/);
   assert.match(css7, /body\.home-v7 \.h5-footer \.h5-wrap \{ max-width: 920px/);
   assert.ok(!/\.h7-guide \.h7-title \{[^}]*uppercase/.test(css7), "guide titles are normal case like the tool titles");
-  assert.match(html, /og:image:alt" content="Creating Tomorrow: Your future is yours to shape\."/);
+  assert.match(html, /og:image:alt" content="Creating Tomorrow: Shape Your Future\."/);
   const og = fs.readFileSync(path.join(FRONTEND, "og-image.png"));
   assert.strictEqual(og.readUInt32BE(16), 1200); assert.strictEqual(og.readUInt32BE(20), 630); // PNG header: 1200 x 630
 });

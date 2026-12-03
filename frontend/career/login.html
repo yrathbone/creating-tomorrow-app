@@ -127,7 +127,7 @@
       <h3 id="pilot-notice-heading">Please read: this is a pilot</h3>
       <ul id="pilot-notice">
         <li>The Career Profile pilot is for adults. By continuing you confirm that you are 18 or older.</li>
-        <li>Read every line of any resume we build before you use it. If something is wrong or missing, tell us in your dashboard under “Tell us how it went”.</li>
+        <li>Read every line of any resume we build before you use it. If something is wrong or missing, tell us through the Contact page.</li>
         <li>When you build a resume, the career text you provide is sent to our AI provider (Anthropic) to write it. Please don’t enter ID numbers, bank details, or other people’s private information.</li>
         <li>If you delete your account, we delete your saved information straight away. Our hosting provider does not keep backup copies of your information.</li>
       </ul>
@@ -149,29 +149,189 @@
 
       <div class="dash-panel">
       <div class="dashboard-hero" id="dashboard-top">
-        <h1><span class="hero-h1-line1">Your Career,</span> <span class="hero-h1-line2">in One Place.</span></h1>
+        <h1><span class="hero-h1-line1">Your Career,</span> <span class="hero-h1-line2">All in One Place.</span></h1>
         <p>See Your Value. Build Your Tomorrow.</p>
         <div class="dashboard-hero-actions">
-          <button type="button" id="upload-resume-btn" class="btn-primary">Upload my resume</button>
-          <button type="button" id="general-resume-hero-btn" class="btn-secondary">Build a general resume</button>
+          <button type="button" id="upload-resume-btn" class="btn-gold">Manage Your Experience</button>
         </div>
         <img class="dh-mascot" src="../mascot-welcome.png" alt="" width="245" height="291" />
       </div>
-      <a class="privacy-mark" href="#privacy-note">* Privacy: see the note at the bottom of this page</a>
+      <section class="card" id="career-profile-editor" hidden style="margin-top:1rem;">
+      <div class="editor-head">
+        <h2>Add to My Career Profile</h2>
+        <div class="editor-head-actions">
+          <button type="button" id="editor-save-btn" class="btn-primary">Save</button>
+          <button type="button" id="editor-cancel-btn" class="btn-secondary">Cancel</button>
+        </div>
+      </div>
 
-      <section class="next-step" id="next-step" aria-labelledby="next-step-title" hidden>
-        <p class="next-step-eyebrow">Your next step</p>
-        <div class="next-step-body">
-          <div class="next-step-copy">
-            <h2 id="next-step-title"></h2>
-            <p id="next-step-text"></p>
+      <div class="editor-modes" style="display:flex; gap:0.75rem; margin-bottom:1.5rem;">
+        <button type="button" id="mode-manual-btn" class="btn-gold">Enter Manually</button>
+        <button type="button" id="mode-resume-btn" class="btn-secondary">Upload My Resume</button>
+      </div>
+
+      <div id="manual-entry-section">
+        <h3>Add a role</h3>
+        <form id="experience-form">
+          <label class="field"><span>Title</span><input type="text" id="exp-title" required /></label>
+          <label class="field"><span>Organization</span><input type="text" id="exp-organization" required /></label>
+          <label class="field"><span>Location (optional)</span><input type="text" id="exp-location" /></label>
+          <div class="field-row">
+            <label class="field"><span>Start date (optional)</span><input type="text" id="exp-start" placeholder="e.g. 07/21" /></label>
+            <label class="field"><span>End date (optional)</span><input type="text" id="exp-end" placeholder="e.g. Present" /></label>
           </div>
-          <div class="next-step-actions">
-            <button type="button" id="next-step-btn" class="next-step-btn"></button>
-            <button type="button" id="next-step-secondary-btn" class="next-step-btn next-step-btn-secondary" hidden></button>
+          <label class="field"><span>Description (optional)</span><textarea id="exp-description" rows="4"></textarea></label>
+          <button type="submit" id="exp-submit-btn">Add role</button>
+        </form>
+        <div id="exp-error" class="error" role="alert" hidden></div>
+
+        <h3>Add education</h3>
+        <form id="education-form">
+          <label class="field"><span>Institution</span><input type="text" id="edu-institution" required /></label>
+          <label class="field"><span>Degree (optional)</span><input type="text" id="edu-degree" /></label>
+          <label class="field"><span>Field of study (optional)</span><input type="text" id="edu-field" /></label>
+          <label class="field"><span>Graduation date (optional)</span><input type="text" id="edu-graduation" placeholder="e.g. 05/19" /></label>
+          <button type="submit" id="edu-submit-btn">Add education</button>
+        </form>
+        <div id="edu-error" class="error" role="alert" hidden></div>
+
+        <h3>Add a certification</h3>
+        <form id="certification-form">
+          <label class="field"><span>Certification name</span><input type="text" id="cert-name" required /></label>
+          <label class="field"><span>Issuer (optional)</span><input type="text" id="cert-issuer" /></label>
+          <label class="field"><span>Date (optional)</span><input type="text" id="cert-date" placeholder="e.g. 03/22" /></label>
+          <button type="submit" id="cert-submit-btn">Add certification</button>
+        </form>
+        <div id="cert-error" class="error" role="alert" hidden></div>
+
+        <h3>Add a skill</h3>
+        <form id="skill-form">
+          <label class="field"><span>Skill (a short keyword, 1-4 words)</span><input type="text" id="skill-name" placeholder="e.g. Consultative Selling" required /></label>
+          <label class="field"><span>How it was used (optional sentence, kept as reference and never printed on your resume)</span><textarea id="skill-source-text" rows="2"></textarea></label>
+          <label class="field">
+            <span>Which role does this belong to? (optional)</span>
+            <select id="skill-experience-id"><option value="">Not tied to one specific role</option></select>
+          </label>
+          <button type="submit" id="skill-submit-btn">Add skill</button>
+        </form>
+        <div id="skill-error" class="error" role="alert" hidden></div>
+      </div>
+
+      <div id="resume-entry-section" hidden>
+        <div id="resume-draft-prompt" hidden>
+          <p>You have an unfinished resume review from <strong id="draft-updated-at"></strong>.</p>
+          <button type="button" id="resume-draft-continue-btn">Continue where I left off</button>
+          <button type="button" id="resume-draft-discard-btn" class="btn-secondary">Start over</button>
+        </div>
+
+        <div id="resume-upload-state" hidden>
+          <p id="resume-expired-notice" class="hint" role="status"></p>
+          <h3 id="resume-upload-heading">Upload Your Resume</h3>
+          <p class="hint">We’ll review each role to uncover missing experience. Nothing is added to your profile without your confirmation.</p>
+          <form id="resume-upload-form">
+            <label class="field">
+              <span>Resume or LinkedIn profile file (.docx, .pdf or .txt)</span>
+              <input type="file" id="resume-file" accept=".docx,.pdf,.txt" />
+            </label>
+            <label class="field">
+              <span>Or paste the text instead (for example your LinkedIn profile)</span>
+              <textarea id="resume-paste-text" rows="5" placeholder="Paste your profile or resume text here..."></textarea>
+            </label>
+            <div class="hint" id="resume-linkedin-tip">
+              <p><strong>Using LinkedIn?</strong></p>
+              <ol>
+                <li>On your profile, select <strong>More</strong> → <strong>Save to PDF</strong>.</li>
+                <li>Upload PDF or Copy and Paste Profile Text.</li>
+                <li>Confirm Career Profile. Only New Details Added.</li>
+              </ol>
+            </div>
+            <button type="submit" id="resume-upload-btn" class="btn-green">Analyze my resume</button>
+          </form>
+          <div id="resume-upload-error" class="error" role="alert" hidden></div>
+        </div>
+
+        <div id="resume-loading-state" class="processing-card" hidden aria-live="polite">
+          <div class="processing-visual" aria-hidden="true">
+            <span class="processing-icon">
+              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
+                <path d="M8 8h8M8 12h8M8 16h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <span class="processing-dots">
+              <span class="processing-dot"></span>
+              <span class="processing-dot"></span>
+              <span class="processing-dot"></span>
+            </span>
+            <span class="processing-icon processing-icon-done">
+              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
+                <path d="M8 8h8M8 12h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
+                <circle cx="17" cy="17" r="5" fill="#E2A126"/>
+                <path d="M14.8 17l1.4 1.4 2.6-2.8" stroke="#101318" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          </div>
+          <p class="processing-status"></p>
+          <p class="hint processing-wait-copy">This usually takes about 30–60 seconds. Please keep this page open.</p>
+        </div>
+
+        <div id="resume-questions-state" hidden>
+          <p id="resume-analysis-summary"></p>
+          <div id="resume-questions-list"></div>
+          <div id="resume-questions-error" class="error" role="alert" hidden></div>
+          <button type="button" id="resume-questions-submit-btn">Continue</button>
+          <button type="button" id="resume-questions-finish-btn" class="btn-secondary">I’m done answering questions</button>
+        </div>
+
+        <div id="resume-review-state" hidden>
+          <h3>Review your roles</h3>
+          <p class="hint">Edit anything that’s not quite right before saving.</p>
+          <p class="import-match-note" id="resume-match-note" hidden></p>
+          <div id="resume-roles-list"></div>
+
+          <div id="resume-education-block" hidden>
+            <h3>Education</h3>
+            <div id="resume-education-list"></div>
+          </div>
+
+          <div id="resume-certifications-block" hidden>
+            <h3>Certifications</h3>
+            <div id="resume-certifications-list"></div>
+          </div>
+
+          <div id="resume-skills-block" hidden>
+            <h3>Skills found</h3>
+            <p class="hint" id="resume-skills-note"></p>
+            <ul id="resume-skills-list" class="skill-pick-list"></ul>
+          </div>
+
+          <div id="resume-facts-block">
+            <h3>Things you confirmed</h3>
+            <p class="hint">Choose which role each one belongs to, or remove it.</p>
+            <div id="resume-facts-list"></div>
+          </div>
+
+          <button type="button" id="resume-save-btn">Save to my Career Profile</button>
+          <div id="resume-save-error" class="error" role="alert" hidden></div>
+        </div>
+
+        <div id="resume-save-summary" hidden>
+          <h3>Your Career Profile is ready to use</h3>
+          <p id="resume-save-summary-text"></p>
+          <p class="hint">You can keep building this any time — there’s no finish line, just more evidence to add as you think of it.</p>
+          <div style="display:flex; flex-wrap:wrap; gap:0.75rem;">
+            <a href="../tool.html?mode=analyze" class="btn-secondary">Match a job (Right Fit)</a>
+            <button type="button" id="general-resume-hero-btn-2" class="btn-secondary">Build a general resume</button>
+            <a href="../spotlight.html" class="btn-secondary">Refine My LinkedIn</a>
+            <button type="button" id="resume-save-continue-btn">Continue building my profile</button>
           </div>
         </div>
+      </div>
+
       </section>
+      <a class="privacy-mark" href="#privacy-note">Privacy</a>
+
 
       <section class="cp-status" id="career-profile-status" aria-label="Career Profile">
         <div class="cp-row">
@@ -180,37 +340,58 @@
             <div class="cp-id-text">
               <strong id="cp-name">Your name</strong>
               <span id="cp-contact">Add your contact line</span>
+              <span class="cp-links" id="cp-links" hidden></span>
             </div>
           </div>
+          <p class="cp-evidence" id="cp-evidence" hidden></p>
+          <button type="button" id="edit-profile-btn" class="btn-primary cp-edit" aria-expanded="false" aria-controls="profile-basics-form">Edit Your Profile</button>
           <div class="mc-progress" id="career-progress">
             <img class="mc-progress-mascot" src="../mascot-icon.png" alt="" width="56" height="56" />
             <div class="mc-progress-body">
-              <p class="mc-progress-title" id="career-progress-title">Career foundation</p>
+              <p class="mc-progress-title" id="career-progress-title">Career Foundation</p>
               <p class="mc-progress-sub" id="career-progress-sub"></p>
-              <div class="mc-progress-bar" id="career-progress-bar" role="img" aria-label="Career foundation progress">
+              <div class="mc-progress-bar" id="career-progress-bar" role="img" aria-label="Career Foundation progress">
                 <span data-step="header"></span><span data-step="roles"></span><span data-step="education"></span><span data-step="certifications"></span><span data-step="skills"></span><span data-step="languages"></span>
               </div>
             </div>
           </div>
-          <p class="cp-evidence" id="cp-evidence"></p>
-          <button type="button" id="edit-profile-btn" class="btn-secondary cp-edit" aria-expanded="false" aria-controls="profile-basics-form">Edit profile</button>
         </div>
-
         <form id="profile-basics-form" class="mc-identity" autocomplete="off" hidden>
           <div class="mc-identity-text">
-            <h3>Your resume header</h3>
-            <p class="hint">Saved once, then filled in for you whenever you build a resume.</p>
+            <h3>Your Resume Header, Saved Once</h3>
           </div>
-          <div class="mc-identity-fields">
+          <div class="mc-identity-section mc-identity-name">
             <label class="field"><span>Your name</span><input type="text" id="profile-display-name" maxlength="200" placeholder="As it should appear on a resume" /></label>
-            <label class="field"><span>Contact line</span><input type="text" id="profile-contact-line" maxlength="400" placeholder="City, ST | Phone | Email | LinkedIn" /></label>
-            <label class="field"><span>Preferred resume layout</span>
+          </div>
+          <div class="mc-identity-section mc-identity-contact">
+            <label class="field"><span>City</span><input type="text" id="profile-city" maxlength="100" placeholder="City, ST" /></label>
+            <label class="field"><span>Phone</span><input type="text" id="profile-phone" maxlength="40" placeholder="Phone number" /></label>
+            <label class="field"><span>Email</span><input type="text" id="profile-email" maxlength="200" placeholder="Email address" /></label>
+          </div>
+          <div class="mc-identity-section mc-identity-links">
+            <div class="field profile-links-field" id="profile-links-field">
+              <span class="profile-links-label">Links: LinkedIn, GitHub, Your Website</span>
+              <div id="profile-links-list"></div>
+              <p class="profile-link-more" id="profile-links-more">More Links</p>
+              <button type="button" id="profile-link-add-btn" class="btn-green">Add a link</button>
+              <p class="hint" id="profile-links-hint">Shown Resume Header. Only Add Your Links.</p>
+            </div>
+          </div>
+          <div class="mc-identity-section mc-identity-layout">
+            <label class="field"><span>Preferred Resume Layout</span>
               <select id="profile-resume-layout" data-resume-layout>
                 <option value="classic">Classic: centered, shaded headings</option>
                 <option value="modern">Modern: clean, left-aligned, navy accents</option>
                 <option value="traditional">Traditional: serif, conservative</option>
               </select>
             </label>
+            <figure class="layout-preview">
+              <button type="button" class="layout-preview-page" id="profile-layout-preview" data-layout="classic" aria-label="Enlarge the Classic resume preview"></button>
+            </figure>
+            <dialog class="layout-preview-dialog" id="profile-layout-dialog" aria-label="Resume layout preview">
+              <div class="layout-preview-large" id="profile-layout-large" data-layout="classic" role="img" aria-label="Preview of the Classic resume"></div>
+              <button type="button" class="layout-preview-close" id="profile-layout-close">Close</button>
+            </dialog>
           </div>
           <div class="mc-identity-actions">
             <button type="submit" id="profile-basics-save-btn">Save</button>
@@ -221,373 +402,9 @@
       </section>
 
       <div class="dashboard-grid">
-        <div class="card span-2 job-card">
-          <div class="dashboard-card-header"><h2 id="job-card-heading" tabindex="-1">Discover Your Fit</h2></div>
-          <p id="job-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
-
-          <div id="job-target-empty">
-            <p class="hint" id="job-skipped-note" hidden></p>
-            <button type="button" id="job-target-add-btn">+ Add a job</button>
-            <button type="button" id="job-resume-last-btn" class="btn-secondary" hidden></button>
-          </div>
-
-          <div id="job-input-state" hidden>
-            <p id="job-opportunity-context" class="hint" hidden></p>
-            <form id="job-compare-form">
-              <label class="field">
-                <span>Paste the job description</span>
-                <textarea id="job-description-input" rows="10" required></textarea>
-              </label>
-              <button type="submit" id="job-compare-btn" class="btn-green">Compare to my Career Profile</button>
-              <button type="button" id="job-cancel-btn" class="btn-secondary">Cancel</button>
-            </form>
-            <div id="job-compare-error" class="error" role="alert" hidden></div>
-          </div>
-
-          <div id="job-loading-state" class="processing-card" tabindex="-1" hidden aria-live="polite">
-            <div class="processing-visual" aria-hidden="true">
-              <span class="processing-icon">
-                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
-                  <path d="M8 8h8M8 12h8M8 16h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
-                </svg>
-              </span>
-              <span class="processing-dots">
-                <span class="processing-dot"></span>
-                <span class="processing-dot"></span>
-                <span class="processing-dot"></span>
-              </span>
-              <span class="processing-icon processing-icon-done">
-                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
-                  <path d="M8 8h8M8 12h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
-                  <circle cx="17" cy="17" r="5" fill="#E2A126"/>
-                  <path d="M14.8 17l1.4 1.4 2.6-2.8" stroke="#101318" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </span>
-            </div>
-            <p class="processing-status"></p>
-            <p class="hint processing-wait-copy">This usually takes about 30–60 seconds. Please keep this page open.</p>
-          </div>
-
-          <div id="job-match-state" hidden>
-            <div id="job-fit-block" class="match-grade" hidden>
-              <div class="match-grade-letter" id="job-fit-letter"></div>
-              <div class="match-grade-text">
-                <strong id="job-fit-title"></strong>
-                <p id="job-fit-verdict"></p>
-                <p class="hint">Job Fit: how much of what this posting asks for your profile already shows (required items count the most). It’s about whether to apply, not a score to chase. Other tools score differently.</p>
-              </div>
-            </div>
-            <div id="job-fit-close-block" hidden>
-              <h4>What would close the gaps</h4>
-              <ul id="job-fit-close-list"></ul>
-            </div>
-            <p><strong>Match: </strong><span id="job-match-level"></span></p>
-            <p id="job-match-rationale"></p>
-            <div id="job-strengths-block">
-              <h4>Strengths</h4>
-              <ul id="job-strengths-list"></ul>
-            </div>
-            <div id="job-gaps-block">
-              <h4>Worth exploring</h4>
-              <ul id="job-gaps-list"></ul>
-            </div>
-            <button type="button" id="job-start-interview-btn" class="btn-green">Explore these with me</button>
-            <button type="button" id="job-skip-interview-btn" class="btn-secondary">Skip to building my resume</button>
-            <button type="button" id="job-match-new-btn" class="btn-secondary">Compare a different job</button>
-            <button type="button" id="job-skip-job-btn" class="btn-secondary">Skip this job</button>
-            <p class="hint">Not worth pursuing? Skip it and we’ll keep it under Skipped jobs lower on this page, in case you change your mind.</p>
-            <div id="job-skip-error" class="error" role="alert" hidden></div>
-          </div>
-
-          <div id="job-questions-state" hidden>
-            <div id="job-questions-list"></div>
-            <div id="job-questions-error" class="error" role="alert" hidden></div>
-            <button type="button" id="job-questions-submit-btn">Continue</button>
-            <button type="button" id="job-questions-finish-btn" class="btn-secondary">I’m done answering questions</button>
-          </div>
-
-          <div id="job-build-form-state" hidden>
-            <p class="hint" id="job-fit-after" hidden></p>
-            <div id="job-facts-review" hidden>
-              <h4>How your answers will read</h4>
-              <p class="hint">These sentences come from what you told us. The more specific, the stronger: "Cashier at 7-Eleven" says little, while "Balanced an open cash drawer for 5 years" shows what you did. Add what you did, how much or how often, for how long, and for whom. Only write what is true, and remove any that are not right.</p>
-              <ul id="job-facts-list" class="facts-review-list"></ul>
-            </div>
-            <h4>A couple details for the resume header</h4>
-            <label class="field"><span>Your name</span><input type="text" id="job-build-name" required /></label>
-            <label class="field"><span>Contact line</span><input type="text" id="job-build-contact" placeholder="City, ST | Phone | Email | LinkedIn" required /></label>
-            <label class="field resume-layout-field">
-              <span>Resume layout</span>
-              <select id="job-build-layout" data-resume-layout>
-                <option value="classic">Classic: centered, shaded headings</option>
-                <option value="modern">Modern: clean, left-aligned, navy accents</option>
-                <option value="traditional">Traditional: serif, conservative</option>
-              </select>
-            </label>
-            <button type="button" class="btn-secondary resume-layout-default" data-layout-default="job-build-layout" data-layout-msg="job-build-layout-msg">Make this my default</button>
-            <span class="hint resume-layout-msg" id="job-build-layout-msg" role="status" hidden></span>
-            <button type="button" id="job-build-btn" class="btn-crimson">Build my resume</button>
-            <button type="button" id="job-keyword-check-btn" class="btn-gold">Check the posting’s keywords first (optional)</button>
-            <p class="hint" id="job-keyword-saved-note" hidden></p>
-            <label class="field">
-              <span>Add a term for this resume</span>
-              <input type="text" id="job-extra-term-input" placeholder="e.g. Sales process" maxlength="60" autocomplete="off" />
-            </label>
-            <p class="hint">Only add something that is true for you. It will be printed on this resume if the job calls for it.</p>
-            <button type="button" id="job-extra-term-resume-btn" class="btn-secondary">Use on this resume only</button>
-            <button type="button" id="job-extra-term-skill-btn" class="btn-secondary">Save to my skills</button>
-            <div id="job-build-error" class="error" role="alert" hidden></div>
-          </div>
-
-          <div id="job-keywords-state" hidden>
-            <h4>The posting’s keywords compared with your profile</h4>
-            <p class="hint" id="job-keywords-intro"></p>
-            <ul id="job-keywords-tiles" class="evidence-tiles" aria-label="Summary of the keywords"></ul>
-            <div class="evidence-legend" aria-label="What the labels mean">
-              <span class="evidence-chip evidence-chip-backed"><span aria-hidden="true">✓</span> Backed</span>
-              <span class="evidence-chip evidence-chip-other"><span aria-hidden="true">≈</span> Other words</span>
-              <span class="evidence-chip evidence-chip-question"><span aria-hidden="true">?</span> One question</span>
-              <span class="evidence-chip evidence-chip-none"><span aria-hidden="true">–</span> Not evidenced</span>
-            </div>
-            <details id="job-keywords-covered" class="keyword-covered" hidden>
-              <summary id="job-keywords-covered-summary"></summary>
-              <p class="hint" id="job-keywords-covered-note">These need no answer. “Your profile shows” is the evidence we found; we use the posting’s wording only where your profile says the same thing.</p>
-              <ul id="job-keywords-covered-list"></ul>
-            </details>
-            <div id="job-keywords-list"></div>
-            <div id="job-keywords-error" class="error" role="alert" hidden></div>
-            <button type="button" id="job-keywords-apply-btn">Save my choices</button>
-            <button type="button" id="job-keywords-back-btn" class="btn-secondary">Back without saving</button>
-          </div>
-
-          <div id="job-build-loading-state" class="processing-card" tabindex="-1" hidden aria-live="polite">
-            <div class="processing-visual" aria-hidden="true">
-              <span class="processing-icon">
-                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
-                  <path d="M8 8h8M8 12h8M8 16h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
-                </svg>
-              </span>
-              <span class="processing-dots">
-                <span class="processing-dot"></span>
-                <span class="processing-dot"></span>
-                <span class="processing-dot"></span>
-              </span>
-              <span class="processing-icon processing-icon-done">
-                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
-                  <path d="M8 8h8M8 12h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
-                  <circle cx="17" cy="17" r="5" fill="#E2A126"/>
-                  <path d="M14.8 17l1.4 1.4 2.6-2.8" stroke="#101318" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </span>
-            </div>
-            <p class="processing-status"></p>
-            <p class="hint processing-wait-copy">This does a few careful checks, so it usually takes about 1–2 minutes. Please keep this page open.</p>
-          </div>
-
-          <div id="job-build-done-state" hidden>
-            <p class="success">Your tailored resume is ready.</p>
-            <div id="job-opportunity-approval" class="job-opportunity-approval" hidden>
-              <p class="hint">Approve this version for your saved job. The approval is for this version only; if the resume changes later, approve it again.</p>
-              <button type="button" id="job-opportunity-approve-btn" class="btn-secondary">Approve this resume for this saved job</button>
-              <p id="job-opportunity-approval-status" class="hint" role="status"></p>
-            </div>
-            <div id="job-truth-notice" class="hint" role="status" hidden>
-              <p id="job-truth-message" hidden></p>
-              <p id="job-truth-held-message" hidden></p>
-              <p id="job-truth-restored-message" hidden></p>
-              <ul id="job-truth-held" hidden></ul>
-              <p id="job-truth-provenance-message" hidden></p>
-              <ul id="job-truth-provenance" hidden></ul>
-            </div>
-            <label class="field resume-layout-field">
-              <span>Resume layout</span>
-              <select id="job-resume-template" data-resume-layout>
-                <option value="classic">Classic: centered, shaded headings</option>
-                <option value="modern">Modern: clean, left-aligned, navy accents</option>
-                <option value="traditional">Traditional: serif, conservative</option>
-              </select>
-            </label>
-            <button type="button" class="btn-secondary resume-layout-default" data-layout-default="job-resume-template" data-layout-msg="job-layout-msg">Make this my default</button>
-            <span class="hint resume-layout-msg" id="job-layout-msg" role="status" hidden></span>
-            <button type="button" id="job-download-btn">Download resume (.docx)</button>
-            <p class="error resume-download-msg" id="job-download-msg" role="alert" hidden></p>
-            <button type="button" id="job-start-over-btn" class="btn-secondary">Compare another job</button>
-
-            <div id="job-applied-block" class="applied-block">
-              <button type="button" id="job-applied-btn" class="btn-gold">I applied for this job: add it to my tracker</button>
-              <div id="job-applied-form" hidden>
-                <label class="field"><span>Job title</span><input type="text" id="job-applied-title" /></label>
-                <label class="field"><span>Company</span><input type="text" id="job-applied-company" /></label>
-                <label class="field"><span>Date applied</span><input type="date" id="job-applied-date" /></label>
-                <button type="button" id="job-applied-save-btn">Add to my tracker</button>
-                <button type="button" id="job-applied-cancel-btn" class="btn-secondary">Cancel</button>
-              </div>
-              <p class="hint" id="job-applied-msg" tabindex="-1" hidden></p>
-            </div>
-
-            <div id="job-match-grade-block" class="match-grade" hidden>
-              <div class="match-grade-letter" id="job-match-grade-letter"></div>
-              <div class="match-grade-text">
-                <strong id="job-match-grade-title"></strong>
-                <p id="job-match-grade-explain"></p>
-                <p id="job-ats-line" hidden></p>
-                <p class="hint" id="job-match-grade-note"></p>
-              </div>
-            </div>
-
-            <div id="job-term-report-block" hidden>
-              <h4>Still worth addressing</h4>
-              <p class="hint" id="job-term-summary"></p>
-              <ul id="job-term-tiles" class="evidence-tiles" aria-label="Summary of the posting’s keywords"></ul>
-              <div class="evidence-legend" aria-label="What the labels mean">
-                <span class="evidence-chip evidence-chip-backed"><span aria-hidden="true">✓</span> Backed</span>
-                <span class="evidence-chip evidence-chip-other"><span aria-hidden="true">≈</span> Other words</span>
-                <span class="evidence-chip evidence-chip-profile"><span aria-hidden="true">＋</span> In your profile</span>
-                <span class="evidence-chip evidence-chip-question"><span aria-hidden="true">?</span> One question</span>
-                <span class="evidence-chip evidence-chip-none"><span aria-hidden="true">–</span> Not evidenced</span>
-              </div>
-              <ul id="job-term-missing-list"></ul>
-              <details id="job-term-included-details" class="term-chips-box" open hidden>
-                <summary>Terms from the posting that are on your resume</summary>
-                <ul id="job-term-included-list" class="term-chips"></ul>
-              </details>
-            </div>
-
-            <div id="job-suggestions-block" class="suggestions" hidden>
-              <h4 id="job-suggestions-heading">Add wording from your own experience</h4>
-              <p class="hint">These are sentences you already wrote about your roles. Edit the wording, check the before and after, then add it to this resume only. Nothing is added until you choose it, your saved roles and skills are not changed, and you can undo it.</p>
-              <div id="job-suggestions-list"></div>
-              <p id="job-suggestions-status" class="hint" role="status" aria-live="polite"></p>
-              <button type="button" id="job-suggestions-undo-btn" class="btn-secondary" hidden>Undo the added wording</button>
-            </div>
-
-            <div id="job-role-selection-block" hidden>
-              <h4>How I chose what to include</h4>
-              <p class="hint">The most recent roles that matter for this job keep their strongest bullets. Older or less relevant roles are left off to keep the resume short; your summary can still reflect your full years of experience. Left off something you want? Tell me and I’ll adjust.</p>
-              <ul id="job-role-selection-list"></ul>
-            </div>
-          </div>
-        </div>
-
-        <div class="card span-2 opportunities-card" id="opportunities-card" hidden>
-          <div class="dashboard-card-header"><h2 id="opportunities-heading" tabindex="-1">My Opportunities</h2></div>
-          <p class="hint">Job links you save yourself. Creating Tomorrow does not fetch, scrape or endorse them.</p>
-          <p id="opportunities-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
-          <button type="button" id="opportunities-add-toggle" class="btn-secondary">+ Save a job link</button>
-          <form id="opportunity-form" hidden>
-            <label class="field"><span>Job title</span><input id="opportunity-title" type="text" maxlength="200" required></label>
-            <label class="field"><span>Employer</span><input id="opportunity-employer" type="text" maxlength="200"></label>
-            <label class="field"><span>Job link (https only)</span><input id="opportunity-url" type="url" maxlength="2000" required></label>
-            <label class="field"><span>Location</span><input id="opportunity-location" type="text" maxlength="300"></label>
-            <label class="field"><span>Work arrangement</span>
-              <select id="opportunity-arrangement">
-                <option value="">Not stated</option>
-                <option value="remote">Remote</option>
-                <option value="hybrid">Hybrid</option>
-                <option value="on_site">On-site</option>
-              </select>
-            </label>
-            <label class="field"><span>Guaranteed base pay: minimum (optional)</span><input id="opportunity-base-min" type="number" inputmode="numeric" step="1" min="0" max="10000000"></label>
-            <label class="field"><span>Guaranteed base pay: maximum (optional)</span><input id="opportunity-base-max" type="number" inputmode="numeric" step="1" min="0" max="10000000"></label>
-            <label class="field"><span>Base pay period</span>
-              <select id="opportunity-base-period">
-                <option value="">Not stated</option>
-                <option value="annual">Per year</option>
-                <option value="hourly">Per hour</option>
-              </select>
-            </label>
-            <label class="field"><span>Other pay (not base), in your words</span><input id="opportunity-pay-note" type="text" maxlength="300"></label>
-            <label class="field"><span>Notes</span><textarea id="opportunity-notes" rows="3" maxlength="2000"></textarea></label>
-            <p class="hint opportunity-safety">Creating Tomorrow does not endorse employers or guarantee the authenticity of listings. Verify opportunities through the employer’s official website before sharing sensitive information. Never pay to apply for a job or receive a job offer.</p>
-            <button type="submit" id="opportunity-save-btn">Save this link</button>
-            <button type="button" id="opportunity-cancel-btn" class="btn-secondary">Cancel</button>
-          </form>
-          <p id="opportunity-count" class="hint" aria-live="polite"></p>
-          <div class="opportunity-list-tools">
-            <button type="button" id="opportunity-show-dismissed" class="btn-secondary" aria-controls="opportunity-list">Show dismissed links</button>
-            <button type="button" id="opportunity-clear-dismissed" class="btn-secondary">Remove all dismissed links</button>
-          </div>
-          <ul id="opportunity-list" class="opportunity-list"></ul>
-          <p id="opportunity-empty" class="hint" hidden>No saved links yet.</p>
-        </div>
-
-        <div class="card span-2 resume-card" id="general-resume-card">
-          <div class="dashboard-card-header"><h2 id="general-resume-heading" tabindex="-1">Showcase your experience</h2></div>
-          <p id="general-resume-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
-
-          <div id="general-resume-empty">
-            <button type="button" id="general-resume-start-btn" class="btn-secondary">Build a general resume</button>
-          </div>
-
-          <div id="general-resume-form" hidden>
-            <label class="field"><span>Your name</span><input type="text" id="general-resume-name" required /></label>
-            <label class="field"><span>Contact line</span><input type="text" id="general-resume-contact" placeholder="City, ST | Phone | Email | LinkedIn" required /></label>
-            <label class="field resume-layout-field">
-              <span>Resume layout</span>
-              <select id="general-build-layout" data-resume-layout>
-                <option value="classic">Classic: centered, shaded headings</option>
-                <option value="modern">Modern: clean, left-aligned, navy accents</option>
-                <option value="traditional">Traditional: serif, conservative</option>
-              </select>
-            </label>
-            <button type="button" class="btn-secondary resume-layout-default" data-layout-default="general-build-layout" data-layout-msg="general-build-layout-msg">Make this my default</button>
-            <span class="hint resume-layout-msg" id="general-build-layout-msg" role="status" hidden></span>
-            <button type="button" id="general-resume-build-btn" class="btn-crimson">Build my resume</button>
-            <button type="button" id="general-resume-cancel-btn" class="btn-secondary">Cancel</button>
-            <div id="general-resume-error" class="error" role="alert" hidden></div>
-          </div>
-
-          <div id="general-resume-loading" class="processing-card" tabindex="-1" hidden aria-live="polite">
-            <div class="processing-visual" aria-hidden="true">
-              <span class="processing-icon">
-                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
-                  <path d="M8 8h8M8 12h8M8 16h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
-                </svg>
-              </span>
-              <span class="processing-dots">
-                <span class="processing-dot"></span>
-                <span class="processing-dot"></span>
-                <span class="processing-dot"></span>
-              </span>
-              <span class="processing-icon processing-icon-done">
-                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
-                  <path d="M8 8h8M8 12h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
-                  <circle cx="17" cy="17" r="5" fill="#E2A126"/>
-                  <path d="M14.8 17l1.4 1.4 2.6-2.8" stroke="#101318" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </span>
-            </div>
-            <p class="processing-status"></p>
-            <p class="hint processing-wait-copy">This usually takes about 30–60 seconds. Please keep this page open.</p>
-          </div>
-
-          <div id="general-resume-done" hidden>
-            <p class="success">Your general resume is ready.</p>
-            <label class="field resume-layout-field">
-              <span>Resume layout</span>
-              <select id="general-resume-template" data-resume-layout>
-                <option value="classic">Classic: centered, shaded headings</option>
-                <option value="modern">Modern: clean, left-aligned, navy accents</option>
-                <option value="traditional">Traditional: serif, conservative</option>
-              </select>
-            </label>
-            <button type="button" class="btn-secondary resume-layout-default" data-layout-default="general-resume-template" data-layout-msg="general-layout-msg">Make this my default</button>
-            <span class="hint resume-layout-msg" id="general-layout-msg" role="status" hidden></span>
-            <button type="button" id="general-resume-download-btn">Download resume (.docx)</button>
-            <p class="error resume-download-msg" id="general-download-msg" role="alert" hidden></p>
-            <button type="button" id="general-resume-again-btn" class="btn-secondary">Build again</button>
-          </div>
-        </div>
-
         <div class="card span-2 snapshot-card profile-card">
           <div class="dashboard-card-header">
-            <h2>My Career</h2>
+            <h2>My Career Profile</h2>
           </div>
 
           <div class="stat-row" id="career-stat-row"></div>
@@ -595,6 +412,20 @@
           <div id="snapshot-panels">
             <section class="snapshot-panel" id="panel-roles" hidden>
         <h3>Experience</h3>
+        <form id="role-add-form" class="inline-add-form">
+          <div class="field-row">
+            <label class="field"><span>Title</span><input type="text" id="role-add-title" autocomplete="off" required /></label>
+            <label class="field"><span>Organization</span><input type="text" id="role-add-organization" autocomplete="off" required /></label>
+          </div>
+          <label class="field"><span>Location (optional)</span><input type="text" id="role-add-location" autocomplete="off" /></label>
+          <div class="field-row">
+            <label class="field"><span>Start date (optional)</span><input type="text" id="role-add-start" placeholder="e.g. 07/21" autocomplete="off" /></label>
+            <label class="field"><span>End date (optional)</span><input type="text" id="role-add-end" placeholder="e.g. Present" autocomplete="off" /></label>
+          </div>
+          <label class="field"><span>Description (optional)</span><textarea id="role-add-description" rows="3"></textarea></label>
+          <button type="submit" id="role-add-submit">Add role</button>
+          <div id="role-add-error" class="error" role="alert" hidden></div>
+        </form>
         <div style="display:flex; gap:0.75rem; margin-bottom:1rem;">
           <button type="button" id="sort-newest-btn" class="btn-secondary">Newest first</button>
           <button type="button" id="sort-oldest-btn" class="btn-secondary">Oldest first</button>
@@ -604,14 +435,56 @@
 
             <section class="snapshot-panel" id="panel-education" hidden>
         <h3>Education</h3>
+        <form id="education-add-form" class="inline-add-form">
+          <div class="field-row">
+            <label class="field"><span>Institution</span><input type="text" id="education-add-institution" autocomplete="off" required /></label>
+            <label class="field"><span>Degree (optional)</span><input type="text" id="education-add-degree" autocomplete="off" /></label>
+          </div>
+          <div class="field-row">
+            <label class="field"><span>Field of study (optional)</span><input type="text" id="education-add-field" autocomplete="off" /></label>
+            <label class="field"><span>Graduation date (optional)</span><input type="text" id="education-add-graduation" placeholder="e.g. 05/19" autocomplete="off" /></label>
+          </div>
+          <button type="submit" id="education-add-submit">Add education</button>
+          <div id="education-add-error" class="error" role="alert" hidden></div>
+        </form>
         <div id="education-detail-list"></div>
             </section>
 
             <section class="snapshot-panel" id="panel-certifications" hidden>
         <h3>Certifications</h3>
+        <form id="certification-add-form" class="inline-add-form">
+          <div class="field-row">
+            <label class="field"><span>Certification name</span><input type="text" id="certification-add-name" autocomplete="off" required /></label>
+            <label class="field"><span>Issuer (optional)</span><input type="text" id="certification-add-issuer" autocomplete="off" /></label>
+          </div>
+          <label class="field"><span>Date (optional)</span><input type="text" id="certification-add-date" placeholder="e.g. 03/22" autocomplete="off" /></label>
+          <button type="submit" id="certification-add-submit">Add certification</button>
+          <div id="certification-add-error" class="error" role="alert" hidden></div>
+        </form>
         <div id="certification-detail-list"></div>
             </section>
 
+
+            <section class="snapshot-panel" id="panel-languages" hidden>
+              <h3>Languages</h3>
+              <p class="hint">Languages you speak, read, or write, and how well. Add only what is true for you.</p>
+              <form id="language-form">
+                <div class="field-row">
+                  <label class="field"><span>Language</span><input type="text" id="language-name" maxlength="60" placeholder="e.g. Spanish" autocomplete="off" required /></label>
+                  <label class="field"><span>Proficiency (optional)</span><input type="text" id="language-proficiency" maxlength="80" list="language-proficiency-options" placeholder="e.g. Professional working proficiency" autocomplete="off" /></label>
+                </div>
+                <datalist id="language-proficiency-options">
+                  <option value="Native or bilingual"></option>
+                  <option value="Full professional proficiency"></option>
+                  <option value="Professional working proficiency"></option>
+                  <option value="Limited working proficiency"></option>
+                  <option value="Elementary proficiency"></option>
+                </datalist>
+                <button type="submit" id="language-submit-btn">Add language</button>
+                <div id="language-error" class="error" role="alert" hidden></div>
+              </form>
+              <div id="language-detail-list"></div>
+            </section>
             <section class="snapshot-panel" id="panel-skills" hidden>
         <h3>Skills</h3>
         <p class="hint">A skill’s name should be a short keyword. The sentence under it is your reference and is never printed on a resume.</p>
@@ -694,48 +567,268 @@
           <div id="skill-scan-save-error" class="error" role="alert" hidden></div>
         </div>
             </section>
-
-            <section class="snapshot-panel" id="panel-languages" hidden>
-              <h3>Languages</h3>
-              <p class="hint">Languages you speak, read, or write, and how well. Add only what is true for you.</p>
-              <form id="language-form">
-                <div class="field-row">
-                  <label class="field"><span>Language</span><input type="text" id="language-name" maxlength="60" placeholder="e.g. Spanish" autocomplete="off" required /></label>
-                  <label class="field"><span>Proficiency (optional)</span><input type="text" id="language-proficiency" maxlength="80" list="language-proficiency-options" placeholder="e.g. Professional working proficiency" autocomplete="off" /></label>
-                </div>
-                <datalist id="language-proficiency-options">
-                  <option value="Native or bilingual"></option>
-                  <option value="Full professional proficiency"></option>
-                  <option value="Professional working proficiency"></option>
-                  <option value="Limited working proficiency"></option>
-                  <option value="Elementary proficiency"></option>
-                </datalist>
-                <button type="submit" id="language-submit-btn">Add language</button>
-                <div id="language-error" class="error" role="alert" hidden></div>
-              </form>
-              <div id="language-detail-list"></div>
-            </section>
           </div>
 
-        <div class="export-row export-menu-wrap">
-          <button type="button" id="export-menu-btn" class="btn-secondary" aria-expanded="false" aria-controls="export-menu">Download my information</button>
-          <div id="export-menu" class="export-menu" role="group" aria-label="Choose a download" hidden>
-            <button type="button" id="export-readable-btn" class="btn-secondary">Download a readable copy (Word)</button>
-            <button type="button" id="export-profile-btn" class="btn-secondary">Download data backup (.json)</button>
-          </div>
         </div>
-        <p class="hint export-hint">Readable Copy: Read, print, or share.</p>
-        <div id="export-profile-error" class="error" role="alert" hidden></div>
-        </div>
-
 
         <div class="card span-2 snapshot-card activity-card">
-          <div class="dashboard-card-header"><h2>See your progress</h2></div>
+          <div class="dashboard-card-header"><h2>My Job Search</h2></div>
           <div class="stat-row" id="activity-stat-row"></div>
 
+          <div class="card span-2 job-card" id="job-card" hidden>
+            <div class="dashboard-card-header"><h2 id="job-card-heading" tabindex="-1">Discover Your Fit</h2><button type="button" id="job-close-btn" class="btn-secondary job-close">Close</button></div>
+            <p id="job-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+
+            <div id="job-target-empty">
+              <p class="hint" id="job-skipped-note" hidden></p>
+              <button type="button" id="job-target-add-btn">+ Add a job</button>
+              <button type="button" id="job-resume-last-btn" class="btn-secondary" hidden></button>
+            </div>
+
+            <div id="job-input-state" hidden>
+              <p id="job-opportunity-context" class="hint" hidden></p>
+              <form id="job-compare-form">
+                <label class="field">
+                  <span>Paste the job description</span>
+                  <textarea id="job-description-input" rows="10" required></textarea>
+                </label>
+                <button type="submit" id="job-compare-btn" class="btn-green">Compare to my Career Profile</button>
+                <button type="button" id="job-cancel-btn" class="btn-secondary">Cancel</button>
+              </form>
+              <div id="job-compare-error" class="error" role="alert" hidden></div>
+            </div>
+
+            <div id="job-loading-state" class="processing-card" tabindex="-1" hidden aria-live="polite">
+              <div class="processing-visual" aria-hidden="true">
+                <span class="processing-icon">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
+                    <path d="M8 8h8M8 12h8M8 16h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <span class="processing-dots">
+                  <span class="processing-dot"></span>
+                  <span class="processing-dot"></span>
+                  <span class="processing-dot"></span>
+                </span>
+                <span class="processing-icon processing-icon-done">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
+                    <path d="M8 8h8M8 12h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
+                    <circle cx="17" cy="17" r="5" fill="#E2A126"/>
+                    <path d="M14.8 17l1.4 1.4 2.6-2.8" stroke="#101318" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </span>
+              </div>
+              <p class="processing-status"></p>
+              <p class="hint processing-wait-copy">This usually takes about 30–60 seconds. Please keep this page open.</p>
+            </div>
+
+            <div id="job-match-state" hidden>
+              <div id="job-fit-block" class="match-grade" hidden>
+                <div class="match-grade-letter" id="job-fit-letter"></div>
+                <div class="match-grade-text">
+                  <strong id="job-fit-title"></strong>
+                  <p id="job-fit-verdict"></p>
+                  <p class="hint">Job Fit: how much of what this posting asks for your profile already shows (required items count the most). It’s about whether to apply, not a score to chase. Other tools score differently.</p>
+                </div>
+              </div>
+              <div id="job-fit-close-block" hidden>
+                <h4>What would close the gaps</h4>
+                <ul id="job-fit-close-list"></ul>
+              </div>
+              <p><strong>Match: </strong><span id="job-match-level"></span></p>
+              <p id="job-match-rationale"></p>
+              <div id="job-strengths-block">
+                <h4>Strengths</h4>
+                <ul id="job-strengths-list"></ul>
+              </div>
+              <div id="job-gaps-block">
+                <h4>Worth exploring</h4>
+                <ul id="job-gaps-list"></ul>
+              </div>
+              <button type="button" id="job-start-interview-btn" class="btn-green">Explore these with me</button>
+              <button type="button" id="job-skip-interview-btn" class="btn-secondary">Skip to building my resume</button>
+              <button type="button" id="job-match-new-btn" class="btn-secondary">Compare a different job</button>
+              <button type="button" id="job-skip-job-btn" class="btn-secondary">Skip this job</button>
+              <p class="hint">Not worth pursuing? Skip it and we’ll keep it under Skipped jobs lower on this page, in case you change your mind.</p>
+              <div id="job-skip-error" class="error" role="alert" hidden></div>
+            </div>
+
+            <div id="job-questions-state" hidden>
+              <div id="job-questions-list"></div>
+              <div id="job-questions-error" class="error" role="alert" hidden></div>
+              <button type="button" id="job-questions-submit-btn">Continue</button>
+              <button type="button" id="job-questions-finish-btn" class="btn-secondary">I’m done answering questions</button>
+            </div>
+
+            <div id="job-build-form-state" hidden>
+              <p class="hint" id="job-fit-after" hidden></p>
+              <div id="job-facts-review" hidden>
+                <h4>How your answers will read</h4>
+                <p class="hint">These sentences come from what you told us. The more specific, the stronger: "Cashier at 7-Eleven" says little, while "Balanced an open cash drawer for 5 years" shows what you did. Add what you did, how much or how often, for how long, and for whom. Only write what is true, and remove any that are not right.</p>
+                <ul id="job-facts-list" class="facts-review-list"></ul>
+              </div>
+              <h4>A couple details for the resume header</h4>
+              <label class="field"><span>Your name</span><input type="text" id="job-build-name" required /></label>
+              <label class="field"><span>Contact line</span><input type="text" id="job-build-contact" placeholder="City, ST | Phone | Email | LinkedIn" required /></label>
+              <label class="field resume-layout-field">
+                <span>Resume layout</span>
+                <select id="job-build-layout" data-resume-layout>
+                  <option value="classic">Classic: centered, shaded headings</option>
+                  <option value="modern">Modern: clean, left-aligned, navy accents</option>
+                  <option value="traditional">Traditional: serif, conservative</option>
+                </select>
+              </label>
+              <button type="button" class="btn-secondary resume-layout-default" data-layout-default="job-build-layout" data-layout-msg="job-build-layout-msg">Make this my default</button>
+              <span class="hint resume-layout-msg" id="job-build-layout-msg" role="status" hidden></span>
+              <button type="button" id="job-build-btn" class="btn-crimson">Build my resume</button>
+              <button type="button" id="job-keyword-check-btn" class="btn-gold">Check the posting’s keywords first (optional)</button>
+              <p class="hint" id="job-keyword-saved-note" hidden></p>
+              <label class="field">
+                <span>Add a term for this resume</span>
+                <input type="text" id="job-extra-term-input" placeholder="e.g. Sales process" maxlength="60" autocomplete="off" />
+              </label>
+              <p class="hint">Only add something that is true for you. It will be printed on this resume if the job calls for it.</p>
+              <button type="button" id="job-extra-term-resume-btn" class="btn-secondary">Use on this resume only</button>
+              <button type="button" id="job-extra-term-skill-btn" class="btn-secondary">Save to my skills</button>
+              <div id="job-build-error" class="error" role="alert" hidden></div>
+            </div>
+
+            <div id="job-keywords-state" hidden>
+              <h4>The posting’s keywords compared with your profile</h4>
+              <p class="hint" id="job-keywords-intro"></p>
+              <ul id="job-keywords-tiles" class="evidence-tiles" aria-label="Summary of the keywords"></ul>
+              <div class="evidence-legend" aria-label="What the labels mean">
+                <span class="evidence-chip evidence-chip-backed"><span aria-hidden="true">✓</span> Backed</span>
+                <span class="evidence-chip evidence-chip-other"><span aria-hidden="true">≈</span> Other words</span>
+                <span class="evidence-chip evidence-chip-question"><span aria-hidden="true">?</span> One question</span>
+                <span class="evidence-chip evidence-chip-none"><span aria-hidden="true">–</span> Not evidenced</span>
+              </div>
+              <details id="job-keywords-covered" class="keyword-covered" hidden>
+                <summary id="job-keywords-covered-summary"></summary>
+                <p class="hint" id="job-keywords-covered-note">These need no answer. “Your profile shows” is the evidence we found; we use the posting’s wording only where your profile says the same thing.</p>
+                <ul id="job-keywords-covered-list"></ul>
+              </details>
+              <div id="job-keywords-list"></div>
+              <div id="job-keywords-error" class="error" role="alert" hidden></div>
+              <button type="button" id="job-keywords-apply-btn">Save my choices</button>
+              <button type="button" id="job-keywords-back-btn" class="btn-secondary">Back without saving</button>
+            </div>
+
+            <div id="job-build-loading-state" class="processing-card" tabindex="-1" hidden aria-live="polite">
+              <div class="processing-visual" aria-hidden="true">
+                <span class="processing-icon">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
+                    <path d="M8 8h8M8 12h8M8 16h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <span class="processing-dots">
+                  <span class="processing-dot"></span>
+                  <span class="processing-dot"></span>
+                  <span class="processing-dot"></span>
+                </span>
+                <span class="processing-icon processing-icon-done">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
+                    <path d="M8 8h8M8 12h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
+                    <circle cx="17" cy="17" r="5" fill="#E2A126"/>
+                    <path d="M14.8 17l1.4 1.4 2.6-2.8" stroke="#101318" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </span>
+              </div>
+              <p class="processing-status"></p>
+              <p class="hint processing-wait-copy">This does a few careful checks, so it usually takes about 1–2 minutes. Please keep this page open.</p>
+            </div>
+
+            <div id="job-build-done-state" hidden>
+              <p class="success">Your tailored resume is ready.</p>
+              <div id="job-opportunity-approval" class="job-opportunity-approval" hidden>
+                <p class="hint">Approve this version for your saved job. The approval is for this version only; if the resume changes later, approve it again.</p>
+                <button type="button" id="job-opportunity-approve-btn" class="btn-secondary">Approve this resume for this saved job</button>
+                <p id="job-opportunity-approval-status" class="hint" role="status"></p>
+              </div>
+              <div id="job-truth-notice" class="hint" role="status" hidden>
+                <p id="job-truth-message" hidden></p>
+                <p id="job-truth-held-message" hidden></p>
+                <p id="job-truth-restored-message" hidden></p>
+                <ul id="job-truth-held" hidden></ul>
+                <p id="job-truth-provenance-message" hidden></p>
+                <ul id="job-truth-provenance" hidden></ul>
+              </div>
+              <label class="field resume-layout-field">
+                <span>Resume layout</span>
+                <select id="job-resume-template" data-resume-layout>
+                  <option value="classic">Classic: centered, shaded headings</option>
+                  <option value="modern">Modern: clean, left-aligned, navy accents</option>
+                  <option value="traditional">Traditional: serif, conservative</option>
+                </select>
+              </label>
+              <button type="button" class="btn-secondary resume-layout-default" data-layout-default="job-resume-template" data-layout-msg="job-layout-msg">Make this my default</button>
+              <span class="hint resume-layout-msg" id="job-layout-msg" role="status" hidden></span>
+              <button type="button" id="job-download-btn">Download resume (.docx)</button>
+              <p class="error resume-download-msg" id="job-download-msg" role="alert" hidden></p>
+              <button type="button" id="job-start-over-btn" class="btn-secondary">Compare another job</button>
+
+              <div id="job-applied-block" class="applied-block">
+                <button type="button" id="job-applied-btn" class="btn-gold">I applied for this job: add it to my tracker</button>
+                <div id="job-applied-form" hidden>
+                  <label class="field"><span>Job title</span><input type="text" id="job-applied-title" /></label>
+                  <label class="field"><span>Company</span><input type="text" id="job-applied-company" /></label>
+                  <label class="field"><span>Date applied</span><input type="date" id="job-applied-date" /></label>
+                  <button type="button" id="job-applied-save-btn">Add to my tracker</button>
+                  <button type="button" id="job-applied-cancel-btn" class="btn-secondary">Cancel</button>
+                </div>
+                <p class="hint" id="job-applied-msg" tabindex="-1" hidden></p>
+              </div>
+
+              <div id="job-match-grade-block" class="match-grade" hidden>
+                <div class="match-grade-letter" id="job-match-grade-letter"></div>
+                <div class="match-grade-text">
+                  <strong id="job-match-grade-title"></strong>
+                  <p id="job-match-grade-explain"></p>
+                  <p id="job-ats-line" hidden></p>
+                  <p class="hint" id="job-match-grade-note"></p>
+                </div>
+              </div>
+
+              <div id="job-term-report-block" hidden>
+                <h4>Still worth addressing</h4>
+                <p class="hint" id="job-term-summary"></p>
+                <ul id="job-term-tiles" class="evidence-tiles" aria-label="Summary of the posting’s keywords"></ul>
+                <div class="evidence-legend" aria-label="What the labels mean">
+                  <span class="evidence-chip evidence-chip-backed"><span aria-hidden="true">✓</span> Backed</span>
+                  <span class="evidence-chip evidence-chip-other"><span aria-hidden="true">≈</span> Other words</span>
+                  <span class="evidence-chip evidence-chip-profile"><span aria-hidden="true">＋</span> In your profile</span>
+                  <span class="evidence-chip evidence-chip-question"><span aria-hidden="true">?</span> One question</span>
+                  <span class="evidence-chip evidence-chip-none"><span aria-hidden="true">–</span> Not evidenced</span>
+                </div>
+                <ul id="job-term-missing-list"></ul>
+                <details id="job-term-included-details" class="term-chips-box" open hidden>
+                  <summary>Terms from the posting that are on your resume</summary>
+                  <ul id="job-term-included-list" class="term-chips"></ul>
+                </details>
+              </div>
+
+              <div id="job-suggestions-block" class="suggestions" hidden>
+                <h4 id="job-suggestions-heading">Add wording from your own experience</h4>
+                <p class="hint">These are sentences you already wrote about your roles. Edit the wording, check the before and after, then add it to this resume only. Nothing is added until you choose it, your saved roles and skills are not changed, and you can undo it.</p>
+                <div id="job-suggestions-list"></div>
+                <p id="job-suggestions-status" class="hint" role="status" aria-live="polite"></p>
+                <button type="button" id="job-suggestions-undo-btn" class="btn-secondary" hidden>Undo the added wording</button>
+              </div>
+
+              <div id="job-role-selection-block" hidden>
+                <h4>How I chose what to include</h4>
+                <p class="hint">The most recent roles that matter for this job keep their strongest bullets. Older or less relevant roles are left off to keep the resume short; your summary can still reflect your full years of experience. Left off something you want? Tell me and I’ll adjust.</p>
+                <ul id="job-role-selection-list"></ul>
+              </div>
+            </div>
+          </div>
           <div id="activity-panels">
             <section class="snapshot-panel" id="panel-history" hidden>
-        <h3 id="panel-history-heading" tabindex="-1">Job &amp; Skill Scan History</h3>
+        <h3 id="panel-history-heading" tabindex="-1">Job scan history</h3>
         <div id="scan-filter" class="vis-filter" role="group" aria-label="Filter scans" hidden></div>
         <div id="scan-history-list"></div>
             </section>
@@ -748,7 +841,7 @@
             </section>
 
             <section class="snapshot-panel" id="panel-applications" hidden>
-              <h3>Applications</h3>
+              <h3>Application Tracking</h3>
               <p class="hint">Jobs you’ve applied for. Come back and update each one: no response, interview, rejection or offer.</p>
               <p id="application-summary" class="application-summary"></p>
               <button type="button" id="application-add-toggle-btn" class="btn-secondary">+ Add an application by hand</button>
@@ -768,15 +861,139 @@
           </div>
         </div>
 
-        <div class="card span-2 feedback-card" id="feedback-card">
-          <div class="dashboard-card-header"><h2>Tell us how it went</h2></div>
-          <p class="hint">Help us grow. Share your experience, not your private information.</p>
-          <a id="feedback-link" class="btn-secondary feedback-btn" href="mailto:yovanarathbone@creatingtomorrow.net?subject=Career%20Profile%20beta%20feedback&amp;body=What%20were%20you%20trying%20to%20do%3F%0A%0A%0AWhat%20happened%3F%0A%0A%0AWhat%20did%20you%20expect%3F%0A%0A">Send feedback by email</a>
+        <div class="card span-2 interviews-card snapshot-panel" id="panel-interviews" hidden>
+          <div class="dashboard-card-header"><h2>Interviews</h2></div>
+          <div id="interview-list" aria-live="polite"></div>
+          <div id="interview-add-slot"></div>
         </div>
+
+        <div class="card span-2 snapshot-card tools-card" id="tools-card">
+          <div class="dashboard-card-header"><h2>Your Tools</h2></div>
+          <div class="stat-row tool-tiles">
+            <div class="tool-links tool-tile-item stat-card stat-resumes tool-build"><span class="stat-number">Build My Resume</span><button type="button" id="build-resume-open-btn" class="btn-crimson" data-tool-target="general-resume-start-btn">Open</button></div>
+            <div class="tool-links tool-tile-item stat-card stat-history"><span class="stat-number">Discover Your Fit</span><button type="button" class="btn-primary" data-tool-target="job-target-add-btn">+ Add a job</button></div>
+            <div class="tool-links tool-tile-item stat-card stat-prep"><span class="stat-number">Interview Prep</span><a class="btn-secondary" href="../prepare.html">Open</a></div>
+            <div class="tool-links tool-tile-item stat-card stat-linkedin"><span class="stat-number">Refine My LinkedIn</span><a class="btn-secondary" href="../spotlight.html">Open</a></div>
+            <div class="tool-links tool-tile-item stat-card stat-skills tool-next"><span class="stat-number">Job Matches</span><span class="soon">Coming next</span><label class="tool-setting"><input type="checkbox" disabled> Notify me</label></div>
+          </div>
+        </div>
+
+          <div class="card span-2 resume-card" id="general-resume-card" hidden>
+            <div class="dashboard-card-header"><h2 id="general-resume-heading" tabindex="-1">Build My Resume</h2><button type="button" id="general-close-btn" class="btn-secondary general-close">Close</button></div>
+            <p id="general-resume-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+
+            <div id="general-resume-empty">
+              <button type="button" id="general-resume-start-btn" class="btn-gold">Build a general resume</button>
+            </div>
+
+            <div id="general-resume-form" hidden>
+              <p class="hint">Uses the name, contact details and layout saved in Your Resume Header.</p>
+              <button type="button" id="general-resume-build-btn" class="btn-crimson">Build my resume</button>
+              <button type="button" id="general-resume-cancel-btn" class="btn-secondary">Cancel</button>
+              <div id="general-resume-error" class="error" role="alert" hidden></div>
+            </div>
+
+            <div id="general-resume-loading" class="processing-card" tabindex="-1" hidden aria-live="polite">
+              <div class="processing-visual" aria-hidden="true">
+                <span class="processing-icon">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
+                    <path d="M8 8h8M8 12h8M8 16h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <span class="processing-dots">
+                  <span class="processing-dot"></span>
+                  <span class="processing-dot"></span>
+                  <span class="processing-dot"></span>
+                </span>
+                <span class="processing-icon processing-icon-done">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
+                    <path d="M8 8h8M8 12h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
+                    <circle cx="17" cy="17" r="5" fill="#E2A126"/>
+                    <path d="M14.8 17l1.4 1.4 2.6-2.8" stroke="#101318" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </span>
+              </div>
+              <p class="processing-status"></p>
+              <p class="hint processing-wait-copy">This usually takes about 30–60 seconds. Please keep this page open.</p>
+            </div>
+
+            <div id="general-resume-done" hidden>
+              <p class="success">Your general resume is ready.</p>
+              <label class="field resume-layout-field">
+                <span>Resume layout</span>
+                <select id="general-resume-template" data-resume-layout>
+                  <option value="classic">Classic: centered, shaded headings</option>
+                  <option value="modern">Modern: clean, left-aligned, navy accents</option>
+                  <option value="traditional">Traditional: serif, conservative</option>
+                </select>
+              </label>
+              <button type="button" class="btn-secondary resume-layout-default" data-layout-default="general-resume-template" data-layout-msg="general-layout-msg">Make this my default</button>
+              <span class="hint resume-layout-msg" id="general-layout-msg" role="status" hidden></span>
+              <button type="button" id="general-resume-download-btn">Download resume (.docx)</button>
+              <p class="error resume-download-msg" id="general-download-msg" role="alert" hidden></p>
+              <button type="button" id="general-resume-again-btn" class="btn-secondary">Build again</button>
+            </div>
+          </div>
+
+
+        <div class="card span-2 opportunities-card" id="opportunities-card" hidden>
+          <div class="dashboard-card-header"><h2 id="opportunities-heading" tabindex="-1">My Opportunities</h2></div>
+          <p class="hint">Job links you save yourself. Creating Tomorrow does not fetch, scrape or endorse them.</p>
+          <p id="opportunities-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+          <button type="button" id="opportunities-add-toggle" class="btn-secondary">+ Save a job link</button>
+          <form id="opportunity-form" hidden>
+            <label class="field"><span>Job title</span><input id="opportunity-title" type="text" maxlength="200" required></label>
+            <label class="field"><span>Employer</span><input id="opportunity-employer" type="text" maxlength="200"></label>
+            <label class="field"><span>Job link (https only)</span><input id="opportunity-url" type="url" maxlength="2000" required></label>
+            <label class="field"><span>Location</span><input id="opportunity-location" type="text" maxlength="300"></label>
+            <label class="field"><span>Work arrangement</span>
+              <select id="opportunity-arrangement">
+                <option value="">Not stated</option>
+                <option value="remote">Remote</option>
+                <option value="hybrid">Hybrid</option>
+                <option value="on_site">On-site</option>
+              </select>
+            </label>
+            <label class="field"><span>Guaranteed base pay: minimum (optional)</span><input id="opportunity-base-min" type="number" inputmode="numeric" step="1" min="0" max="10000000"></label>
+            <label class="field"><span>Guaranteed base pay: maximum (optional)</span><input id="opportunity-base-max" type="number" inputmode="numeric" step="1" min="0" max="10000000"></label>
+            <label class="field"><span>Base pay period</span>
+              <select id="opportunity-base-period">
+                <option value="">Not stated</option>
+                <option value="annual">Per year</option>
+                <option value="hourly">Per hour</option>
+              </select>
+            </label>
+            <label class="field"><span>Other pay (not base), in your words</span><input id="opportunity-pay-note" type="text" maxlength="300"></label>
+            <label class="field"><span>Notes</span><textarea id="opportunity-notes" rows="3" maxlength="2000"></textarea></label>
+            <p class="hint opportunity-safety">Creating Tomorrow does not endorse employers or guarantee the authenticity of listings. Verify opportunities through the employer’s official website before sharing sensitive information. Never pay to apply for a job or receive a job offer.</p>
+            <button type="submit" id="opportunity-save-btn">Save this link</button>
+            <button type="button" id="opportunity-cancel-btn" class="btn-secondary">Cancel</button>
+          </form>
+          <p id="opportunity-count" class="hint" aria-live="polite"></p>
+          <div class="opportunity-list-tools">
+            <button type="button" id="opportunity-show-dismissed" class="btn-secondary" aria-controls="opportunity-list">Show dismissed links</button>
+            <button type="button" id="opportunity-clear-dismissed" class="btn-secondary">Remove all dismissed links</button>
+          </div>
+          <ul id="opportunity-list" class="opportunity-list"></ul>
+          <p id="opportunity-empty" class="hint" hidden>No saved links yet.</p>
+        </div>
+
+
 
         <div class="card span-2 data-card" id="your-data-card">
           <div class="dashboard-card-header"><h2>Your Data</h2></div>
-          <p class="hint">Download your information or choose to delete your account anytime.</p>
+          <div class="export-row export-menu-wrap" hidden>
+            <button type="button" id="export-menu-btn" class="btn-secondary" aria-expanded="false" aria-controls="export-menu">Download my information</button>
+            <div id="export-menu" class="export-menu" role="group" aria-label="Choose a download" hidden>
+              <button type="button" id="export-readable-btn" class="btn-secondary">Download a readable copy (Word)</button>
+              <button type="button" id="export-profile-btn" class="btn-secondary">Download data backup (.json)</button>
+            </div>
+          </div>
+          <p class="hint export-hint" hidden>Readable Copy: Read, print, or share.</p>
+          <div id="export-profile-error" class="error" role="alert" hidden></div>
+          <p class="hint">Download your information or delete your account anytime.</p>
           <button type="button" id="delete-account-start-btn" class="btn-secondary btn-danger-outline" aria-expanded="false" aria-controls="delete-account-panel">Delete my data and account</button>
           <section id="delete-account-panel" class="delete-panel" hidden aria-labelledby="delete-account-heading">
             <h3 id="delete-account-heading">Delete everything?</h3>
@@ -804,170 +1021,20 @@
             <p class="error" id="delete-error" role="alert" hidden></p>
           </section>
         </div>
-      </div>
-      </div>
 
-      <section class="card" id="career-profile-editor" hidden style="margin-top:2rem;">
-      <h2>Add to My Career Profile</h2>
-
-      <div style="display:flex; gap:0.75rem; margin-bottom:1.5rem;">
-        <button type="button" id="mode-manual-btn" class="btn-secondary">Enter manually</button>
-        <button type="button" id="mode-resume-btn" class="btn-secondary">Upload my resume</button>
-      </div>
-
-      <div id="manual-entry-section">
-        <h3>Add a role</h3>
-        <form id="experience-form">
-          <label class="field"><span>Title</span><input type="text" id="exp-title" required /></label>
-          <label class="field"><span>Organization</span><input type="text" id="exp-organization" required /></label>
-          <label class="field"><span>Location (optional)</span><input type="text" id="exp-location" /></label>
-          <div class="field-row">
-            <label class="field"><span>Start date (optional)</span><input type="text" id="exp-start" placeholder="e.g. 07/21" /></label>
-            <label class="field"><span>End date (optional)</span><input type="text" id="exp-end" placeholder="e.g. Present" /></label>
-          </div>
-          <label class="field"><span>Description (optional)</span><textarea id="exp-description" rows="4"></textarea></label>
-          <button type="submit" id="exp-submit-btn">Add role</button>
-        </form>
-        <div id="exp-error" class="error" role="alert" hidden></div>
-
-        <h3>Add education</h3>
-        <form id="education-form">
-          <label class="field"><span>Institution</span><input type="text" id="edu-institution" required /></label>
-          <label class="field"><span>Degree (optional)</span><input type="text" id="edu-degree" /></label>
-          <label class="field"><span>Field of study (optional)</span><input type="text" id="edu-field" /></label>
-          <label class="field"><span>Graduation date (optional)</span><input type="text" id="edu-graduation" placeholder="e.g. 05/19" /></label>
-          <button type="submit" id="edu-submit-btn">Add education</button>
-        </form>
-        <div id="edu-error" class="error" role="alert" hidden></div>
-
-        <h3>Add a certification</h3>
-        <form id="certification-form">
-          <label class="field"><span>Certification name</span><input type="text" id="cert-name" required /></label>
-          <label class="field"><span>Issuer (optional)</span><input type="text" id="cert-issuer" /></label>
-          <label class="field"><span>Date (optional)</span><input type="text" id="cert-date" placeholder="e.g. 03/22" /></label>
-          <button type="submit" id="cert-submit-btn">Add certification</button>
-        </form>
-        <div id="cert-error" class="error" role="alert" hidden></div>
-
-        <h3>Add a skill</h3>
-        <form id="skill-form">
-          <label class="field"><span>Skill (a short keyword, 1-4 words)</span><input type="text" id="skill-name" placeholder="e.g. Consultative Selling" required /></label>
-          <label class="field"><span>How it was used (optional sentence, kept as reference and never printed on your resume)</span><textarea id="skill-source-text" rows="2"></textarea></label>
-          <label class="field">
-            <span>Which role does this belong to? (optional)</span>
-            <select id="skill-experience-id"><option value="">Not tied to one specific role</option></select>
-          </label>
-          <button type="submit" id="skill-submit-btn">Add skill</button>
-        </form>
-        <div id="skill-error" class="error" role="alert" hidden></div>
-      </div>
-
-      <div id="resume-entry-section" hidden>
-        <div id="resume-draft-prompt" hidden>
-          <p>You have an unfinished resume review from <strong id="draft-updated-at"></strong>.</p>
-          <button type="button" id="resume-draft-continue-btn">Continue where I left off</button>
-          <button type="button" id="resume-draft-discard-btn" class="btn-secondary">Start over</button>
-        </div>
-
-        <div id="resume-upload-state" hidden>
-          <p id="resume-expired-notice" class="hint" role="status"></p>
-          <h3 id="resume-upload-heading">Upload your resume</h3>
-          <p class="hint">We’ll pull out each role, then ask a few quick questions to surface experience your resume may not fully capture — nothing is added to your profile until you confirm it.</p>
-          <form id="resume-upload-form">
-            <label class="field">
-              <span>Resume or LinkedIn profile file (.docx, .pdf or .txt)</span>
-              <input type="file" id="resume-file" accept=".docx,.pdf,.txt" />
-            </label>
-            <label class="field">
-              <span>Or paste the text instead (for example your LinkedIn profile)</span>
-              <textarea id="resume-paste-text" rows="5" placeholder="Paste your profile or resume text here..."></textarea>
-            </label>
-            <p class="hint" id="resume-linkedin-tip"><strong>Using LinkedIn?</strong> On your own LinkedIn profile choose <strong>More</strong>, then <strong>Save to PDF</strong>, and upload that file here (or paste your text). Only what’s new to your Career Profile is added; anything you already have is shown for you to confirm, never duplicated. To also see how well your LinkedIn reads, use <a href="../spotlight.html">the LinkedIn review</a>.</p>
-            <button type="submit" id="resume-upload-btn" class="btn-green">Analyze my resume</button>
-          </form>
-          <div id="resume-upload-error" class="error" role="alert" hidden></div>
-        </div>
-
-        <div id="resume-loading-state" class="processing-card" hidden aria-live="polite">
-          <div class="processing-visual" aria-hidden="true">
-            <span class="processing-icon">
-              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
-                <path d="M8 8h8M8 12h8M8 16h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
-              </svg>
-            </span>
-            <span class="processing-dots">
-              <span class="processing-dot"></span>
-              <span class="processing-dot"></span>
-              <span class="processing-dot"></span>
-            </span>
-            <span class="processing-icon processing-icon-done">
-              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect x="5" y="3" width="14" height="18" rx="2" stroke="#0847C7" stroke-width="1.6"/>
-                <path d="M8 8h8M8 12h5" stroke="#0847C7" stroke-width="1.4" stroke-linecap="round"/>
-                <circle cx="17" cy="17" r="5" fill="#E2A126"/>
-                <path d="M14.8 17l1.4 1.4 2.6-2.8" stroke="#101318" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-          </div>
-          <p class="processing-status"></p>
-          <p class="hint processing-wait-copy">This usually takes about 30–60 seconds. Please keep this page open.</p>
-        </div>
-
-        <div id="resume-questions-state" hidden>
-          <p id="resume-analysis-summary"></p>
-          <div id="resume-questions-list"></div>
-          <div id="resume-questions-error" class="error" role="alert" hidden></div>
-          <button type="button" id="resume-questions-submit-btn">Continue</button>
-          <button type="button" id="resume-questions-finish-btn" class="btn-secondary">I’m done answering questions</button>
-        </div>
-
-        <div id="resume-review-state" hidden>
-          <h3>Review your roles</h3>
-          <p class="hint">Edit anything that’s not quite right before saving.</p>
-          <p class="import-match-note" id="resume-match-note" hidden></p>
-          <div id="resume-roles-list"></div>
-
-          <div id="resume-education-block" hidden>
-            <h3>Education</h3>
-            <div id="resume-education-list"></div>
-          </div>
-
-          <div id="resume-certifications-block" hidden>
-            <h3>Certifications</h3>
-            <div id="resume-certifications-list"></div>
-          </div>
-
-          <div id="resume-skills-block" hidden>
-            <h3>Skills found</h3>
-            <p class="hint" id="resume-skills-note"></p>
-            <ul id="resume-skills-list" class="skill-pick-list"></ul>
-          </div>
-
-          <div id="resume-facts-block">
-            <h3>Things you confirmed</h3>
-            <p class="hint">Choose which role each one belongs to, or remove it.</p>
-            <div id="resume-facts-list"></div>
-          </div>
-
-          <button type="button" id="resume-save-btn">Save to my Career Profile</button>
-          <div id="resume-save-error" class="error" role="alert" hidden></div>
-        </div>
-
-        <div id="resume-save-summary" hidden>
-          <h3>Your Career Profile is ready to use</h3>
-          <p id="resume-save-summary-text"></p>
-          <p class="hint">You can keep building this any time — there’s no finish line, just more evidence to add as you think of it.</p>
-          <div style="display:flex; flex-wrap:wrap; gap:0.75rem;">
-            <a href="../tool.html?mode=analyze" class="btn-secondary">Match a job (Right Fit)</a>
-            <button type="button" id="general-resume-hero-btn-2" class="btn-secondary">Build a general resume</button>
-            <a href="../spotlight.html" class="btn-secondary">Refine my LinkedIn</a>
-            <button type="button" id="resume-save-continue-btn">Continue building my profile</button>
-          </div>
+        <div class="card span-2 data-card" id="my-user-id-card">
+          <div class="dashboard-card-header"><h2>My User ID</h2></div>
+          <p class="hint">The details your sign-in account holds. Your name comes from your Career Profile.</p>
+          <p><strong>Name:</strong> <span id="my-user-id-name">Loading…</span></p>
+          <p><strong>Email:</strong> <span id="my-user-id-email">Loading…</span></p>
+          <p><strong>User ID:</strong> <span id="my-user-id-number">Loading…</span></p>
+          <button type="button" id="my-user-id-code-btn" class="btn-secondary" disabled>Email me a password code</button>
+          <p class="hint" id="my-user-id-code-msg" role="status" hidden></p>
+          <div id="my-user-id-code-error" class="error" role="alert" hidden></div>
         </div>
       </div>
+      </div>
 
-      </section>
     </section>
   </main>
 
@@ -976,13 +1043,14 @@
       <div class="h5-footer-row">
         <div class="h5-footer-brand">
           <a href="../index.html" class="nav-logo"><img src="../logo-icon.png" alt="" /><span class="nav-wordmark"><span class="nav-wordmark-title">Creating <span class="nav-wordmark-gold">Tomorrow</span></span></span></a>
-          <p>Tools today. Brighter tomorrow.</p>
+          <p>Tools today. <span class="nav-wordmark-gold">Brighter tomorrow.</span></p>
         </div>
         <nav class="h5-footer-nav" aria-label="Footer"><a href="../index.html">Home</a><a href="../learn.html">Learn</a><a href="../videos.html">Videos</a><a href="../about.html">About</a><a href="../tool.html">Career Tools</a></nav>
-        <p class="footer-links"><a href="../privacy.html">Privacy</a> <span class="h5-amp">&amp;</span> <a href="../terms.html">Terms</a> · <a href="../accessibility.html">Accessibility</a> · <a href="../contact.html">Contact</a></p>
+        <p class="footer-links"><a href="../terms.html">Terms</a> · <a href="../accessibility.html">Accessibility</a> · <a href="../contact.html">Contact</a></p>
       </div>
       <p class="h5-footer-privacy">Creating Tomorrow’s Career Profile is an early, invite-only preview. Everything else on this site remains free and fully anonymous.</p>
       <p class="h5-footer-copy">© 2026 Creating Tomorrow. All rights reserved.</p>
+      <p class="h5-footer-privacy-link" id="privacy-note"><a href="../privacy.html">Privacy</a></p>
     </div>
   </footer>
 
@@ -994,6 +1062,7 @@
   <script src="js/resumeDownload.js"></script>
   <script src="login.js"></script>
   <script src="js/profileBasics.js"></script>
+  <script src="js/myUserId.js"></script>
   <script src="js/languages.js"></script>
   <script src="js/dashboardVisuals.js"></script>
   <script src="js/resumeReview.js"></script>
@@ -1006,13 +1075,7 @@
   <script src="js/applications.js"></script>
   <script src="js/opportunities.js"></script>
   <script src="js/generalResume.js"></script>
-  <script src="js/nextStep.js"></script>
   <script src="js/exportMenu.js"></script>
   <script src="js/deleteAccount.js"></script>
-<section id="privacy-note" class="site-privacy-note" aria-labelledby="privacy-note-title">
-  <h2 id="privacy-note-title">Privacy</h2>
-  <p>We keep your information only while your account exists. When you delete your account, we delete it from our database straight away. Our hosting provider does not keep backup copies of your information.</p>
-  <p><a href="../privacy.html">Privacy details</a></p>
-</section>
 </body>
 </html>

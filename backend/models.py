@@ -47,6 +47,7 @@ class CareerProfile(Base):
     # has not been upgraded yet; only the /profile routes read or write them.
     display_name: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
     contact_line: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
+    profile_links: Mapped[list | None] = mapped_column(JSON, nullable=True, deferred=True)  # migration 0013: [{kind, label, url}]
     # Preferred resume layout (migration 0009), same safety treatment: only /resume-layout and the
     # download route read or write it, so everything else works before the upgrade is applied.
     preferred_resume_layout: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
@@ -235,6 +236,8 @@ class ResumeVersion(Base):
     resume_data: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    downloaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, deferred=True)  # set once the saved resume has reached the browser
+
     career_profile: Mapped["CareerProfile"] = relationship(back_populates="resume_versions")
     scan_history: Mapped["ScanHistory | None"] = relationship(back_populates="resume_versions")
 
@@ -261,6 +264,22 @@ class Application(Base):
     status: Mapped[str] = mapped_column(String, default="applied")  # applied | no_response | interview | rejected | offer
     notes: Mapped[str | None] = mapped_column(String, nullable=True)
     status_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ApplicationInterview(Base):
+    """One interview for an application (migration 0014), added while the application is at Interview. A search often has
+    several rounds (phone screen, panel, final), so each round is its own row. scheduled_on is YYYY-MM-DD and scheduled_time
+    is 24-hour HH:MM, both text, matching how this codebase stores dates. Removed along with its application.
+    """
+    __tablename__ = "application_interviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    scheduled_on: Mapped[str] = mapped_column(String)
+    scheduled_time: Mapped[str] = mapped_column(String)
+    interviewer: Mapped[str | None] = mapped_column(String, nullable=True)  # who the interview is with (migration 0015)
+    notes: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

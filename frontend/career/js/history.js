@@ -81,14 +81,80 @@ function resumeCardInfo(entry, scans) {
 
 // ---- scans ------------------------------------------------------------------------------
 
-async function loadScanHistory() {
-  const res = await authedFetch("/api/career/scan-history");
+// The list comes in pages of SCAN_PAGE_SIZE, newest first. The server says how many scans there are in all (X-Total-Count),
+// so the tile counts every scan and "Show older scans" appears only when there are more to fetch.
+const SCAN_PAGE_SIZE = 50;
+let scanHistoryTotal = 0;
+
+// Job Scans lists job comparisons only. Skill scans from "Scan for missing skills" stay on the server, but are not listed or counted here.
+async function fetchScanPage(offset) {
+  const res = await authedFetch("/api/career/scan-history?scan_type=job_comparison&limit=" + SCAN_PAGE_SIZE + "&offset=" + offset);
+  if (!res.ok) return { entries: [], total: null };
   const entries = await res.json();
-  allScanHistory = Array.isArray(entries) ? entries : [];
+  const total = Number(res.headers && res.headers.get ? res.headers.get("X-Total-Count") : NaN);
+  return { entries: Array.isArray(entries) ? entries : [], total: Number.isFinite(total) ? total : null };
+}
+
+async function loadScanHistory() {
+  const page = await fetchScanPage(0);
+  allScanHistory = page.entries;
+  scanHistoryTotal = page.total === null ? allScanHistory.length : page.total;
   scansLoaded = true;
   if (typeof updateDashboardSummary === "function") updateDashboardSummary();
   renderScanCards();
   if (resumesLoaded) renderResumeCards(); // resume cards name the job from the scan
+}
+
+async function loadOlderScans() {
+  const page = await fetchScanPage(allScanHistory.length);
+  allScanHistory = allScanHistory.concat(page.entries);
+  if (page.total !== null) scanHistoryTotal = page.total;
+  renderScanCards();
+}
+
+// A saved job comparison that kept its report (a skill scan never does).
+function scanHasReport(entry) {
+  return !!(entry && entry.scan_type === "job_comparison" && entry.result_data && entry.result_data.match_report);
+}
+
+// Downloads a saved comparison as Word: the same sections as the Right Fit recap, named like First_Last_Right_Fit_Recap.docx.
+// A failure is written on the card itself (no pop-up), next to the button that was pressed.
+async function downloadSavedScanReport(entry, button) {
+  const card = button && typeof button.closest === "function" ? button.closest(".vcard") : null;
+  const showError = (text) => {
+    if (!card) return;
+    let line = card.querySelector(".scan-download-error");
+    if (!line) {
+      line = document.createElement("p");
+      line.className = "error scan-download-error";
+      line.setAttribute("role", "alert");
+      card.appendChild(line);
+    }
+    line.textContent = text;
+  };
+  try {
+    const res = await authedFetch("/api/career/scan-history/" + entry.id + "/report");
+    if (!res.ok) {
+      showError("Couldn’t prepare that report. Please try again.");
+      return;
+    }
+    const name = (profileBasics && profileBasics.display_name) || "Candidate";
+    saveResumeBlob(await res.blob(), [resumeFileNamePart(name), "Right_Fit_Recap"].filter(Boolean).join("_") + ".docx");
+  } catch (err) {
+    showError("Couldn’t prepare that report. Please try again.");
+  }
+}
+
+// Opens a saved job comparison in the Discover Your Fit card, with its full report and the buttons to continue from it.
+function openSavedScanReport(entry) {
+  openJobTarget(entry);
+  const card = document.getElementById("job-card");
+  if (card) {
+    card.hidden = false;
+    card.scrollIntoView({ block: "start" });
+  }
+  const heading = document.getElementById("job-card-heading");
+  if (heading && typeof heading.focus === "function") heading.focus({ preventScroll: true });
 }
 
 function renderScanFilter() {
@@ -114,6 +180,87 @@ function renderScanFilter() {
   }
 }
 
+// "Did you apply?" on a job comparison that is not in the tracker yet. Pressing it opens a short form: job title, company and date applied,
+// filled from the scan so only a correction is usually needed. Saving adds the job to the application tracker, linked to this comparison
+// and to the résumé built from it. The button closes the form again.
+let applyScanOpen = null;
+
+function canOfferApply(entry) {
+  return !!entry && entry.scan_type === "job_comparison" && !isSkipped(entry) && !applicationForScan(allApplications, entry.id);
+}
+
+// The application a job comparison was added to, if any.
+function trackedApplicationFor(entry) {
+  return entry && entry.scan_type === "job_comparison" ? applicationForScan(allApplications, entry.id) : null;
+}
+
+// A job already in the tracker shows this greyed-out button where Did you apply? would be, so every job card has the same buttons.
+function inTrackerButton() {
+  const button = visualButton("In your tracker", "btn-secondary", () => {});
+  button.disabled = true;
+  return button;
+}
+
+// The part under a scan card: the next interview for a job already in the tracker, or the apply form while it is open.
+function buildScanExtras(entry) {
+  const tracked = trackedApplicationFor(entry);
+  if (tracked) {
+    const next = nextInterview(tracked.interviews);
+    if (!next) return [];
+    const line = document.createElement("p");
+    line.className = "hint scan-tracked";
+    line.textContent = "Next interview: " + formatInterviewWhen(next.scheduled_on, next.scheduled_time);
+    return [line];
+  }
+  return canOfferApply(entry) && applyScanOpen === entry.id ? [buildApplyForm(entry)] : [];
+}
+
+function buildApplyForm(entry) {
+  const label = entry.job_title || "";
+  const at = label.lastIndexOf(" at ");
+  const form = document.createElement("form");
+  form.className = "application-interview-form scan-apply-form";
+  const titleField = interviewField("Job title", "text", "apply-title", at > 0 ? label.slice(0, at) : label);
+  const companyField = interviewField("Company", "text", "apply-company", at > 0 ? label.slice(at + 4) : "");
+  const dateField = interviewField("Date applied", "date", "apply-date", todayIso());
+  titleField.querySelector("input").required = true;
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "btn-secondary";
+  submit.textContent = "Add to my tracker";
+  const error = interviewFormError();
+  form.append(titleField, companyField, dateField, submit, error);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    error.hidden = true;
+    const title = titleField.querySelector("input").value.trim();
+    if (!title) {
+      error.textContent = "Please enter the job title.";
+      error.hidden = false;
+      return;
+    }
+    // The résumé built from this comparison, when there is one, is linked to the application too.
+    const resume = (Array.isArray(allResumeVersions) ? allResumeVersions : []).find((v) => v.scan_history_id === entry.id);
+    submit.disabled = true;
+    try {
+      await addApplication({
+        job_title: title,
+        company: companyField.querySelector("input").value.trim() || null,
+        applied_on: dateField.querySelector("input").value || null,
+        scan_history_id: entry.id,
+        resume_version_id: resume ? resume.id : null,
+      });
+      applyScanOpen = null;
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+      submit.disabled = false;
+    }
+  });
+  return form;
+}
+
 function renderScanCards() {
   const container = document.getElementById("scan-history-list");
   if (!container) return;
@@ -126,7 +273,7 @@ function renderScanCards() {
   if (allScanHistory.length === 0) {
     const p = document.createElement("p");
     p.className = "hint";
-    p.textContent = "No job or skill scans yet.";
+    p.textContent = "No job scans yet.";
     container.appendChild(p);
     return;
   }
@@ -146,19 +293,43 @@ function renderScanCards() {
       title: info.title,
       summary: entry.summary_text || "",
       footerText: shortDate(entry.created_at),
-      actions: (skipped ? [visualButton("Bring back", "btn-secondary", async () => {
-        await authedFetch("/api/career/scan-history/" + entry.id + "/unskip", { method: "POST" });
-        await loadScanHistory();
-        if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
-        focusHistoryHeading("panel-history-heading");
-      })] : []).concat([visualButton("Delete", "entry-remove-btn", async () => {
-        await authedFetch("/api/career/scan-history/" + entry.id, { method: "DELETE" });
-        await loadScanHistory();
-        focusHistoryHeading("panel-history-heading");
-      })]),
+      extra: buildScanExtras(entry),
+      actions: [].concat(
+        // Only a saved comparison has a report to open or download; a skill scan has none.
+        scanHasReport(entry)
+          ? [visualButton("Open report", "btn-secondary", () => openSavedScanReport(entry)), visualButton("Download report", "btn-secondary", (event) => downloadSavedScanReport(entry, event.currentTarget))]
+          : [],
+        skipped ? [visualButton("Bring back", "btn-secondary", async () => {
+          await authedFetch("/api/career/scan-history/" + entry.id + "/unskip", { method: "POST" });
+          await loadScanHistory();
+          if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
+          focusHistoryHeading("panel-history-heading");
+        })] : [],
+        trackedApplicationFor(entry) ? [inTrackerButton()] : [],
+        canOfferApply(entry) ? [visualButton(applyScanOpen === entry.id ? "Close" : "Did you apply?", "btn-secondary", () => {
+          applyScanOpen = applyScanOpen === entry.id ? null : entry.id;
+          renderScanCards();
+        })] : [],
+        [visualButton("Delete", "entry-remove-btn", async () => {
+          await authedFetch("/api/career/scan-history/" + entry.id, { method: "DELETE" });
+          await loadScanHistory();
+          focusHistoryHeading("panel-history-heading");
+        })]
+      ),
     }));
   }
   container.appendChild(grid);
+  if (allScanHistory.length < scanHistoryTotal) {
+    const older = document.createElement("button");
+    older.type = "button";
+    older.className = "btn-secondary scan-load-more";
+    older.textContent = "Show older scans (" + (scanHistoryTotal - allScanHistory.length) + " more)";
+    older.addEventListener("click", async () => {
+      older.disabled = true;
+      await loadOlderScans();
+    });
+    container.appendChild(older);
+  }
 }
 
 // ---- resumes ----------------------------------------------------------------------------
@@ -182,6 +353,7 @@ async function downloadResumeVersion(entry, name, template, role) {
       throw new Error(formatErrorDetail(err.detail, `Request failed (${dlRes.status})`));
     }
     saveResumeBlob(await dlRes.blob(), resumeFileName(name, role));
+    markResumeDownloaded(entry.id);
   } catch (err) {
     showResumeDownloadMessage(messageEl, resumeDownloadErrorText(err));
   }

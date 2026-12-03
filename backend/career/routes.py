@@ -18,21 +18,23 @@ import base64
 import hashlib
 import logging
 import re
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import inspect
 from sqlalchemy.exc import OperationalError, ProgrammingError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from auth.dependencies import get_current_user
 from career.ingestion import IngestionError, discover, ElevateError, start_resume_review
 from career.job_match import JobMatchError, build_general_resume, compare_to_job
 from career.job_fit import compute_job_fit
+from career.linkedin_build import LinkedInBuildError, build_linkedin_draft
 from career.linkedin_compare import compare_roles, compare_skills
 from career.resume_quality import candidate_answers_text, denials_from_history, drop_unsourced_bullets
 from career import suggestions
@@ -41,14 +43,14 @@ from career.skill_scan import SkillScanError, start_skill_scan
 from career.draft_retention import check_draft, live_draft
 from db import get_db_session, release_db_connection
 from extractor import extract_text_async
-from models import Application, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
+from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
 from limits import BoundedDict, BoundedDictList, BoundedList, Long, Medium, Short, Tiny
 from errors import internal_error
 from ai_status import ai_failure
 from abuse_guard import user_ai_guard
 from download_names import attachment_headers
 from profile_copy import build_profile_copy_bytes
-from resume_builder import build_resume_bytes
+from resume_builder import build_match_recap_bytes, build_resume_bytes
 
 router = APIRouter()
 
@@ -1326,6 +1328,56 @@ async def skill_scan(
     return {**result, "scan_history_id": scan_history_id}
 
 
+# Build my LinkedIn: the wording for each LinkedIn section, from the saved Career Profile and, if the person chooses, one resume
+# for this request only. Nothing is saved or posted; the person copies the draft into LinkedIn.
+MAX_LINKEDIN_RESUME_BYTES = 5 * 1024 * 1024
+
+
+def _has_saved_facts(db: Session, profile: CareerProfile) -> bool:
+    """True when at least one role, education entry, certification, skill or language is saved. The profile text always has
+    its section headings, so it can't be used to tell an empty profile from a full one."""
+    for model in (Experience, Education, Certification, Skill, Language):
+        if db.query(model.id).filter_by(career_profile_id=profile.id).first() is not None:
+            return True
+    return False
+
+
+@router.post("/linkedin-build", dependencies=AI_ROUTE_GUARDS)
+async def linkedin_build(
+    use_resume: bool = Form(False),
+    resume_file: UploadFile | None = File(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    if not _has_saved_facts(db, profile):
+        raise HTTPException(status_code=400, detail="Add something to your Career Profile first, then build your LinkedIn draft.")
+    profile_text = _build_profile_text(db, profile)
+
+    resume_text = ""
+    if use_resume:
+        if resume_file is None:
+            raise HTTPException(status_code=400, detail="Choose a resume file to use with your Career Profile.")
+        content = await resume_file.read()
+        if len(content) > MAX_LINKEDIN_RESUME_BYTES:
+            raise HTTPException(status_code=413, detail="File too large (5 MB max).")
+        try:
+            resume_text = await extract_text_async(resume_file.filename, content)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        if not resume_text.strip():
+            raise HTTPException(status_code=400, detail="Could not extract any text from that file.")
+
+    release_db_connection(db)  # don't hold a database connection during the slow AI call
+    try:
+        result = await run_in_threadpool(build_linkedin_draft, profile_text, resume_text)
+    except LinkedInBuildError as e:
+        raise ai_failure(e)
+    except Exception as e:
+        raise internal_error(e)
+    return {**result, "used_resume": bool(resume_text)}
+
+
 class SkillScanFactAssignment(BaseModel):
     name: Short
     source_text: Medium = ""
@@ -1405,17 +1457,21 @@ def _scan_history_to_dict(s: ScanHistory) -> dict:
 
 @router.get("/scan-history")
 async def list_scan_history(
+    response: Response,
+    offset: int = Query(0, ge=0, le=100000),
+    limit: int = Query(MAX_HISTORY_LIST, ge=1, le=MAX_HISTORY_LIST),
+    scan_type: str | None = Query(None, pattern="^(job_comparison|skill_scan)$"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
+    # One page at a time, newest first. X-Total-Count is every saved scan of the kind asked for, so the list can offer "Load more" and count them all.
     profile = get_career_profile_or_404(db, current_user)
-    entries = (
-        db.query(ScanHistory)
-        .filter_by(career_profile_id=profile.id)
-        .order_by(ScanHistory.created_at.desc())
-        .limit(MAX_HISTORY_LIST)
-        .all()
-    )
+    scans = db.query(ScanHistory).filter_by(career_profile_id=profile.id)
+    if scan_type is not None:
+        scans = scans.filter(ScanHistory.scan_type == scan_type)
+    total = scans.count()
+    entries = scans.order_by(ScanHistory.created_at.desc(), ScanHistory.id.desc()).offset(offset).limit(limit).all()
+    response.headers["X-Total-Count"] = str(total)
     return [_scan_history_to_dict(s) for s in entries]
 
 
@@ -1477,12 +1533,37 @@ async def delete_scan_history(
     return {"deleted": True}
 
 
+@router.get("/scan-history/{scan_history_id}/report")
+async def download_scan_report(
+    scan_history_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    # A saved job comparison as a Word document: the same sections as the Right Fit recap download. Only comparisons have a report.
+    profile = get_career_profile_or_404(db, current_user)
+    entry = _get_scan_history_or_404(db, profile, scan_history_id)
+    report = (entry.result_data or {}).get("match_report")
+    if entry.scan_type != "job_comparison" or not isinstance(report, dict):
+        raise HTTPException(status_code=404, detail="This scan has no report to download.")
+    name = (profile.display_name or "").strip()
+    try:
+        docx_bytes = build_match_recap_bytes(report, name)
+    except Exception as e:
+        raise internal_error(e, "build document")
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers=attachment_headers(name, "_Right_Fit_Recap.docx", fallback="Candidate"),
+    )
+
+
 def _resume_version_to_dict(v: ResumeVersion) -> dict:
     return {
         "id": v.id,
         "scan_history_id": v.scan_history_id,
         "resume_data": v.resume_data,
         "created_at": v.created_at.isoformat() if v.created_at else None,
+        "downloaded_at": v.downloaded_at.isoformat() if v.downloaded_at else None,
     }
 
 
@@ -1492,13 +1573,34 @@ async def list_resume_versions(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    entries = (
-        db.query(ResumeVersion)
-        .filter_by(career_profile_id=profile.id)
-        .order_by(ResumeVersion.created_at.desc())
-        .limit(MAX_HISTORY_LIST)
-        .all()
-    )
+    try:
+        entries = (
+            db.query(ResumeVersion)
+            .options(undefer(ResumeVersion.downloaded_at))  # deferred in the model so other reads never need the column
+            .filter_by(career_profile_id=profile.id)
+            .order_by(ResumeVersion.created_at.desc())
+            .limit(MAX_HISTORY_LIST)
+            .all()
+        )
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        # migration 0012 (downloaded_at) is not applied yet: the list still works, without download marks, and the
+        # page then counts a built resume as finished, as it did before downloads were tracked
+        logger.error("Database schema not upgraded for resume downloads (run alembic upgrade head): %s", e.__class__.__name__)
+        rows = (
+            db.query(ResumeVersion.id, ResumeVersion.scan_history_id, ResumeVersion.resume_data, ResumeVersion.created_at)
+            .filter_by(career_profile_id=profile.id)
+            .order_by(ResumeVersion.created_at.desc())
+            .limit(MAX_HISTORY_LIST)
+            .all()
+        )
+        return [
+            {"id": r.id, "scan_history_id": r.scan_history_id, "resume_data": r.resume_data,
+             "created_at": r.created_at.isoformat() if r.created_at else None}
+            for r in rows
+        ]
     return [_resume_version_to_dict(v) for v in entries]
 
 
@@ -1641,6 +1743,23 @@ async def download_resume_version(
     )
 
 
+@router.post("/resume-versions/{resume_version_id}/downloaded")
+async def mark_resume_version_downloaded(
+    resume_version_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    """The page calls this once a saved resume has reached the browser to save. The first confirmation is kept;
+    a repeat leaves it as it was. Until migration 0012 is applied this answers 503 and says so."""
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Download marks", migration="0012"):
+        entry = _get_resume_version_or_404(db, profile, resume_version_id, lock=True)
+        if entry.downloaded_at is None:
+            entry.downloaded_at = datetime.now(timezone.utc)
+            db.commit()
+    return {"downloaded_at": entry.downloaded_at.isoformat()}
+
+
 # --- Application tracker: jobs the candidate says they applied for. The app
 # can't know they applied, so every row is entered by them (usually one click
 # from the finished-resume screen). Ownership-scoped like everything else;
@@ -1736,7 +1855,137 @@ async def list_applications(
         .order_by(Application.applied_on.desc(), Application.id.desc())
         .all()
     )
-    return [_application_to_dict(a) for a in entries]
+    interviews = _interviews_by_application(db, [a.id for a in entries])
+    return [{**_application_to_dict(a), "interviews": interviews.get(a.id, [])} for a in entries]
+
+
+# --- Interviews (migration 0014): each round an application reaches the Interview stage gets a date and a time. Each one is
+# owned through its application, which is checked against the profile first, the same as every other application route.
+
+MAX_INTERVIEWS_PER_APPLICATION = 20
+_ISO_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class ApplicationInterviewIn(BaseModel):
+    scheduled_on: Tiny
+    scheduled_time: Tiny
+    interviewer: Short | None = None
+    notes: Short | None = None
+
+
+def _interview_to_dict(i: ApplicationInterview) -> dict:
+    return {
+        "id": i.id,
+        "application_id": i.application_id,
+        "scheduled_on": i.scheduled_on,
+        "scheduled_time": i.scheduled_time,
+        "interviewer": i.interviewer,
+        "notes": i.notes,
+        "created_at": i.created_at.isoformat() if i.created_at else None,
+    }
+
+
+def _interviews_by_application(db: Session, application_ids: list[int]) -> dict[int, list[dict]]:
+    if not application_ids:
+        return {}
+    try:
+        rows = (
+            db.query(ApplicationInterview)
+            .filter(ApplicationInterview.application_id.in_(application_ids))
+            .order_by(ApplicationInterview.scheduled_on, ApplicationInterview.scheduled_time, ApplicationInterview.id)
+            .all()
+        )
+    except (OperationalError, ProgrammingError):
+        db.rollback()  # the interviews table is not migrated yet: the tracker still works, with no interview boxes
+        return {}
+    grouped: dict[int, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(row.application_id, []).append(_interview_to_dict(row))
+    return grouped
+
+
+def _validated_interview_fields(req: ApplicationInterviewIn) -> dict:
+    scheduled_on = (req.scheduled_on or "").strip()
+    try:
+        valid_on = bool(_ISO_DATE.match(scheduled_on)) and date.fromisoformat(scheduled_on) is not None
+    except ValueError:
+        valid_on = False
+    if not valid_on:
+        raise HTTPException(status_code=400, detail="Please enter the interview date.")
+    scheduled_time = (req.scheduled_time or "").strip()
+    if not _ISO_TIME.match(scheduled_time):
+        raise HTTPException(status_code=400, detail="Please enter the interview time.")
+    return {
+        "scheduled_on": scheduled_on,
+        "scheduled_time": scheduled_time,
+        "interviewer": (req.interviewer or "").strip() or None,
+        "notes": (req.notes or "").strip() or None,
+    }
+
+
+@router.post("/applications/{application_id}/interviews")
+async def add_application_interview(
+    application_id: int,
+    req: ApplicationInterviewIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    entry = db.query(Application).filter_by(id=application_id, career_profile_id=profile.id).one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    fields = _validated_interview_fields(req)
+    held = db.query(ApplicationInterview).filter_by(application_id=entry.id).count()
+    if held >= MAX_INTERVIEWS_PER_APPLICATION:
+        raise HTTPException(status_code=400, detail="This application already has the most interviews it can hold. Remove one first.")
+    row = ApplicationInterview(application_id=entry.id, **fields)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _interview_to_dict(row)
+
+
+@router.put("/applications/{application_id}/interviews/{interview_id}")
+async def update_application_interview(
+    application_id: int,
+    interview_id: int,
+    req: ApplicationInterviewIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    # Changing an interview: its date, time, who it is with and notes. The round itself stays the same row.
+    profile = get_career_profile_or_404(db, current_user)
+    entry = db.query(Application).filter_by(id=application_id, career_profile_id=profile.id).one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    row = db.query(ApplicationInterview).filter_by(id=interview_id, application_id=entry.id).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Interview not found.")
+    fields = _validated_interview_fields(req)
+    for key, value in fields.items():
+        setattr(row, key, value)
+    db.commit()
+    db.refresh(row)
+    return _interview_to_dict(row)
+
+
+@router.delete("/applications/{application_id}/interviews/{interview_id}")
+async def delete_application_interview(
+    application_id: int,
+    interview_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    entry = db.query(Application).filter_by(id=application_id, career_profile_id=profile.id).one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    row = db.query(ApplicationInterview).filter_by(id=interview_id, application_id=entry.id).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Interview not found.")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True}
 
 
 @router.put("/applications/{application_id}")
@@ -1783,17 +2032,88 @@ async def delete_application(
 # --- Career Profile basics (migration 0008): the name/contact line that heads a resume.
 # Ownership comes only from the token: there is no profile or user id in the path or body.
 
+class LinkIn(BaseModel):
+    kind: str
+    url: str
+    label: str | None = None
+
+
 class ProfileIn(BaseModel):
     display_name: str | None = None
     contact_line: str | None = None
+    links: list[LinkIn] | None = None  # None: the saved links stay as they are
 
 
 MAX_DISPLAY_NAME_CHARS = 200
 MAX_CONTACT_LINE_CHARS = 400
+LINK_KINDS = ("linkedin", "github", "website", "other")
+MAX_PROFILE_LINKS = 5
+MAX_LINK_URL_CHARS = 300
+MAX_LINK_LABEL_CHARS = 40
+NOT_A_WEB_ADDRESS = "That link does not look like a web address. Paste the full address."
 
 
 def _profile_basics(profile: CareerProfile) -> dict:
     return {"display_name": profile.display_name, "contact_line": profile.contact_line}
+
+
+def clean_profile_links(items: list[LinkIn]) -> list[dict]:
+    """Checks the links the person typed: a known kind, a web address (https is added when none is given), no duplicates,
+    at most MAX_PROFILE_LINKS. Rows with no address are dropped. Raises 400 with a plain message."""
+    out: list[dict] = []
+    for item in items:
+        kind = (item.kind or "").strip().lower()
+        url = (item.url or "").strip()
+        if not url:
+            continue
+        if kind not in LINK_KINDS:
+            raise HTTPException(status_code=400, detail="Choose LinkedIn, GitHub, Website or Other for each link.")
+        if len(url) > MAX_LINK_URL_CHARS:
+            raise HTTPException(status_code=400, detail=f"A link is too long ({MAX_LINK_URL_CHARS} characters max).")
+        if re.match(r"^[a-z][a-z0-9+.-]*:", url, re.I) and not re.match(r"^https?://", url, re.I):
+            raise HTTPException(status_code=400, detail=NOT_A_WEB_ADDRESS)
+        if not re.match(r"^https?://", url, re.I):
+            url = "https://" + url
+        try:
+            host = urlsplit(url).hostname or ""
+        except ValueError:
+            host = ""
+        if " " in url or "." not in host:
+            raise HTTPException(status_code=400, detail=NOT_A_WEB_ADDRESS)
+        label = None
+        if kind == "other":
+            label = (item.label or "").strip()
+            if not label:
+                raise HTTPException(status_code=400, detail="Name the other link, for example Portfolio.")
+            if len(label) > MAX_LINK_LABEL_CHARS:
+                raise HTTPException(status_code=400, detail=f"The link name is too long ({MAX_LINK_LABEL_CHARS} characters max).")
+        if any(existing["url"] == url for existing in out):
+            continue
+        out.append({"kind": kind, "label": label, "url": url})
+    if len(out) > MAX_PROFILE_LINKS:
+        raise HTTPException(status_code=400, detail=f"Keep up to {MAX_PROFILE_LINKS} links.")
+    return out
+
+
+def _saved_links(db: Session, profile: CareerProfile) -> list[dict] | None:
+    """The saved links, or None before migration 0013 is applied (the name and contact line still load)."""
+    try:
+        return [dict(link) for link in (profile.profile_links or [])]
+    except (OperationalError, ProgrammingError):
+        db.rollback()
+        return None
+
+
+def header_contact(contact_line: str | None, links: list | None) -> str | None:
+    """The one plain-text line a resume header prints: the contact line, then each saved link without its https://.
+    A link already written in the contact line is not repeated."""
+    base = (contact_line or "").strip()
+    parts = [base] if base else []
+    for link in links or []:
+        shown = re.sub(r"^https?://(www\.)?", "", link.get("url") or "", flags=re.I).rstrip("/")
+        if shown and shown.lower() not in base.lower():
+            parts.append(shown)
+    return " | ".join(parts) or None
 
 
 @router.get("/profile")
@@ -1803,7 +2123,9 @@ async def get_profile(
 ):
     profile = get_career_profile_or_404(db, current_user)
     with schema_upgrade_guard(db, "Profile details"):
-        return _profile_basics(profile)
+        out = _profile_basics(profile)
+    out["links"] = _saved_links(db, profile)
+    return out
 
 
 @router.put("/profile")
@@ -1818,6 +2140,7 @@ async def update_profile(
         raise HTTPException(status_code=400, detail=f"Name is too long ({MAX_DISPLAY_NAME_CHARS} characters max).")
     if contact_line and len(contact_line) > MAX_CONTACT_LINE_CHARS:
         raise HTTPException(status_code=400, detail=f"Contact line is too long ({MAX_CONTACT_LINE_CHARS} characters max).")
+    links = clean_profile_links(req.links) if req.links is not None else None
 
     profile = get_career_profile_or_404(db, current_user)
     with schema_upgrade_guard(db, "Profile details"):
@@ -1825,7 +2148,16 @@ async def update_profile(
         profile.contact_line = contact_line
         db.commit()
         db.refresh(profile)
-        return _profile_basics(profile)
+        out = _profile_basics(profile)
+    if links is not None:
+        with schema_upgrade_guard(db, "Profile links", migration="0013"):
+            profile.profile_links = links
+            db.commit()
+            db.refresh(profile)
+        out["links"] = links
+    else:
+        out["links"] = _saved_links(db, profile)
+    return out
 
 
 # --- Preferred resume layout (migration 0009): pick it once, every download menu starts on it.
@@ -2078,6 +2410,7 @@ async def export_career_profile_readable(
     except (OperationalError, ProgrammingError):
         db.rollback()  # resume-header columns need migration 0008: the copy still works without them
         name = contact = None
+    contact = header_contact(contact, _saved_links(db, profile))
     try:
         docx_bytes = build_profile_copy_bytes(data, name, contact)
     except Exception as e:
