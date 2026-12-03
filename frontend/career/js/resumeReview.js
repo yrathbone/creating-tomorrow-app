@@ -198,18 +198,27 @@ let currentDraft = null;
 // - checked every time the candidate opens the resume-upload area, so
 // leaving mid-interview and coming back later (or from another device)
 // doesn't lose their place.
+const resumeExpiredNotice = document.getElementById("resume-expired-notice");
+const EXPIRED_DRAFT_NOTICE = "Your previous interview draft expired after 30 days of inactivity. You can start a new interview by uploading your resume.";
+
 async function checkForResumeDraft() {
   resumeDraftPrompt.hidden = true;
   resumeUploadState.hidden = true;
   resumeQuestionsState.hidden = true;
   resumeReviewState.hidden = true;
+  resumeExpiredNotice.textContent = "";
 
   try {
     const res = await authedFetch("/api/career/resume-draft");
     if (!res.ok) throw new Error();
     currentDraft = await res.json();
 
-    if (currentDraft) {
+    if (currentDraft && currentDraft.expired) {
+      // The server removed a draft that passed its 30-day limit on this request. Say so once; the next load shows no notice.
+      currentDraft = null;
+      resumeExpiredNotice.textContent = EXPIRED_DRAFT_NOTICE;
+      resumeUploadState.hidden = false;
+    } else if (currentDraft) {
       document.getElementById("draft-updated-at").textContent = currentDraft.updated_at
         ? new Date(currentDraft.updated_at).toLocaleString()
         : "earlier";
