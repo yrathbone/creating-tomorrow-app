@@ -5,12 +5,13 @@ change, and the member can discard it sooner (DELETE /api/career/resume-draft, u
 each UPDATE of the row (the ORM's onupdate), so reassigning a field moves it. An in-place change to a list or dict field
 is not written and does not move it. Reads do not extend it.
 
-Two enforcement points, both server-side and both deleting the row. Neither is fully active yet:
-  - live_draft(): deletes an expired draft when it is called. On this branch no member route calls it, so
-    GET /api/career/resume-draft still returns an expired draft until the sweep runs.
+Two enforcement points, both server-side and both deleting the row:
+  - live_draft(): deletes an expired draft when a draft-loading member route calls it (career/routes.py: GET, DELETE,
+    resume-start, resume-discover and resume-save). An expired draft then counts as no draft: GET returns null, and the
+    frontend shows the upload step, as it does for a member with no draft.
   - sweep_stale_drafts(): removes every expired draft in one pass. career/draft_sweep.py runs it. The Render cron that
-    would run that job is declared in render.yaml but not created, so no scheduled deletion happens yet. Do not describe
-    the 30-day rule as active until a member route calls live_draft() or the cron is created and reviewed.
+    would run that job is declared in render.yaml but not created, so no scheduled deletion happens yet. Drafts that are
+    never read again are removed only by the sweep, once it is scheduled.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -19,10 +20,6 @@ from sqlalchemy.orm import Session
 from models import ResumeIngestionDraft
 
 DRAFT_RETENTION = timedelta(days=30)
-
-# The one response for an interview that has expired, was discarded, or never existed: HTTP 409, nothing sent to the AI,
-# nothing saved to the Career Profile. The member starts the interview again from their resume.
-DRAFT_GONE_MESSAGE = "This interview has expired or was discarded. Start again from your resume."
 
 
 def _utc(dt: datetime | None) -> datetime | None:
