@@ -2,7 +2,8 @@
 
 An expired draft is deleted by the first draft-loading route that touches it, and then counts as no draft. On the GET
 that removes it, the answer is {"expired": true} so the frontend can show a one-time notice; later GETs return null,
-which the frontend treats as "upload a resume". Nothing is sent to the AI for a draft that is gone, and a recent draft
+which the frontend treats as "upload a resume". The server saves nothing to a draft that is gone. resume-discover still
+calls the AI with the data the client sends, as it did before this change; only the saving is skipped. A recent draft
 behaves as before.
 """
 import os

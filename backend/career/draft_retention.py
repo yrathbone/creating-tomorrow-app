@@ -10,9 +10,9 @@ Two enforcement points, both server-side and both deleting the row:
     GET, DELETE, resume-start, resume-discover and resume-save). On GET, the request that removed the draft answers
     {"expired": true}, so the frontend can show a one-time notice; every later GET answers null. Nothing is stored
     about the expiry. A draft with no recorded last change is removed without the notice.
-  - sweep_stale_drafts(): removes every expired draft in one pass. career/draft_sweep.py runs it. The Render cron that
-    would run that job is declared in render.yaml but not created, so no scheduled deletion happens yet. Drafts that are
-    never read again are removed only by the sweep, once it is scheduled.
+  - sweep_stale_drafts(): removes every expired draft in one pass. career/draft_sweep.py runs it by hand. No Render cron
+    is declared on this branch (render.yaml has no sweep job), so no scheduled deletion happens. A draft that is never
+    read again is kept until a member loads a draft route or the sweep is scheduled under a separate approval.
 """
 from datetime import datetime, timedelta, timezone
 
