@@ -2,6 +2,8 @@
 import contextlib
 import io
 import os
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -168,6 +170,17 @@ class EndpointTests(unittest.TestCase):
         for path in ("/docs", "/redoc", "/openapi.json"):
             with self.subTest(path):
                 self.assertEqual(self.client.get(path).status_code, 404)
+
+    def test_api_docs_come_on_only_when_the_developer_switch_is_set(self):
+        # The switch is read when the app is built, so check it in a fresh interpreter.
+        backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = dict(os.environ, CT_API_DOCS="1")
+        out = subprocess.run(
+            [sys.executable, "-c", "import main; print(main.app.docs_url)"],
+            cwd=backend, env=env, capture_output=True, text=True, timeout=180,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr[-800:])
+        self.assertEqual(out.stdout.strip().splitlines()[-1], "/docs")
 
     def test_the_health_page_says_how_visitors_are_told_apart_without_showing_any_address(self):
         with mock.patch.object(main, "check_ai_key", lambda: "ok"), mock.patch.dict(os.environ, {"CT_HEALTH_DETAIL": "1"}):
