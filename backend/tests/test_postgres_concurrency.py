@@ -3,7 +3,7 @@
 Runs ONLY against the configured disposable self-hosted C-52 test database (tests/harness/pg_test_config.py). Synthetic members only.
 All tables live in a dedicated schema created for this run and dropped at the end. Real token verification is used
 (the test signing key is generated at run time, as in test_signed_in_harness.py). Nothing is printed except results.
-The target server major version is PostgreSQL 16.
+The target server major version is PostgreSQL 18 (the version the production and staging databases run).
 """
 import os
 import sys
@@ -147,7 +147,7 @@ class PostgresConcurrencyIsolation(unittest.TestCase):
     def test_server_identity_is_the_expected_test_branch_and_tls(self):
         self.assertEqual(VERIFIED["database"], EXPECTED_DB)
         self.assertTrue(VERIFIED["tls"])
-        print(f"\n[pg] server major version {VERIFIED['server_major_version']}; PostgreSQL 16 is NOT established by this run.")
+        print(f"\n[pg] server major version {VERIFIED['server_major_version']} (configured target: {CFG['major']}).")
 
     # ------------------------------------------------------------------ 200-link cap under concurrency
     def test_200_link_cap_holds_under_ten_simultaneous_creates(self):
