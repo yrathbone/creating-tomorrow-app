@@ -7,7 +7,7 @@ name: PR 75 PostgreSQL validation
 on:
   workflow_dispatch:
   push:
-    branches: [review/pr75-postgres-validation]
+    branches: [review/pr75-postgres-validation, review/pr75-wire-live-draft]
 
 permissions:
   contents: read
