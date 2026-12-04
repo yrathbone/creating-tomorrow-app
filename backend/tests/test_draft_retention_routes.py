@@ -131,23 +131,24 @@ class CheckDraftExpiryFlag(unittest.TestCase):
     def _db_with(self, draft):
         db = mock.MagicMock()
         db.query.return_value.filter_by.return_value.one_or_none.return_value = draft
+        db.execute.return_value.rowcount = 1  # the compare-and-set delete matched the row
         return db
 
     def test_an_expired_draft_with_a_last_change_is_removed_and_flagged(self):
-        draft = type("Row", (), {"updated_at": datetime.now(timezone.utc) - timedelta(days=31)})()
+        draft = type("Row", (), {"id": 7, "updated_at": datetime.now(timezone.utc) - timedelta(days=31)})()
         db = self._db_with(draft)
         got, expired = check_draft(db, 1)
         self.assertIsNone(got)
         self.assertTrue(expired)
-        db.delete.assert_called_once_with(draft)
+        db.execute.assert_called_once()  # compare-and-set DELETE (see test_draft_retention_cas)
 
     def test_an_expired_draft_without_a_last_change_is_removed_without_the_flag(self):
-        draft = type("Row", (), {"updated_at": None})()
+        draft = type("Row", (), {"id": 7, "updated_at": None})()
         db = self._db_with(draft)
         got, expired = check_draft(db, 1)
         self.assertIsNone(got)
         self.assertFalse(expired)
-        db.delete.assert_called_once_with(draft)
+        db.execute.assert_called_once()
 
     def test_a_live_draft_is_returned_unflagged_and_kept(self):
         draft = type("Row", (), {"updated_at": datetime.now(timezone.utc) - timedelta(days=2)})()
