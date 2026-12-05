@@ -35,6 +35,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
+      # Pin the review to the exact commits the label was applied to, so a later push cannot change what was reviewed.
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       REPO: ${{ github.repository }}
       MODEL: ${{ vars.CODEX_REVIEW_MODEL }}
       API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -52,8 +55,9 @@ jobs:
       - name: Fetch the pull request diff through the REST API (no checkout)
         run: |
           set -euo pipefail
+          # Compare the two pinned SHAs (three-dot, i.e. from the merge base to the head), not the live PR.
           gh api -H "Accept: application/vnd.github.v3.diff" \
-            "repos/$REPO/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.diff"
+            "repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/pr.diff"
           bytes=$(wc -c < "$RUNNER_TEMP/pr.diff")
           if [ "$bytes" -gt "$MAX_DIFF_BYTES" ]; then
             head -c "$MAX_DIFF_BYTES" "$RUNNER_TEMP/pr.diff" > "$RUNNER_TEMP/pr-trimmed.diff"
@@ -85,9 +89,11 @@ jobs:
             --data-binary @"$RUNNER_TEMP/request.json" \
             -o "$RUNNER_TEMP/response.json"
           {
-            echo "## Codex review (read-only) for PR #$PR_NUMBER"
+            echo "## Codex review (read-only) for PR #$PR_NUMBER at $HEAD_SHA"
             echo
             echo "_Advisory output from a model. A human decides; nothing was posted or changed._"
             echo
-            jq -r '.output_text // ("No text returned. API error: " + ((.error.message // "unknown") | tostring))' "$RUNNER_TEMP/response.json"
+            # The Responses API returns text under output[].content[] with type output_text (there is no top-level output_text in the raw JSON).
+            jq -r '([.output[]? | select(.type == "message") | .content[]? | select(.type == "output_text") | .text] | join("\n")) as $t
+              | if $t != "" then $t else "No text returned. API error: " + ((.error.message // "unknown") | tostring) end' "$RUNNER_TEMP/response.json"
           } >> "$GITHUB_STEP_SUMMARY"
