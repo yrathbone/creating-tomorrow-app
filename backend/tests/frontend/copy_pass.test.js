@@ -31,17 +31,16 @@ test("resume is written with no accents in every message the scripts show", () =
   }
 });
 
-test("sentences the scripts show use curly apostrophes", () => {
+test("text the scripts show uses curly apostrophes, in sentences and fragments alike", () => {
   for (const f of scripts()) {
-    // A sentence: has a space and ends with a full stop, question mark or exclamation mark.
-    const bad = strings(read(f)).filter((s) => / /.test(s) && /[.?!]$/.test(s) && /[A-Za-z]'[a-z]/.test(s));
+    const bad = strings(read(f)).filter((s) => / /.test(s) && /[A-Za-z]'[a-z]/.test(s));
     assert.deepStrictEqual(bad, [], f);
   }
 });
 
-test("no API path is shown in a sentence the scripts show", () => {
+test("no API path is shown in text the scripts show", () => {
   for (const f of scripts()) {
-    const bad = strings(read(f)).filter((s) => / /.test(s) && /[.?!]$/.test(s) && /\/api\//.test(s));
+    const bad = strings(read(f)).filter((s) => / /.test(s) && /\/api\//.test(s));
     assert.deepStrictEqual(bad, [], f);
   }
 });
