@@ -153,13 +153,20 @@ def reset() -> None:
     IN_FLIGHT.reset()
 
 
-def client_key(headers: dict, client) -> str:
-    """The visitor's address as a rate-limit key. IPv6 visitors are grouped by their /64 (one household or device owns a whole /64)."""
-    raw = None
-    if headers.get("cf-ray") and headers.get("cf-connecting-ip"):
-        raw = headers["cf-connecting-ip"].strip()
-    elif client:
-        raw = client[0]
+EDGE_HEADER = "x-ct-edge"            # set by our own Cloudflare zone (Transform Rule), never by a browser
+UNVERIFIED_EDGE_KEY = "unverified-edge"
+
+
+def _edge_verified(headers: dict) -> bool | None:
+    """None when no edge secret is configured (old behaviour). Otherwise whether the request carries our zone's secret."""
+    secret = os.environ.get("CT_EDGE_SECRET", "")
+    if not secret:
+        return None
+    import hmac
+    return hmac.compare_digest(headers.get(EDGE_HEADER, ""), secret)
+
+
+def _ip_key(raw) -> str:
     try:
         ip = ipaddress.ip_address(raw)
     except (ValueError, TypeError):
@@ -167,6 +174,27 @@ def client_key(headers: dict, client) -> str:
     if ip.version == 6:
         return str(ipaddress.ip_network(f"{ip}/64", strict=False))
     return str(ip)
+
+
+def client_key(headers: dict, client) -> str:
+    """The visitor's address as a rate-limit key. IPv6 visitors are grouped by their /64 (one household or device owns a whole /64).
+
+    CF-Connecting-IP is trusted on the assumption that every request crossed Cloudflare. Optional hardening (Q1,
+    2026-12-04, review only): with CT_EDGE_SECRET set, the header is trusted only on requests that carry our zone's
+    secret in X-CT-Edge. CT_EDGE_MODE=shadow (default) keeps the old key and logs unverified requests; strict puts every
+    unverified request in one shared bucket, so faked addresses cannot multiply the per-visitor allowance."""
+    raw = None
+    if headers.get("cf-ray") and headers.get("cf-connecting-ip"):
+        raw = headers["cf-connecting-ip"].strip()
+    elif client:
+        raw = client[0]
+    key = _ip_key(raw)
+    verified = _edge_verified(headers)
+    if verified is False:
+        print(f"[abuse] request without the edge header visitor={_short(key)}")
+        if os.environ.get("CT_EDGE_MODE", "shadow").strip().lower() == "strict":
+            return UNVERIFIED_EDGE_KEY
+    return key
 
 
 def _short(key: str) -> str:
