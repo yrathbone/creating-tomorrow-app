@@ -347,7 +347,7 @@ def _call_with_retry(label: str, system_prompt: str, user_prompt: str, tools: li
             )
         except anthropic.APIError as e:
             _diagnose("provider_error " + describe_provider_error(e))
-            raise ElevateError("We couldn't complete this step right now. Please try again.") from e
+            raise ElevateError("We couldn’t complete this step right now. Please try again.") from e
 
         log_usage(label, response)
         try:
@@ -355,7 +355,7 @@ def _call_with_retry(label: str, system_prompt: str, user_prompt: str, tools: li
         except ValueError as e:
             _diagnose(str(e))
 
-    raise ElevateError("We couldn't complete this step right now. Please try again.")
+    raise ElevateError("We couldn’t complete this step right now. Please try again.")
 
 
 def analyze_for_discovery(resume_text: str) -> dict:

@@ -233,7 +233,7 @@ def start_resume_review(resume_text: str, pdf_document_b64: str | None = None) -
             )
         except anthropic.APIError as e:
             _diagnose("provider_error " + describe_provider_error(e))
-            raise IngestionError("We couldn't process that resume right now. Please try again.") from e
+            raise IngestionError("We couldn’t process that resume right now. Please try again.") from e
 
         log_usage("career_resume_start", response)
         try:
@@ -243,4 +243,4 @@ def start_resume_review(resume_text: str, pdf_document_b64: str | None = None) -
         except ValueError as e:
             _diagnose(str(e))
 
-    raise IngestionError("We couldn't process that resume right now. Please try again.")
+    raise IngestionError("We couldn’t process that resume right now. Please try again.")

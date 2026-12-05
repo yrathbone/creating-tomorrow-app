@@ -265,7 +265,7 @@ function renderResults(data) {
   const expNote = document.getElementById("experience-note");
   const expDetail = document.getElementById("experience-detail");
   if (!exp.supplied) {
-    expNote.textContent = exp.note || "I don’t have your experience yet - paste it or include a screenshot, and I’ll take a look.";
+    expNote.textContent = exp.note || "I don’t have your experience yet — paste it or include a screenshot, and I’ll take a look.";
     expNote.hidden = false;
     expDetail.hidden = true;
   } else {
@@ -384,7 +384,7 @@ function renderSection(sectionData, prefix, ids) {
   const section = sectionData || {};
 
   if (!section.supplied) {
-    note.textContent = section.note || `I don’t have your ${prefix} yet - paste it or include a screenshot, and I’ll take a look.`;
+    note.textContent = section.note || `I don’t have your ${prefix} yet — paste it or include a screenshot, and I’ll take a look.`;
     note.hidden = false;
     detail.hidden = true;
     return;

@@ -390,7 +390,7 @@ async def api_profile_review(
         if screenshot.content_type not in ALLOWED_IMAGE_TYPES:
             raise HTTPException(
                 status_code=400,
-                detail=f"That file type isn't supported yet. Please upload PNG, JPG, or WEBP screenshots.",
+                detail=f"That file type isn’t supported yet. Please upload PNG, JPG, or WEBP screenshots.",
             )
         image_bytes = await screenshot.read()
         if len(image_bytes) > MAX_IMAGE_BYTES:

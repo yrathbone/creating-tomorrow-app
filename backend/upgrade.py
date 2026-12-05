@@ -310,7 +310,7 @@ def upgrade(resume_text: str) -> dict:
             )
         except anthropic.APIError as e:
             _diagnose("provider_error " + describe_provider_error(e))
-            raise UpgradeError("We couldn't complete this upgrade right now. Please try again.") from e
+            raise UpgradeError("We couldn’t complete this upgrade right now. Please try again.") from e
 
         log_usage("refine", response)
         try:
@@ -320,7 +320,7 @@ def upgrade(resume_text: str) -> dict:
             _diagnose(str(e))
 
     if parsed is None:
-        raise UpgradeError("We couldn't complete this upgrade right now. Please try again.")
+        raise UpgradeError("We couldn’t complete this upgrade right now. Please try again.")
 
     resume_data = parsed["resume_data"]
     resume_data["skills_heading"] = "CORE EXPERTISE"
