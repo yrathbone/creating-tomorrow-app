@@ -1,6 +1,6 @@
 # AGENTS.md: instructions for Codex (independent auditor)
 
-This file is read by Codex and other coding agents that work in this repository. It is written for **Codex in its role as Creating Tomorrow's independent quality auditor**, and it is proposed as the single agent entry point for this repository. (Open PR #219 proposes a different root `AGENTS.md`; which one is adopted is a founder decision still pending.) Sections 2, 8 and 9 apply to the auditor. Sections 1 and 3 (roles and release gates) apply to every person and agent. Sections 4 to 7 are a shared map.
+This file is read by Codex and other coding agents that work in this repository. It is written for **Codex in its role as Creating Tomorrow's independent quality auditor**, and it is proposed as the single agent entry point for this repository. On 5 December 2026 the founder chose this file over the different root `AGENTS.md` in open PR #219 as the proposed canonical instructions. Merging this file and the disposition of #219 each still need separate founder authorization. Sections 2, 8 and 9 apply to the auditor. Sections 1 and 3 (roles and release gates) apply to every person and agent. Sections 4 to 7 are a shared map.
 
 Everything an audit needs is in this public repository. An auditor does not need access to the private operations records, and should not ask for it; the assignment supplies any context beyond the code.
 
