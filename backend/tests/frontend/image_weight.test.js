@@ -35,6 +35,11 @@ test("the article heroes are lazy, so the three hidden articles do not download 
   for (const h of heroes) assert.match(h, /loading="lazy"/);
 });
 
+test("the article that is shown loads its hero right away", () => {
+  const html = read("article.html");
+  assert.match(html, /richMain\.hidden = false;[\s\S]{0,300}querySelector\("\.ats-hero img"\)[\s\S]{0,80}hero\.loading = "eager"/);
+});
+
 test("width and height keep each drawing's shape, so the layout does not move", () => {
   for (const page of PAGES) {
     for (const m of read(page).matchAll(/<img[^>]+src="img\/home\/(career-tool-(?:improve|match)-3d|guide-(?:resume|interview)-photo)\.webp"[^>]*>/g)) {

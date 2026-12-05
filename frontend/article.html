@@ -511,7 +511,12 @@
       // These articles have a fully custom rich template instead of the
       // generic markdown render - every other slug is unaffected below.
       document.getElementById("generic-article-main").hidden = true;
-      document.getElementById(richTemplates[slug].mainId).hidden = false;
+      const richMain = document.getElementById(richTemplates[slug].mainId);
+      richMain.hidden = false;
+      // The heroes are lazy so the three hidden articles skip theirs; the one
+      // shown is near the top of the page, so it loads right away.
+      const hero = richMain.querySelector(".ats-hero img");
+      if (hero) hero.loading = "eager";
       document.title = richTemplates[slug].title;
     } else if (!slug || !meta) {
       bodyEl.innerHTML = "<p>That article doesn’t exist. <a href=\"learn.html\">Back to Learn</a>.</p>";
