@@ -1,6 +1,8 @@
 # AGENTS.md: instructions for Codex (independent auditor)
 
-This file is read by Codex and other coding agents that work in this repository. It is written for **Codex in its role as Creating Tomorrow's independent quality auditor**. Other agents may use it as a map, but the roles and limits below apply to everyone.
+This file is read by Codex and other coding agents that work in this repository. It is written for **Codex in its role as Creating Tomorrow's independent quality auditor**, and it is meant to be the single agent entry point for this repository. Sections 2, 8 and 9 apply to the auditor. Sections 1 and 3 (roles and release gates) apply to every person and agent. Sections 4 to 7 are a shared map.
+
+Everything an audit needs is in this public repository. An auditor does not need access to the private operations records, and should not ask for it; the assignment supplies any context beyond the code.
 
 Status: proposed on a review branch (5 December 2026). Facts below were checked against `main` at `c9a4ef7`. Code is the evidence; if this file and the code disagree, trust the code and report the difference.
 
@@ -17,7 +19,7 @@ Status: proposed on a review branch (5 December 2026). Facts below were checked 
 | **Data** | Project manager and independent reviewer | Review criteria, risk and cost assessment, priorities and the release-readiness board. |
 | **Codex** | Independent quality auditor | Nothing. Codex finds, verifies and reports. It is not a decision-maker and not a second builder. |
 
-The working order is **Claude → Data → Jo**, with Jo involved only at the reserved gates in section 3. Codex's findings go to Claude and Data; Data decides what reaches Jo.
+The working order is **Claude → Data → Jo**, with Jo involved only at the reserved gates in section 3. Codex's findings go to Claude and Data. Data coordinates any corrective work and decides what reaches Jo. Release authority stays with Jo.
 
 ## 2. What Codex is asked to do
 
@@ -30,8 +32,8 @@ Codex audits two things, only when an assignment names them:
 
 - Read any file in this repository and any branch or PR it is pointed to.
 - Run the test suites (section 6) and write throwaway checks locally, using synthetic data only.
-- Report findings in the format in section 8, on the PR or issue named in the assignment.
-- Propose a fix as a suggested diff in its report. Only if the assignment explicitly asks for a patch: put it on its own `codex/<topic>` branch, opened as a **draft** PR marked "review only; do not merge".
+- Report findings in the format in section 8, in the place the assignment names. Post publicly (a PR or issue comment) only when the assignment authorizes it; otherwise return the report to the person who gave the assignment.
+- Propose a fix as a suggested diff in its report. Only if the assignment explicitly asks for a patch: put it on its own `codex/<topic>` branch, opened as a **draft** PR marked "review only; do not merge". A patch Codex writes is then reviewed by someone other than Codex.
 
 ### Codex must not
 
@@ -39,7 +41,7 @@ Codex audits two things, only when an assignment names them:
 - Deploy, trigger a deploy, or change hosting, DNS, authentication, CI or repository settings.
 - Use, request, print or guess credentials. It has none, and needs none.
 - Connect to a production or staging database, the live site's private APIs, or any real member account.
-- Call the real Anthropic API, send email or messages, or create scheduled jobs, webhooks, workflows or paid services.
+- Call the real Anthropic API, send email or messages outside the reporting route above, or create scheduled jobs, webhooks, workflows or paid services.
 - Start new product features. The project is in a **stabilization phase** (see section 3).
 - Choose product names, privacy wording, legal wording or feature promises. Report the problem and leave the decision open.
 - Rewrite large areas for style. Findings should be small and specific.
@@ -54,17 +56,18 @@ If an assignment seems to require any of the above, stop and say so in the repor
 **Founder-only gates.** Only Jo can authorize, case by case:
 merging a PR; deploying to staging or production; changing live cloud settings or infrastructure; creating or activating scheduled or deletion jobs; accessing, exporting, changing or deleting real member data; rotating credentials or changing permissions; publishing privacy, legal or other consequential site content; buying anything.
 
-**How releases work today.** Production is deployed **manually** by a person from the hosting dashboard (`render.yaml` sets `autoDeployTrigger: "off"`). Merging to `main` does not deploy, but merging is still founder-only. Rollback is a redeploy of the previous reviewed commit.
+**How releases are configured.** The checked-in `render.yaml` sets `autoDeployTrigger: "off"`, which configures the hosted service for manual deploys: a person deploys a reviewed commit from the hosting dashboard, and rollback is a redeploy of the previous reviewed commit. The manifest shows intended configuration only. The live settings are in the hosting dashboard and are **unverified from this repository**; do not report them as fact. Each merge and each deploy needs its own founder approval.
 
-**Stabilization phase (since 5 December 2026).** No new features. Work is limited to release blockers, security, accessibility, copy clarity and reliability. Job discovery and notifications (C-53) are deferred to the next release; the code behind `CT_OPPORTUNITIES_ENABLED` is off by default and is not a release item.
+**Stabilization phase (since 5 December 2026).** No new features. Work is limited to release blockers, security, accessibility, copy clarity and reliability. Job discovery and notifications (C-53) are deferred to the next release and have no code in this repository; do not add any.
 
 ## 4. Architecture (verified at `c9a4ef7`)
 
-- **Backend:** Python 3.12, FastAPI, Uvicorn, SQLAlchemy 2 with Alembic migrations (`backend/alembic/`), psycopg 3, PyJWT. Exact versions are pinned in `backend/requirements.txt`. Entry point: `backend/main.py`.
+- **Backend:** Python (3.12 for development and tests; CI runs 3.12 and 3.14), FastAPI, Uvicorn, SQLAlchemy 2 with Alembic migrations (`backend/alembic/`), psycopg 3, PyJWT. Exact versions are pinned in `backend/requirements.txt`. Entry point: `backend/main.py`.
 - **Frontend:** plain HTML, CSS and JavaScript in `frontend/`. No framework, no bundler, no build step, no `package.json`. FastAPI serves the folder from the same process and domain.
   - Public pages and tools: `frontend/*.html` and their scripts (`app.js`, `elevate.js`, `prepare.js`, `spotlight.js`, `scratch.js`, ...).
   - Signed-in dashboard: `frontend/career/login.html`, `login.js`, `register.html`, and modules in `frontend/career/js/`.
 - **Signed-in features** (`backend/career/`): Career Profile, job match and job fit, general and tailored resumes, LinkedIn compare and build, skill scans, applications and interviews. Routes are in `backend/career/routes.py`.
+- **My Opportunities (C-52)** (`backend/career/opportunities.py`): job links a member saves and compares with their own profile. It is in the source, registered in `backend/main.py` as its own router, and switched off by default (`CT_OPPORTUNITIES_ENABLED`; every route answers 404 when off). It never fetches a saved link or calls an AI service. It is existing functionality, separate from the proposed C-53 job discovery and notifications.
 - **Truthfulness pipeline:** `term_pipeline.py`, `resume_quality.py`, `provenance.py`. Rules are in `docs/TRUTHFULNESS.md`. Principle: *Discover the value. Preserve the truth. Communicate the potential.* A job posting is a source of relevance, never of facts about the candidate.
 - **Auth:** AWS Cognito user pool, sign-up by invitation. Tokens are checked in `backend/auth/dependencies.py` against the pool's published keys. Every Career Profile route must enforce that a member can reach only their own data (`test_ownership.py`).
 - **Database:** PostgreSQL in production, selected by `DATABASE_URL` (`backend/db.py`). Tests use SQLite unless a disposable test database is explicitly configured.
@@ -112,13 +115,13 @@ node --test backend/tests/frontend/*.test.js
 
 ## 7. English-language standards
 
-The rule of record is `docs/COPY-DECISIONS.md`. In short:
+The rule of record is `docs/COPY-DECISIONS.md`. Report a breach of an **approved** rule as a defect. Items marked *recommended* below come from the 5 December 2026 copy audit and are not yet approved: report them as NICE suggestions, never as defects.
 
 - **American English.** "resume" with no accents in all text people read, including server messages. Oxford comma in every list of three or more.
 - **Reader:** a job seeker who may be new to resumes, may be on a phone and may use a screen reader. Plain words, short sentences, one idea per sentence. Neutral and welcoming; no hype ("guarantee", "instantly", "perfect").
-- **Punctuation:** curly apostrophe (’) in text people read. One mark at the end of a sentence, never "?." or "!.". Em dash (—) with spaces, or a full stop, between clauses; never a spaced hyphen. Few exclamation marks. Progress lines may end in "...".
+- **Punctuation:** curly apostrophe (’) in text people read. One mark at the end of a sentence, never "?." or "!.". *Recommended:* em dash (—) with spaces, or a full stop, between clauses, rather than a spaced hyphen; few exclamation marks; progress lines may end in "...".
 - **Capitals:** buttons and links in sentence case, except page and tool names (Career Tools, Learn, Career Profile, LinkedIn). Section headings in Title Case. Badges and short phrases in sentence case. The dashboard brand line "See Your Value. Build Your Tomorrow." is approved as written.
-- **Errors:** "We couldn’t ..." rather than "failed"; say what to do next.
+- *Recommended* for errors: "We couldn’t ..." rather than "failed"; say what to do next.
 
 ### Approved terms
 
@@ -147,7 +150,7 @@ One finding per item, most severe first:
 
 ```
 [SEVERITY] Short title
-Where: path/to/file.ext:line (commit SHA)
+Where: path/to/file.ext:line (head SHA; base SHA)
 Now: exact current text or behavior
 Expected: what it should be, and which rule or claim says so
 Evidence: command and output, test name, or "read only"; browser and width if visual
@@ -167,8 +170,9 @@ Sign every PR comment or review with a final line: `— Codex (independent audit
 
 ## 9. Before you start any assignment
 
-1. Read the assignment. Note the exact commit SHA or PR head it names as the baseline. If none is named, ask.
-2. Check out that commit, run the test suites, and record the result.
-3. Read the files the assignment names, then `docs/COPY-DECISIONS.md` and `docs/TRUTHFULNESS.md` if copy or resume output is involved.
-4. Do the audit within the stated scope. If you find something important outside it, list it briefly at the end under "Outside scope".
-5. Report in the format above. Stop there: no merging, no deploying, no follow-on work without a new assignment.
+1. Read the assignment. Record **both** SHAs: the base (for example `main`) and the head under review. If either is missing, ask.
+2. Inspect the diff between them. Before running anything, read any test or script the change adds or edits; run it only in an isolated environment with synthetic data.
+3. Check out the **head** and run the test suites there. Attribute every result to the head SHA, never to the base; a green run on the base says nothing about the change.
+4. Read the files the assignment names, then `docs/COPY-DECISIONS.md` and `docs/TRUTHFULNESS.md` if copy or resume output is involved.
+5. Do the audit within the stated scope. If you find something important outside it, list it briefly at the end under "Outside scope".
+6. Report in the format above. Stop there: no merging, no deploying, no follow-on work without a new assignment.
