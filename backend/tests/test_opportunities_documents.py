@@ -158,9 +158,9 @@ class DocumentTests(unittest.TestCase):
         r = self.client.get("/api/career/export/readable")
         self.assertEqual(r.status_code, 200, r.text)
         text = "\n".join(p.text for p in Document(io.BytesIO(r.content)).paragraphs)
-        self.assertIn("APPROVED RÉSUMÉ DOCUMENTS FOR SAVED JOBS", text)
+        self.assertIn("APPROVED RESUME DOCUMENTS FOR SAVED JOBS", text)
         self.assertIn("Customer Service Lead", text)
-        self.assertIn("does not change when your résumé or layout changes", text)
+        self.assertIn("does not change when your resume or layout changes", text)
 
 
 if __name__ == "__main__":

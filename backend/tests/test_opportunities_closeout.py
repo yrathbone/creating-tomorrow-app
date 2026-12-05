@@ -1,5 +1,5 @@
 """C-52 closeout regression tests (offline, SQLite, synthetic data). Covers the authorised fixes:
-F01 recorded application résumé reference locked; F02 layout in the approval fingerprint; F03 URL identity and validation.
+F01 recorded application resume reference locked; F02 layout in the approval fingerprint; F03 URL identity and validation.
 
 The harness (database, users, client, feature switch set inside the tests) is borrowed from tests/test_opportunities.py.
 Concurrency behaviour needs PostgreSQL: here it is checked by recording the row locks the code requests (see LockSpy).
@@ -16,8 +16,8 @@ from tests import test_opportunities as base
 
 GOOD = base.GOOD_URL
 from career.routes import RECORDED_REFERENCE_LOCKED as LOCK_409
-VERSION_409 = "A job application recorded from a saved job uses this résumé version"
-APPROVAL_409 = "cannot change. The application keeps the résumé it was recorded with."
+VERSION_409 = "A job application recorded from a saved job uses this resume version"
+APPROVAL_409 = "cannot change. The application keeps the resume it was recorded with."
 
 
 class LockSpy:

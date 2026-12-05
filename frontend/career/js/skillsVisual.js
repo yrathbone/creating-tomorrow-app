@@ -91,7 +91,7 @@ function renderSkillGroups(container) {
 
   const tip = document.createElement("p");
   tip.className = "hint app-board-tip";
-  tip.textContent = "Hover a skill to see how you used it. Switch to List to edit, move or delete a skill.";
+  tip.textContent = "Hover a skill to see how you used it. Switch to List to edit, move, or delete a skill.";
   container.appendChild(tip);
 }
 

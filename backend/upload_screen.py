@@ -14,8 +14,8 @@ import re
 import unicodedata
 import zipfile
 
-REFUSED_WORD = "That Word file contains macros, embedded objects or remote content, which we can't accept. Save it again as a plain .docx, or paste the text instead."
-REFUSED_PDF = "That PDF contains scripts, attachments or interactive content, which we can't accept. Save or print it again as a plain PDF, or paste the text instead."
+REFUSED_WORD = "That Word file contains macros, embedded objects or remote content, which we can’t accept. Save it again as a plain .docx, or paste the text instead."
+REFUSED_PDF = "That PDF contains scripts, attachments or interactive content, which we can’t accept. Save or print it again as a plain PDF, or paste the text instead."
 
 # Word: parts and relationship types that carry code or remote content.
 _DOCX_BAD_PART = re.compile(r"(^|/)(vbaProject[^/]*|vbaData[^/]*)$|^word/(embeddings|activeX|macrosheets)/|\.bin$|^customUI/", re.I)

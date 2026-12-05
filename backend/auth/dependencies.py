@@ -64,7 +64,7 @@ def _refresh_jwks() -> None:
         _jwks_fetched_at = _jwks_last_attempt
     except Exception:
         if _jwks_cache is None:
-            raise HTTPException(status_code=503, detail="Couldn't reach the sign-in service. Please try again in a moment.")
+            raise HTTPException(status_code=503, detail="Couldn’t reach the sign-in service. Please try again in a moment.")
 
 
 def _find_key(kid: str) -> dict | None:
@@ -84,7 +84,7 @@ def _get_signing_key(kid: str) -> dict:
     if key:
         return key
     if now - _unknown_kids.get(kid, -1e9) < UNKNOWN_KID_SECONDS:
-        raise JWTError("Signing key not found in Cognito's published JWKS.")
+        raise JWTError("Signing key not found in Cognito’s published JWKS.")
     # could be genuine key rotation: refetch, but not more than once a minute
     if _jwks_last_attempt is None or now - _jwks_last_attempt >= JWKS_MIN_REFETCH_SECONDS:
         _refresh_jwks()
@@ -94,7 +94,7 @@ def _get_signing_key(kid: str) -> dict:
     if len(_unknown_kids) >= MAX_REMEMBERED_UNKNOWN_KIDS:
         _unknown_kids.clear()
     _unknown_kids[kid] = now
-    raise JWTError("Signing key not found in Cognito's published JWKS.")
+    raise JWTError("Signing key not found in Cognito’s published JWKS.")
 
 
 def get_current_user(

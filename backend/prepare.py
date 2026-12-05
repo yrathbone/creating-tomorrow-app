@@ -215,7 +215,7 @@ def prepare(job_description: str, resume_text: str = "") -> dict:
             )
         except anthropic.APIError as e:
             _diagnose("provider_error " + describe_provider_error(e))
-            raise PrepareError("We couldn't prepare your interview prep right now. Please try again.") from e
+            raise PrepareError("We couldn’t prepare your interview questions right now. Please try again.") from e
 
         log_usage("prepare", response)
         try:
@@ -223,4 +223,4 @@ def prepare(job_description: str, resume_text: str = "") -> dict:
         except ValueError as e:
             _diagnose(str(e))
 
-    raise PrepareError("We couldn't prepare your interview prep right now. Please try again.")
+    raise PrepareError("We couldn’t prepare your interview questions right now. Please try again.")

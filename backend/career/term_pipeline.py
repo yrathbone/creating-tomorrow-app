@@ -814,9 +814,9 @@ def truth_notice(struck: list, removed: list, held: list | None = None, restored
         notice["message"] = f"We left out {count} {noun} we couldn’t verify. Review your experience to make sure nothing important is missing."
     if held_lines:
         n = len(held_lines)
-        notice["held_message"] = (f"We held {n} {'line' if n == 1 else 'lines'} out of your résumé until you confirm {'it' if n == 1 else 'them'}. "
+        notice["held_message"] = (f"We held {n} {'line' if n == 1 else 'lines'} out of your resume until you confirm {'it' if n == 1 else 'them'}. "
                                   f"{'It uses' if n == 1 else 'They use'} stronger wording than you gave us, so {'it is' if n == 1 else 'they are'} not in your Word file yet. "
-                                  f"To include {'it' if n == 1 else 'them'}, tell us more about what you did in the interview, then rebuild your résumé.")
+                                  f"To include {'it' if n == 1 else 'them'}, tell us more about what you did in the interview, then rebuild your resume.")
     if restored:
         r = len(restored)
         notice["restored_message"] = (f"We put {r} {'line' if r == 1 else 'lines'} back to the wording you gave us, because our draft used a stronger word than you did.")

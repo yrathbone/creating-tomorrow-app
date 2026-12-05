@@ -163,7 +163,7 @@ def build_linkedin_draft(profile_text: str, resume_text: str = "") -> dict:
             )
         except anthropic.APIError as e:
             _diagnose("provider_error " + describe_provider_error(e))
-            raise LinkedInBuildError("We couldn't build your LinkedIn draft right now. Please try again.") from e
+            raise LinkedInBuildError("We couldn’t build your LinkedIn draft right now. Please try again.") from e
 
         log_usage("career_linkedin_build", response)
         try:
@@ -171,4 +171,4 @@ def build_linkedin_draft(profile_text: str, resume_text: str = "") -> dict:
         except ValueError as e:
             _diagnose(str(e))
 
-    raise LinkedInBuildError("We couldn't build your LinkedIn draft right now. Please try again.")
+    raise LinkedInBuildError("We couldn’t build your LinkedIn draft right now. Please try again.")

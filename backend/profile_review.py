@@ -279,7 +279,7 @@ def review_profile(images: list, pasted_text: str, pdf_text: str, resume_text: s
             )
         except anthropic.APIError as e:
             _diagnose("provider_error " + describe_provider_error(e))
-            raise ProfileReviewError("We couldn't complete this review right now. Please try again.") from e
+            raise ProfileReviewError("We couldn’t complete this review right now. Please try again.") from e
 
         log_usage("spotlight", response)
         try:
@@ -287,4 +287,4 @@ def review_profile(images: list, pasted_text: str, pdf_text: str, resume_text: s
         except ValueError as e:
             _diagnose(str(e))
 
-    raise ProfileReviewError("We couldn't complete this review right now. Please try again.")
+    raise ProfileReviewError("We couldn’t complete this review right now. Please try again.")
