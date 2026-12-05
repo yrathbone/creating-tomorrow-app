@@ -19,6 +19,28 @@ function strings(src) {
   return [...code.matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*?)\1/g)].map((m) => m[2]).filter((s) => s.includes(" ") || s.includes("\n"));
 }
 
+// Strings put on screen directly: text, labels and placeholders, including one-word strings that strings() skips.
+// Request URLs such as fetch("/api/x") are not display text, so they stay outside these checks.
+function displayStrings(src) {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\"'`])\/\/.*$/gm, "$1");
+  const q = "([\"'`])((?:\\\\.|(?!\\1)[^\\\\])*?)\\1";
+  const prop = new RegExp(String.raw`\.(?:textContent|innerText|innerHTML|placeholder|title)\s*\+?=\s*` + q, "g");
+  const attr = new RegExp(String.raw`setAttribute\(\s*["'](?:aria-label|title|placeholder)["']\s*,\s*` + q, "g");
+  return [...code.matchAll(prop), ...code.matchAll(attr)].map((m) => m[2]);
+}
+
+test("the display reader keeps one-word screen text and leaves request URLs out", () => {
+  const src = "el.textContent = 'résumé';\nb.innerText = \"Don't\";\nfetch('/api/x');\nb.setAttribute('aria-label', '/api/y');\nconst u = '/api/z';";
+  assert.deepStrictEqual(displayStrings(src), ["résumé", "Don't", "/api/y"]);
+});
+
+test("one-word screen text follows the same rules as sentences", () => {
+  for (const f of scripts()) {
+    const bad = displayStrings(read(f)).filter((s) => /résumé/i.test(s) || /[A-Za-z]'[a-z]/.test(s) || /\/api\//.test(s));
+    assert.deepStrictEqual(bad, [], f);
+  }
+});
+
 test("the string reader sees single quotes, backticks over two lines, and skips comments", () => {
   const got = strings("// a 'commented résumé' here\nconst a = 'one two';\nconst b = `three\nfour five`;\n/* 'gone too' */");
   assert.deepStrictEqual(got, ["one two", "three\nfour five"]);
