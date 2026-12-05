@@ -1,6 +1,7 @@
 """The AI-key health check: is the key actually accepted, not merely set."""
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -161,26 +162,52 @@ class EndpointTests(unittest.TestCase):
 
     def test_the_public_health_answer_shows_status_and_database_only(self):
         with mock.patch.object(main, "check_ai_key", lambda: "ok"), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": SECRET}):
+            os.environ.pop("CT_HEALTH_DETAIL", None)  # a developer's own switch must not change what this test sees
             body = self.client.get("/api/health").json()
         self.assertEqual(set(body), {"status", "database"})
         self.assertEqual(body["status"], "ok")
         self.assertNotIn(SECRET, str(body))
 
+    DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
+
+    def docs_statuses(self, switch):
+        """Build the app in a fresh interpreter with an explicit CT_API_DOCS value (None = unset), whatever the developer's
+        own environment holds, and request the three documentation paths. Returns {path: (status, body prefix)}."""
+        backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = {k: v for k, v in os.environ.items() if k not in ("CT_API_DOCS", "CT_HEALTH_DETAIL")}
+        if switch is not None:
+            env["CT_API_DOCS"] = switch
+        probe = (
+            "import json\n"
+            "from fastapi.testclient import TestClient\n"
+            "import main\n"
+            "c = TestClient(main.app)\n"
+            "out = {}\n"
+            f"for p in {self.DOCS_PATHS!r}:\n"
+            "    r = c.get(p)\n"
+            "    out[p] = [r.status_code, r.text if p.endswith('.json') else r.text[:200]]\n"
+            "print('RESULT ' + json.dumps(out))\n"
+        )
+        run = subprocess.run([sys.executable, "-c", probe], cwd=backend, env=env, capture_output=True, text=True, timeout=180)
+        self.assertEqual(run.returncode, 0, run.stderr[-800:])
+        line = [l for l in run.stdout.splitlines() if l.startswith("RESULT ")][-1]
+        return {p: tuple(v) for p, v in json.loads(line[len("RESULT "):]).items()}
+
     def test_api_docs_are_not_published_by_default(self):
-        for path in ("/docs", "/redoc", "/openapi.json"):
-            with self.subTest(path):
-                self.assertEqual(self.client.get(path).status_code, 404)
+        for switch in (None, "", "0", "true", "yes"):
+            got = self.docs_statuses(switch)
+            for path in self.DOCS_PATHS:
+                with self.subTest(switch=switch, path=path):
+                    self.assertEqual(got[path][0], 404)
 
     def test_api_docs_come_on_only_when_the_developer_switch_is_set(self):
-        # The switch is read when the app is built, so check it in a fresh interpreter.
-        backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        env = dict(os.environ, CT_API_DOCS="1")
-        out = subprocess.run(
-            [sys.executable, "-c", "import main; print(main.app.docs_url)"],
-            cwd=backend, env=env, capture_output=True, text=True, timeout=180,
-        )
-        self.assertEqual(out.returncode, 0, out.stderr[-800:])
-        self.assertEqual(out.stdout.strip().splitlines()[-1], "/docs")
+        got = self.docs_statuses("1")
+        for path in self.DOCS_PATHS:
+            with self.subTest(path=path):
+                self.assertEqual(got[path][0], 200)
+        schema = json.loads(got["/openapi.json"][1])
+        self.assertIn("openapi", schema)
+        self.assertIn("/api/health", schema["paths"])
 
     def test_the_health_page_says_how_visitors_are_told_apart_without_showing_any_address(self):
         with mock.patch.object(main, "check_ai_key", lambda: "ok"), mock.patch.dict(os.environ, {"CT_HEALTH_DETAIL": "1"}):
