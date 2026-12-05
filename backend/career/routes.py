@@ -85,7 +85,7 @@ def get_career_profile_or_404(db: Session, current_user: User) -> CareerProfile:
     if profile is None:
         raise HTTPException(
             status_code=404,
-            detail="You don’t have a Career Profile yet. Give your consent on your dashboard first.",
+            detail="You don’t have a Career Profile yet. To give your consent and create one, sign in and select “I understand — create my Career Profile.”",
         )
     return profile
 

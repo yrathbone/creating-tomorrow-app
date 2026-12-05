@@ -13,15 +13,16 @@ const scripts = () => [
   ...fs.readdirSync(path.join(FRONTEND, "career", "js")).filter((f) => f.endsWith(".js")).map((f) => "career/js/" + f),
   "career/login.js",
 ];
-// The quoted strings on lines that are not comments.
+// Every quoted string (double, single or backtick, including backtick strings over several lines), with comments removed.
 function strings(src) {
-  const out = [];
-  for (const line of src.split(/\r?\n/)) {
-    if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
-    for (const m of line.matchAll(/(["`])((?:\\.|(?!\1)[^\\])*)\1/g)) out.push(m[2]);
-  }
-  return out;
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\"'`])\/\/.*$/gm, "$1");
+  return [...code.matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*?)\1/g)].map((m) => m[2]).filter((s) => s.includes(" ") || s.includes("\n"));
 }
+
+test("the string reader sees single quotes, backticks over two lines, and skips comments", () => {
+  const got = strings("// a 'commented résumé' here\nconst a = 'one two';\nconst b = `three\nfour five`;\n/* 'gone too' */");
+  assert.deepStrictEqual(got, ["one two", "three\nfour five"]);
+});
 
 test("resume is written with no accents in every message the scripts show", () => {
   for (const f of scripts()) {
@@ -38,6 +39,22 @@ test("sentences the scripts show use curly apostrophes", () => {
   }
 });
 
+test("no API path is shown in a sentence the scripts show", () => {
+  for (const f of scripts()) {
+    const bad = strings(read(f)).filter((s) => / /.test(s) && /[.?!]$/.test(s) && /\/api\//.test(s));
+    assert.deepStrictEqual(bad, [], f);
+  }
+});
+
+test("the skills board tip does not rely on hover alone", () => {
+  const tip = strings(read("career/js/skillsVisual.js")).find((s) => s.startsWith("Hover over a skill"));
+  assert.ok(tip && /keyboard or touch screen/.test(tip) && /switch to List/.test(tip), tip);
+});
+
+test("the application tracker hint does not list statuses that can drift", () => {
+  assert.ok(read("career/login.html").includes("Update each application’s status as you hear back."));
+});
+
 test("a dash between two clauses is an em dash, not a spaced hyphen", () => {
   for (const f of ["spotlight.js"]) {
     const bad = strings(read(f)).filter((s) => /[a-z] - [a-z]/.test(s));
@@ -51,7 +68,7 @@ test("the sign-in error fallback says sign in, never login", () => {
 
 test("lists of three or more use the Oxford comma in the places fixed on 5 Dec 2026", () => {
   const login = read("career/login.html");
-  for (const phrase of ["(.docx, .pdf, or .txt)", "no response, interview, rejection, or offer", "does not fetch, scrape, or endorse them", "certifications, skills, and languages"]) {
+  for (const phrase of ["(.docx, .pdf, or .txt)", "does not fetch, scrape, or endorse them", "certifications, skills, and languages"]) {
     assert.ok(login.includes(phrase), phrase);
   }
   assert.ok(read("spotlight.html").includes("(.docx, .pdf, or .txt, 5 MB max)"));

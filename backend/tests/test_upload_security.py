@@ -57,7 +57,7 @@ def read(name, data):
 
 class A_WordFilesWithActiveContentAreRefused(unittest.TestCase):
     def refused(self, data):
-        with self.assertRaisesRegex(ValueError, "macros, embedded objects or remote content"):
+        with self.assertRaisesRegex(ValueError, "macros, embedded objects, or remote content"):
             read("r.docx", data)
 
     def test_a_macro_project_part(self):
@@ -84,7 +84,7 @@ class A_WordFilesWithActiveContentAreRefused(unittest.TestCase):
 
 class B_PdfFilesWithActiveContentAreRefused(unittest.TestCase):
     def refused(self, data):
-        with self.assertRaisesRegex(ValueError, "scripts, attachments or interactive content"):
+        with self.assertRaisesRegex(ValueError, "scripts, attachments, or interactive content"):
             read("r.pdf", data)
 
     def test_javascript_added_with_the_library(self):
@@ -169,7 +169,7 @@ class D_FilesAreReadInASeparateLimitedProcess(unittest.TestCase):
         self.assertEqual(self.run_async("r.txt", "Plain résumé".encode("utf-8")), "Plain résumé")
 
     def test_a_refused_file_comes_back_as_the_same_plain_message(self):
-        with self.assertRaisesRegex(ValueError, "macros, embedded objects or remote content"):
+        with self.assertRaisesRegex(ValueError, "macros, embedded objects, or remote content"):
             self.run_async("r.docx", docx_with({"word/vbaProject.bin": b"x"}))
         with self.assertRaisesRegex(ValueError, "Could not read that .docx file"):
             self.run_async("r.docx", b"not a zip")

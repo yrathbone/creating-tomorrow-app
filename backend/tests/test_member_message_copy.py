@@ -31,8 +31,9 @@ def member_messages():
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
-                call = node.exc
+            # Raised errors, and errors built and returned for a caller to raise (extractor._friendly_unreadable).
+            if isinstance(node, (ast.Raise, ast.Return)) and isinstance(getattr(node, "exc", None) or getattr(node, "value", None), ast.Call):
+                call = node.exc if isinstance(node, ast.Raise) else node.value
                 name = getattr(call.func, "id", None) or getattr(call.func, "attr", "")
                 if name == "HTTPException":
                     texts = [_text(k.value) for k in call.keywords if k.arg == "detail"]
@@ -61,8 +62,28 @@ class MemberMessageCopy(unittest.TestCase):
 
     def test_no_api_paths_in_member_messages(self):
         bad = [f"{p}:{n} {t[:70]}" for p, n, t in member_messages()
-               if re.search(r"\b(GET|POST|PUT|PATCH|DELETE) /api/", t)]
+               if re.search(r"/api/", t)]
         self.assertEqual(bad, [], "a member should not be shown an API path")
+
+
+    def test_returned_errors_are_scanned_too(self):
+        texts = [t for p, n, t in member_messages() if p.name == "extractor.py"]
+        self.assertTrue(any(t.startswith("Could not read that .") for t in texts), texts)
+
+    def test_the_unreadable_file_message_reads_well(self):
+        from extractor import _friendly_unreadable
+        msg = str(_friendly_unreadable("cv.pdf"))
+        self.assertEqual(msg, "Could not read that .pdf file. It may be corrupted, empty, or not a valid .pdf file.")
+        self.assertNotIn("/api/", msg)
+
+    def test_the_no_profile_message_names_the_real_consent_button(self):
+        # Consent happens on the sign-in page, before the dashboard opens, so the message must point at that button.
+        login = (BACKEND.parent / "frontend" / "career" / "login.html").read_text(encoding="utf-8")
+        label = re.search(r'id="consent-btn">([^<]+)</button>', login).group(1)
+        texts = [t for p, n, t in member_messages() if t.startswith("You don’t have a Career Profile yet.")]
+        self.assertEqual(len(texts), 1, texts)
+        self.assertIn(f"“{label}.”", texts[0])
+        self.assertNotIn("dashboard", texts[0])
 
 
 if __name__ == "__main__":
