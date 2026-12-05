@@ -1,6 +1,6 @@
 # AGENTS.md: instructions for Codex (independent auditor)
 
-This file is read by Codex and other coding agents that work in this repository. It is written for **Codex in its role as Creating Tomorrow's independent quality auditor**, and it is meant to be the single agent entry point for this repository. Sections 2, 8 and 9 apply to the auditor. Sections 1 and 3 (roles and release gates) apply to every person and agent. Sections 4 to 7 are a shared map.
+This file is read by Codex and other coding agents that work in this repository. It is written for **Codex in its role as Creating Tomorrow's independent quality auditor**, and it is proposed as the single agent entry point for this repository. (Open PR #219 proposes a different root `AGENTS.md`; which one is adopted is a founder decision still pending.) Sections 2, 8 and 9 apply to the auditor. Sections 1 and 3 (roles and release gates) apply to every person and agent. Sections 4 to 7 are a shared map.
 
 Everything an audit needs is in this public repository. An auditor does not need access to the private operations records, and should not ask for it; the assignment supplies any context beyond the code.
 
@@ -95,6 +95,7 @@ merging a PR; deploying to staging or production; changing live cloud settings o
 - Privacy by default: no member text in logs, no new stored data without a stated retention rule, ownership checks on every member route.
 - Accessibility: visible labels, a button's visible words at the start of its `aria-label`, link text that names the destination, sufficient color contrast, keyboard access.
 - No claim on the site stronger than what the feature does today.
+- Before a risky change (a migration, a deletion path, a data-shape change, or anything hard to reverse), the change names its rollback and the backup it relies on, and that backup has been shown to restore. An unverified backup is a finding, not a safeguard.
 
 ## 6. Testing
 
@@ -112,6 +113,12 @@ node --test backend/tests/frontend/*.test.js
 - **PostgreSQL tests** are skipped unless a disposable test database is configured through `backend/tests/harness/pg_test_config.py`. That module refuses any host or database name that looks like production. Do not try to configure one; report the skip.
 - Report test results with the exact command, the commit SHA, counts (passed, failed, skipped) and the environment. Never describe an unrun or skipped check as passing.
 - A source-level test does not prove layout. If a finding is visual, say whether it was seen in a browser and at which width, or mark it "not checked in a browser".
+- For a visual or layout change, a complete check covers:
+  - the changed element together with its parent container and neighboring elements (nothing nearby changes size, alignment, wrapping, visibility or behavior);
+  - desktop, tablet and at least one narrow phone width;
+  - short and long content, empty and filled states, and open, closed and loading states where they exist;
+  - no overflow, clipping, overlap, displaced controls, unexpected growth or horizontal scrolling.
+  Report which of these were checked and which were not.
 
 ## 7. English-language standards
 
