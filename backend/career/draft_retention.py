@@ -16,6 +16,7 @@ Two enforcement points, both server-side and both deleting the row:
 """
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from models import ResumeIngestionDraft
@@ -35,20 +36,48 @@ def _expired(draft: ResumeIngestionDraft, now: datetime) -> bool:
     return last is None or now - last >= DRAFT_RETENTION
 
 
+def _delete_if_unchanged(db: Session, draft: ResumeIngestionDraft) -> bool:
+    """Delete the draft only if it has not changed since we read it (compare-and-set). updated_at only moves forward
+    (onupdate=func.now()), so "unchanged" is "no newer than the value we read": a member's save that lands after our
+    read moves it later and the delete matches nothing. Not exact equality: SQLite keeps a database-default timestamp
+    to the whole second while the value bound back carries fractional digits, and equality then never matched (Codex
+    audit of aedc138). PostgreSQL keeps microseconds, so any later save is seen. On SQLite a save in the same second
+    as the value read cannot be told apart; production runs PostgreSQL. Returns True if a row was removed.
+    Not committed here."""
+    read_value = draft.updated_at
+    not_newer = (ResumeIngestionDraft.updated_at.is_(None) if read_value is None
+                 else ResumeIngestionDraft.updated_at <= read_value)
+    result = db.execute(
+        delete(ResumeIngestionDraft)
+        .where(ResumeIngestionDraft.id == draft.id, not_newer)
+        .execution_options(synchronize_session=False)
+    )
+    db.expunge(draft)  # the row is gone or changed; never reuse the stale object
+    return result.rowcount == 1
+
+
 def check_draft(db: Session, career_profile_id: int, now: datetime | None = None) -> tuple[ResumeIngestionDraft | None, bool]:
     """(draft, expired_now). An expired draft is deleted here and (None, True) is returned, so the one request that
     removed it can tell the member. expired_now is True only for a draft that had a recorded last change, so a
-    member is never told about a draft that did not actually expire. Nothing is stored about the expiry itself."""
+    member is never told about a draft that did not actually expire. Nothing is stored about the expiry itself.
+    The delete is compare-and-set (R1, 2026-12-04): if the member saved after this request read the row, the row is
+    kept and returned as it is now; if another request already removed it, the answer is (None, False)."""
     now = now or datetime.now(timezone.utc)
     draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=career_profile_id).one_or_none()
     if draft is None:
         return None, False
-    if _expired(draft, now):
-        had_last_change = draft.updated_at is not None
-        db.delete(draft)
-        db.commit()
+    if not _expired(draft, now):
+        return draft, False
+    had_last_change = draft.updated_at is not None
+    removed = _delete_if_unchanged(db, draft)
+    db.commit()
+    if removed:
         return None, had_last_change
-    return draft, False
+    # Changed or removed since our read: answer from the row as it is now, without a notice.
+    current = db.query(ResumeIngestionDraft).filter_by(career_profile_id=career_profile_id).one_or_none()
+    if current is None or _expired(current, now):
+        return None, False
+    return current, False
 
 
 def live_draft(db: Session, career_profile_id: int, now: datetime | None = None) -> ResumeIngestionDraft | None:
@@ -57,13 +86,11 @@ def live_draft(db: Session, career_profile_id: int, now: datetime | None = None)
 
 
 def sweep_stale_drafts(db: Session, now: datetime | None = None) -> int:
-    """Delete every expired draft. Returns how many were removed. Compares in Python so SQLite and PostgreSQL agree."""
+    """Delete every expired draft that is unchanged since it was read (compare-and-set). Returns how many were removed. Compares in Python so SQLite and PostgreSQL agree."""
     now = now or datetime.now(timezone.utc)
     removed = 0
     for draft in db.query(ResumeIngestionDraft).all():
-        if _expired(draft, now):
-            db.delete(draft)
+        if _expired(draft, now) and _delete_if_unchanged(db, draft):
             removed += 1
-    if removed:
-        db.commit()
+    db.commit()
     return removed
