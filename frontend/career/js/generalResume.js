@@ -34,7 +34,8 @@ function hideAllGeneralResumeStates() {
 }
 
 function startGeneralResumeFlow(event) {
-  document.getElementById("general-resume-card").scrollIntoView({ behavior: "smooth", block: "start" });
+  const reduceMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.getElementById("general-resume-card").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
   hideAllGeneralResumeStates();
   generalResumeForm.hidden = false;
   // Only when the button was pressed from the keyboard (it shows a keyboard focus ring, :focus-visible). A mouse or touch tap, or the
