@@ -66,7 +66,7 @@ def verify(token: str) -> tuple[bool, str]:
     if not isinstance(result, dict) or result.get("success") is not True:
         return False, "invalid"
     hostname = str(result.get("hostname") or "").lower()
-    if hostname and hostname not in _allowed_hostnames():
+    if hostname not in _allowed_hostnames():   # a missing hostname is not proof the token came from our pages (Q3)
         return False, "invalid"      # a token earned on some other website
     return True, "ok"
 
