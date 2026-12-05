@@ -24,27 +24,33 @@ def _text(node):
     return None
 
 
+def messages_in(tree, path):
+    """(path, line, text) for every member-facing message in one parsed module."""
+    found = []
+    for node in ast.walk(tree):
+        # Raised errors, and errors built and returned for a caller to raise (extractor._friendly_unreadable).
+        if isinstance(node, (ast.Raise, ast.Return)) and isinstance(getattr(node, "exc", None) or getattr(node, "value", None), ast.Call):
+            call = node.exc if isinstance(node, ast.Raise) else node.value
+            name = getattr(call.func, "id", None) or getattr(call.func, "attr", "")
+            if name == "HTTPException":
+                texts = [_text(k.value) for k in call.keywords if k.arg == "detail"]
+            elif name.endswith("Error") or name == "_bad":
+                texts = [_text(call.args[0])] if call.args else []
+            else:
+                texts = []
+            found += [(path, node.lineno, t) for t in texts if t]
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if CONSTANT_NAME.search(node.targets[0].id) and _text(node.value):
+                found.append((path, node.lineno, _text(node.value)))
+    return found
+
+
 def member_messages():
     found = []
     for path in sorted(BACKEND.rglob("*.py")):
         if "tests" in path.parts or "alembic" in path.parts:
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            # Raised errors, and errors built and returned for a caller to raise (extractor._friendly_unreadable).
-            if isinstance(node, (ast.Raise, ast.Return)) and isinstance(getattr(node, "exc", None) or getattr(node, "value", None), ast.Call):
-                call = node.exc if isinstance(node, ast.Raise) else node.value
-                name = getattr(call.func, "id", None) or getattr(call.func, "attr", "")
-                if name == "HTTPException":
-                    texts = [_text(k.value) for k in call.keywords if k.arg == "detail"]
-                elif name.endswith("Error") or name == "_bad":
-                    texts = [_text(call.args[0])] if call.args else []
-                else:
-                    texts = []
-                found += [(path.relative_to(BACKEND), node.lineno, t) for t in texts if t]
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                if CONSTANT_NAME.search(node.targets[0].id) and _text(node.value):
-                    found.append((path.relative_to(BACKEND), node.lineno, _text(node.value)))
+        found += messages_in(ast.parse(path.read_text(encoding="utf-8")), path.relative_to(BACKEND))
     return found
 
 
@@ -69,6 +75,13 @@ class MemberMessageCopy(unittest.TestCase):
     def test_returned_errors_are_scanned_too(self):
         texts = [t for p, n, t in member_messages() if p.name == "extractor.py"]
         self.assertTrue(any(t.startswith("Could not read that .") for t in texts), texts)
+
+    def test_a_returned_error_alone_is_collected_and_flagged(self):
+        # Only a return builds this error; nothing raises it. If return scanning were turned off, it would be missed.
+        tree = ast.parse("def check():\n    return ValueError('Upload failed. Try /api/upload again.')\n")
+        found = messages_in(tree, pathlib.Path("fixture.py"))
+        self.assertEqual([t for _, _, t in found], ["Upload failed. Try /api/upload again."])
+        self.assertTrue(re.search(r"/api/", found[0][2]), "the API path check would flag it")
 
     def test_the_unreadable_file_message_reads_well(self):
         from extractor import _friendly_unreadable
