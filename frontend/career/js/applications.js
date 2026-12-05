@@ -311,7 +311,7 @@ function buildRoundForm(entry, onSaved) {
   form.className = "application-interview-form application-interview-inline";
   const dateField = interviewField("Date", "date", "interview-date", "");
   const timeField = interviewField("Time", "time", "interview-time", "");
-  const whoField = interviewField("Who with", "text", "interview-who", "");
+  const whoField = interviewField("Who with", "text", "interview-who", "", WHO_WITH_HINT);
   const notesField = interviewField("Notes", "text", "interview-notes", "");
   dateField.querySelector("input").required = true;
   timeField.querySelector("input").required = true;
@@ -600,7 +600,10 @@ function interviewSaveMessage(res, body, fallback) {
 }
 
 // A labelled input for the interview forms.
-function interviewField(text, type, name, value) {
+let interviewHintCount = 0;
+
+// hint (optional): a short line under the box, tied to it with aria-describedby so a screen reader reads it too.
+function interviewField(text, type, name, value, hint) {
   const label = document.createElement("label");
   label.className = "application-interview-field";
   label.textContent = text;
@@ -610,8 +613,20 @@ function interviewField(text, type, name, value) {
   input.value = value || "";
   if (type === "text") input.maxLength = 300;
   label.appendChild(input);
+  if (hint) {
+    interviewHintCount += 1;
+    const note = document.createElement("span");
+    note.className = "hint application-interview-hint";
+    note.id = "interview-hint-" + interviewHintCount;
+    note.textContent = hint;
+    input.setAttribute("aria-describedby", note.id);
+    label.appendChild(note);
+  }
   return label;
 }
+
+// Shown under every "Who with" box: the field is optional, and less detail about someone else is better.
+const WHO_WITH_HINT = "Optional. A first name or job title is enough.";
 
 function interviewFormError() {
   const error = document.createElement("p");
@@ -627,7 +642,7 @@ function buildInterviewEditor(app, interview) {
   form.className = "application-interview-form application-interview-editor";
   const dateField = interviewField("Date", "date", "interview-date", interview.scheduled_on);
   const timeField = interviewField("Time", "time", "interview-time", interview.scheduled_time);
-  const whoField = interviewField("Who with", "text", "interview-who", interview.interviewer);
+  const whoField = interviewField("Who with", "text", "interview-who", interview.interviewer, WHO_WITH_HINT);
   dateField.querySelector("input").required = true;
   timeField.querySelector("input").required = true;
   const save = document.createElement("button");
@@ -686,7 +701,7 @@ function buildInterviewAddForm() {
   appField.appendChild(picker);
   const dateField = interviewField("Date", "date", "interview-date", "");
   const timeField = interviewField("Time", "time", "interview-time", "");
-  const whoField = interviewField("Who with", "text", "interview-who", "");
+  const whoField = interviewField("Who with", "text", "interview-who", "", WHO_WITH_HINT);
   const notesField = interviewField("Notes", "text", "interview-notes", "");
   dateField.querySelector("input").required = true;
   timeField.querySelector("input").required = true;
