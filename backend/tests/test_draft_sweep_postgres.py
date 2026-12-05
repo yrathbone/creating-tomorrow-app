@@ -9,6 +9,7 @@ import sys
 import time
 import unittest
 import uuid
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -195,6 +196,69 @@ class DraftSweepOnPostgresql(unittest.TestCase):
             elapsed_ms = (time.perf_counter() - started) * 1000
         print(f"sweep timing: {n} synthetic rows, {removed} removed, {elapsed_ms:.0f} ms")
         self.assertEqual(removed, n // 2)
+
+
+    # R1 compare-and-set (PR #227), two real connections: the member's ordinary ORM save commits on its own connection
+    # between the expiry read and the conditional delete.
+    def _save_after_the_read(self, profile_id):
+        real = dr._expired
+        state = {"fired": False}
+
+        def expired_then_member_saves(draft, now):
+            result = real(draft, now)
+            if result and not state["fired"]:
+                state["fired"] = True
+                with self.Session() as member:
+                    d = member.query(ResumeIngestionDraft).filter_by(career_profile_id=profile_id).one()
+                    d.history = [{"q": "fresh answer"}]  # reassignment; updated_at from onupdate=func.now()
+                    member.commit()
+            return result
+        return state, mock.patch.object(dr, "_expired", side_effect=expired_then_member_saves)
+
+    def _seed_expired(self):
+        with self.Session() as s:
+            pid = self._profile(s)
+            self._draft(s, pid, datetime.now(timezone.utc) - timedelta(days=31))
+            s.commit()
+        return pid
+
+    def test_r1_get_path_keeps_a_save_committed_on_another_connection(self):
+        pid = self._seed_expired()
+        state, patch = self._save_after_the_read(pid)
+        with patch, self.Session() as s:
+            draft, expired_now = dr.check_draft(s, pid, datetime.now(timezone.utc))
+        self.assertTrue(state["fired"])
+        self.assertIsNotNone(draft)
+        self.assertFalse(expired_now)
+        with self.Session() as s:
+            self.assertEqual(s.query(ResumeIngestionDraft).filter_by(career_profile_id=pid).one().history, [{"q": "fresh answer"}])
+
+    def test_r1_sweep_keeps_a_save_committed_on_another_connection(self):
+        pid = self._seed_expired()
+        state, patch = self._save_after_the_read(pid)
+        with patch, self.Session() as s:
+            removed = dr.sweep_stale_drafts(s, datetime.now(timezone.utc))
+        self.assertTrue(state["fired"])
+        self.assertEqual(removed, 0)
+        with self.Session() as s:
+            self.assertIsNotNone(s.query(ResumeIngestionDraft).filter_by(career_profile_id=pid).one_or_none())
+
+    def test_a_database_default_timestamp_expires_at_exactly_thirty_days(self):
+        with self.Session() as s:
+            pid = self._profile(s)
+            did = self._draft(s, pid)  # updated_at from the database default
+            s.commit()
+        with self.Session() as s:
+            stored = s.get(ResumeIngestionDraft, did).updated_at
+        with self.Session() as s:
+            draft, _ = dr.check_draft(s, pid, stored + dr.DRAFT_RETENTION - timedelta(microseconds=1))
+            self.assertIsNotNone(draft)
+        with self.Session() as s:
+            draft, expired_now = dr.check_draft(s, pid, stored + dr.DRAFT_RETENTION)
+            self.assertIsNone(draft)
+            self.assertTrue(expired_now)
+        with self.Session() as s:
+            self.assertIsNone(s.get(ResumeIngestionDraft, did))
 
 
 if __name__ == "__main__":

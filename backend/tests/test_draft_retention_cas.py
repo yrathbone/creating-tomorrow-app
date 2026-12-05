@@ -7,7 +7,7 @@ it is expired, i.e. between the read and the delete. Covers the GET access path 
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from sqlalchemy import update
+from sqlalchemy import text, update
 
 import career.draft_retention as dr
 from models import ResumeIngestionDraft
@@ -108,3 +108,66 @@ class ExpiryDeleteIsCompareAndSet(OwnershipTestCase):
             s.add(ResumeIngestionDraft(career_profile_id=self.pid, roles=[], history=[]))
             s.commit()
         self.assertIsNotNone(self.row())
+
+
+class ExpiryDeleteWithDatabaseDefaultTimestamp(OwnershipTestCase):
+    """Codex audit of aedc138 (P2): a draft whose updated_at came from the database default (whole seconds on SQLite)
+    must still be removed once it is 30 days old. Exact timestamp equality missed it."""
+    def setUp(self):
+        super().setUp()
+        self.onboard(self.a)
+        self.pid = self.profile_id_for(SUB_A)
+        with self.Session() as s:
+            s.add(ResumeIngestionDraft(career_profile_id=self.pid, roles=[{"title": "synthetic"}], history=[]))
+            s.commit()
+        with self.Session() as s:
+            stored = dr._utc(s.query(ResumeIngestionDraft).filter_by(career_profile_id=self.pid).one().updated_at)
+        self.at_expiry = stored + dr.DRAFT_RETENTION
+
+    def row(self):
+        with self.Session() as s:
+            return s.query(ResumeIngestionDraft).filter_by(career_profile_id=self.pid).one_or_none()
+
+    def test_get_removes_a_default_timestamp_draft_at_exactly_thirty_days(self):
+        with self.Session() as s:
+            draft, expired_now = dr.check_draft(s, self.pid, self.at_expiry)
+        self.assertIsNone(draft)
+        self.assertTrue(expired_now)
+        self.assertIsNone(self.row(), "the expired draft must not stay stored")
+
+    def test_sweep_removes_a_default_timestamp_draft_at_exactly_thirty_days(self):
+        with self.Session() as s:
+            self.assertEqual(dr.sweep_stale_drafts(s, self.at_expiry), 1)
+        self.assertIsNone(self.row())
+
+    def test_a_default_timestamp_draft_one_microsecond_short_of_thirty_days_is_kept(self):
+        with self.Session() as s:
+            draft, expired_now = dr.check_draft(s, self.pid, self.at_expiry - timedelta(microseconds=1))
+        self.assertIsNotNone(draft)
+        self.assertFalse(expired_now)
+        self.assertIsNotNone(self.row())
+
+    def test_an_orm_update_after_the_read_still_keeps_the_draft(self):
+        # Backdate with the database's own clock (whole seconds, as a default would store it), then let an ordinary ORM
+        # save land between the expiry read and the delete.
+        with self.Session() as c:
+            c.execute(text("update resume_ingestion_drafts set updated_at = datetime('now', '-31 days')"))
+            c.commit()
+        real = dr._expired
+        state = {"fired": False}
+
+        def expired_then_member_saves(draft, now):
+            result = real(draft, now)
+            if result and not state["fired"]:
+                state["fired"] = True
+                with self.Session() as m:  # reassignment, updated_at from onupdate=func.now()
+                    d = m.query(ResumeIngestionDraft).filter_by(career_profile_id=self.pid).one()
+                    d.history = [{"q": "fresh answer"}]
+                    m.commit()
+            return result
+        with mock.patch.object(dr, "_expired", side_effect=expired_then_member_saves), self.Session() as s:
+            draft, expired_now = dr.check_draft(s, self.pid, datetime.now(timezone.utc))
+        self.assertTrue(state["fired"])
+        self.assertIsNotNone(draft, "the member's fresh save must be returned")
+        self.assertFalse(expired_now)
+        self.assertEqual(self.row().history, [{"q": "fresh answer"}])

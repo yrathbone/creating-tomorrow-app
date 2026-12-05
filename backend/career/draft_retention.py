@@ -37,14 +37,19 @@ def _expired(draft: ResumeIngestionDraft, now: datetime) -> bool:
 
 
 def _delete_if_unchanged(db: Session, draft: ResumeIngestionDraft) -> bool:
-    """Delete the draft only if its last change is still the one we read (compare-and-set). A member's save that lands
-    after our read moves updated_at, so it matches nothing and the fresh draft survives. Returns True if a row was removed.
+    """Delete the draft only if it has not changed since we read it (compare-and-set). updated_at only moves forward
+    (onupdate=func.now()), so "unchanged" is "no newer than the value we read": a member's save that lands after our
+    read moves it later and the delete matches nothing. Not exact equality: SQLite keeps a database-default timestamp
+    to the whole second while the value bound back carries fractional digits, and equality then never matched (Codex
+    audit of aedc138). PostgreSQL keeps microseconds, so any later save is seen. On SQLite a save in the same second
+    as the value read cannot be told apart; production runs PostgreSQL. Returns True if a row was removed.
     Not committed here."""
-    same_last_change = (ResumeIngestionDraft.updated_at.is_(None) if draft.updated_at is None
-                        else ResumeIngestionDraft.updated_at == draft.updated_at)
+    read_value = draft.updated_at
+    not_newer = (ResumeIngestionDraft.updated_at.is_(None) if read_value is None
+                 else ResumeIngestionDraft.updated_at <= read_value)
     result = db.execute(
         delete(ResumeIngestionDraft)
-        .where(ResumeIngestionDraft.id == draft.id, same_last_change)
+        .where(ResumeIngestionDraft.id == draft.id, not_newer)
         .execution_options(synchronize_session=False)
     )
     db.expunge(draft)  # the row is gone or changed; never reuse the stale object
