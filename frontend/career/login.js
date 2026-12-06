@@ -566,14 +566,24 @@ async function loadSkills() {
 // Career Snapshot tiles: one panel open at a time inside the snapshot card.
 let activeSnapshotPanel = null;
 
+// Smooth scrolling only for people who have not asked their device to reduce motion.
+function scrollMotion() {
+  return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
+
 function openSnapshotPanel(key, toggle) {
   activeSnapshotPanel = toggle && activeSnapshotPanel === key ? null : key;
   document.querySelectorAll(".snapshot-panel").forEach((p) => { p.hidden = p.id !== "panel-" + activeSnapshotPanel; });
-  document.querySelectorAll(".stat-row [data-panel]").forEach((b) => b.classList.toggle("active", b.dataset.panel === activeSnapshotPanel));
+  // Each tile says whether its list is open, so a screen reader announces "expanded" or "collapsed".
+  document.querySelectorAll(".stat-row [data-panel]").forEach((b) => {
+    const open = b.dataset.panel === activeSnapshotPanel;
+    b.classList.toggle("active", open);
+    b.setAttribute("aria-expanded", open ? "true" : "false");
+  });
   if (activeSnapshotPanel) {
     // On a phone the opened list starts at the top of the screen, so the tapped tile's list is easy to find.
     const onPhone = window.matchMedia && window.matchMedia("(max-width: 640px)").matches;
-    document.getElementById("panel-" + activeSnapshotPanel).scrollIntoView({ behavior: "smooth", block: onPhone ? "start" : "nearest" });
+    document.getElementById("panel-" + activeSnapshotPanel).scrollIntoView({ behavior: scrollMotion(), block: onPhone ? "start" : "nearest" });
   }
 }
 
@@ -597,7 +607,7 @@ document.getElementById("tools-card").addEventListener("click", (e) => {
   const target = document.getElementById(link.dataset.toolTarget);
   // The Discover card and the Build My Resume card stay hidden until their tile opens them.
   const card = target && (target.closest(".job-card") || target.closest(".resume-card"));
-  if (card) { card.hidden = false; card.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  if (card) { card.hidden = false; card.scrollIntoView({ behavior: scrollMotion(), block: "start" }); }
   if (target && !target.hidden) target.click();
 });
 
@@ -645,6 +655,8 @@ function updateDashboardSummary() {
         card.type = "button";
         card.className = "stat-card stat-" + s.key + (activeSnapshotPanel === panel ? " active" : "");
         card.dataset.panel = panel;
+        card.setAttribute("aria-controls", "panel-" + panel);
+        card.setAttribute("aria-expanded", activeSnapshotPanel === panel ? "true" : "false");
         const num = document.createElement("span");
         num.className = "stat-number";
         num.textContent = String(s.number);
@@ -761,7 +773,7 @@ function revealCareerProfileSections(scrollToId) {
   if (scrollToId === "career-profile-editor") {
     const editor = document.getElementById("career-profile-editor");
     editor.hidden = false;
-    editor.scrollIntoView({ behavior: "smooth", block: "start" });
+    editor.scrollIntoView({ behavior: scrollMotion(), block: "start" });
     return;
   }
   // Everything else lives in the Career Snapshot tiles now.
