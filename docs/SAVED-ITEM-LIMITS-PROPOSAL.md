@@ -1,75 +1,105 @@
 # Saved-item limits and download/export: design proposal (issue #292)
 
-Status: **BLOCKED on product decisions.** No cap enforcement has been written. This document records what the code does
-today, which parts of the founder direction are ambiguous against the current schema, and the options for decision.
-Review-branch material only. Not release approval; nothing here is merged, deployed or migrated.
+Status: **Founder policy recorded (2026-12-06). Design only.** No cap enforcement, schema change, migration, or data change
+has been written or authorized. This document records the approved product policy, what the code does today, the schema
+implications, and the questions that remain open. Review-branch material only. Not release approval; nothing here is
+merged, deployed, or migrated.
 
-## 1. What the code does today (verified by reading, file:line at this commit)
+Policy sources (issue #292, GitHub):
+- Comment 7463551006: original blocked report (historical, terminal).
+- Comment 7464723772: founder decisions for the design proposal (LinkedIn category, item definition, skill scans, export).
+- Comment 7465146867: founder decision on legacy automatically generated documents (approved).
 
-| Category (founder wording) | Stored object | Written when | Current limit |
+## 1. Approved policy
+
+| Topic | Decision | Source |
+|---|---|---|
+| Saved categories | Resumes, job scans, and LinkedIn drafts. LinkedIn drafts **are a stored category**. | 7464723772 |
+| Limit | 10 items per category, counted on user-initiated saves only. | 7464723772, 7465146867 |
+| Item definition | One item is **one document**, not each version. A user may select a version for download or use without saving that version as a new item. | 7464723772 |
+| Skill scans | Skill scans **do not count** as job scans. Only `job_comparison` counts toward the job-scan category. | 7464723772 |
+| Automatic rows | Existing automatically generated documents are **preserved**. They are not silently deleted, overwritten, or made inaccessible. They do not count toward the limit unless the user explicitly saves them. | 7465146867 |
+| Save direction | Saving is user-initiated only. Automatic writes never create a saved item. | 7464723772, 7465146867 |
+| Export and download | Available **without consuming a saved-item slot**. | 7464723772, 7465146867 |
+| Retention | Unchanged. The 30-day retention decision remains on **founder HOLD**. Nothing in this document enables cleanup. | Standing hold |
+
+Scope of this approval: **product policy and design only.** It does not authorize a database or schema migration, access to
+or deletion of real member data, implementation, merge, deployment, retention or cron activation, privacy publication, or
+spending. Implementation needs a separate, narrowly scoped assignment after appropriate reviews.
+
+## 2. What the code does today (verified by reading, file:line at commit 1369565)
+
+| Category | Stored object | Written when | Current limit |
 |---|---|---|---|
 | Resumes | `ResumeVersion` (`backend/models.py:216`) | Automatically on every tailored or general build (`backend/career/routes.py:1224`, `:1268`) | None on writes. Listing shows at most `MAX_HISTORY_LIST = 50` (`routes.py:1438`, `:1564`). |
-| Job scans | `ScanHistory` (`backend/models.py:186`) with `scan_type` `job_comparison` or `skill_scan` | Automatically on each scan run (`routes.py:999`, `:1310`, `:1418`) | None on writes. Listing is paged (`routes.py:1452`). |
-| LinkedIn reviews/drafts | **No table.** "Build my LinkedIn" states it saves nothing (`backend/career/linkedin_build.py:5`). | Never persisted | Nothing to count |
-| Saved job links | `Opportunity` | Explicit user save | `MAX_PER_MEMBER = 200` (`backend/career/opportunities.py:53`). Unrelated to the 10-item founder direction. |
+| Job scans | `ScanHistory` (`backend/models.py:186`) with `scan_type = job_comparison` (counts) or `skill_scan` (does not count) | Automatically on each scan run (`routes.py:999`, `:1310`, `:1418`) | None on writes. Listing is paged (`routes.py:1452`). |
+| LinkedIn drafts | **No table.** "Build my LinkedIn" states it saves nothing (`backend/career/linkedin_build.py:5`). | Never persisted | Nothing to count. Approved as a stored category; storage must be added. |
+| Saved job links | `Opportunity` | Explicit user save | `MAX_PER_MEMBER = 200` (`backend/career/opportunities.py:53`). Separate from the 10-item policy. |
 
 Downloads and export already work without any slot:
 - Per-resume download: `GET /resume-versions/{id}/download` (`routes.py:1717`) rebuilds the DOCX from stored data and does not check any count.
 - Scan report: `GET /scan-history/{id}/report` (`routes.py:1530`).
 - Full data backup: `GET /export` (JSON, `routes.py:2381`). Readable Word copy: `GET /export/readable` (`routes.py:2394`).
 
-So the requirement "download without using a saved slot" is already met. There is no slot.
+The requirement "download without using a saved slot" is already met, because no slot is consumed by download.
 
-## 2. Blockers: ambiguities in the founder direction against the schema
+## 3. Schema implications of the approved policy
 
-1. **LinkedIn reviews/drafts are not stored.** A 10-item cap needs a persisted object to count. Options: (a) add a new table
-   and an explicit "save this draft" action (a new feature and migration); (b) drop this category until it is stored. This
-   needs a founder decision. It should not be assumed.
-2. **"Item" is undefined for resumes.** Is the item a `ResumeVersion` row (one per build), or one resume document (a row can
-   be downloaded in several ATS/template variants)? Founder comment on #280 flags this as open.
-3. **Automatic rows would consume a cap they never asked for.** Every build and scan writes a row today. A 10-per-category cap
-   applied to those rows would either block normal use or force silent deletion. Founder direction says never auto-delete.
-   So a cap needs an explicit "saved" intent, which the schema does not have. This requires a new column (for example
-   `saved_at`, nullable, default NULL) and a migration. Existing rows would default to unsaved, which means existing users start
-   at 0/10. Whether to grandfather existing rows is a decision.
-4. **Job scans: is a `skill_scan` a "job scan"?** `ScanHistory` mixes both types. The founder wording says "job scans/comparisons",
-   which suggests `job_comparison` only. Needs confirmation.
-5. **Links from other tables.** `Opportunity.approved_resume_version_id` and `OpportunityDocument.resume_version_id`
-   (`backend/models.py`, SET NULL) point at `resume_versions`. Deleting a version to make room would silently strip an approved
-   document's link. Any replace/delete flow must refuse rows that are approved, or warn first.
-6. **Display cap versus count.** The list shows at most 50 rows. A "7/10" counter must come from a count query, not the list length,
-   or it will mislead users who have more than 50 items in total.
+1. **Explicit save marker.** Add a nullable `saved_at` (default NULL) to `resume_versions` and `scan_histories`. Only rows with
+   `saved_at` set count toward the limit. Existing rows default to NULL, so they are uncounted and preserved, and every user
+   starts at 0/10 in each category. No backfill and no retroactive counting.
+2. **LinkedIn draft table (new).** A stored category needs a new table, for example `linkedin_drafts`, with an owner, a
+   user-initiated save marker, and the draft content. Nothing is written automatically. This is a new feature and a
+   migration, scheduled separately (Option C below).
+3. **Document grouping for resumes.** Because one item is one document, not each version, `resume_versions` needs a way to
+   group versions under one document (for example a `document_id` or a parent reference). This is **not** in the founder
+   decisions and is an open design question (see section 5). Until it exists, the counter cannot distinguish one document
+   from its versions.
+4. **Count query, not list length.** The list shows at most 50 rows. The "7/10" counter must come from a count query over
+   `saved_at IS NOT NULL` per category, or it will mislead users with more than 50 items.
+5. **Job-scan filter.** The count for job scans must filter `scan_type = 'job_comparison'` and `saved_at IS NOT NULL`.
+   `skill_scan` rows never count.
 
-## 3. Options for the founder (or Data) to choose
+## 4. Enforcement design (for a later review branch; not implemented)
 
-- **Option A (no code change now).** Keep the current behavior. Record that the cap is unimplemented, and resolve blockers 1-4 first.
-- **Option B (recommended for a later review branch, after decisions 1-4).** Add `saved_at` to `resume_versions` and
-  `scan_histories` through a new migration, default NULL. Enforce 10 per category at save time only. A full category returns a
-  409 with the count (for example "10/10") and requires the user to delete or replace an item explicitly. Never auto-delete.
-  Refuse to delete or replace rows referenced by an approved opportunity document. Leave LinkedIn out until it is stored.
-- **Option C (larger scope).** Build a new stored LinkedIn-draft table with explicit save. This is a feature, not a cap, and should be
-  scheduled separately.
+- Enforce the 10-per-category cap **at save time only**. A full category returns HTTP 409 with the current count
+  (for example "10/10") and requires the user to delete or replace an item explicitly.
+- **Never auto-delete or auto-overwrite.** No code path removes or replaces a saved item except a user action.
+- **Refuse deletion or replacement** of any row referenced by an approved opportunity document
+  (`Opportunity.approved_resume_version_id` and `OpportunityDocument.resume_version_id`, SET NULL in `backend/models.py`).
+  A replace or delete flow must refuse such rows or warn first, so an approved document's link is never stripped silently.
+- **Over-limit data.** Nothing is deleted if a user is already over the limit by a count. The user sees their count and
+  chooses what to keep. A downgrade path (drop `saved_at`) must not delete any data.
+- **Legacy-row choice.** Founder guidance: show a clear choice to save or delete when appropriate. The UI and trigger for
+  that choice are not specified here and need a separate decision.
 
-## 4. Cost and size impact (not measured in this run)
+## 5. Open questions (not answered by the founder decisions)
 
-No measurements were taken, so no numbers are reported. The formula to measure at 100 / 1,000 / 10,000 synthetic users is:
-storage ≈ users × (resume rows × avg `resume_data` JSON bytes + scan rows × avg `result_data` JSON bytes). Caps of 10 per category
-bound resume and scan rows only if they are saved rows. Under Option B the unsaved rows still accumulate, so a retention
-decision remains needed for them, and that decision is still on founder HOLD.
+1. **Document grouping:** the exact mechanism (`document_id`, parent reference, or other) for grouping resume versions under one
+   document. Requires a Data or founder decision before a schema change.
+2. **Legacy-row choice UI:** when and where the save-or-delete choice appears for existing automatically generated rows.
+3. **Account deletion cascades:** not verified in this run. A separate test must confirm cascades on `resume_versions`,
+   `scan_histories`, `opportunities`, `opportunity_documents`, and the new LinkedIn table before any cap work.
+4. **Retention of unsaved rows:** unsaved automatic rows keep accumulating under this design. The 30-day retention decision
+   remains on **founder HOLD** and is not resolved here.
+5. **Cost and size impact:** not measured in this run. The formula to measure at 100 / 1,000 / 10,000 synthetic users is
+   storage ≈ users × (resume rows × avg `resume_data` JSON bytes + scan rows × avg `result_data` JSON bytes).
 
-## 5. Export formats, account deletion, migration safeguards
+## 6. Options
 
-- Export formats: JSON backup (`/export`) and Word readable copy (`/export/readable`) already exist. Per-resume DOCX exists.
-- Account deletion: not verified in this run. Requires a separate test of cascades on `resume_versions`, `scan_histories`,
-  `opportunities` and `opportunity_documents` before any cap work.
-- Over-limit existing data: under Option B nothing is deleted. Users already above 10 (through the 50-row list only, or by row
-  count) are shown their count and choose what to keep. A downgrade path (drop `saved_at`) must not delete any data.
+- **Option A (no code change now).** Keep current behavior. Record that the cap is unimplemented.
+- **Option B (recommended for a later review branch, now that the policy is approved).** Add `saved_at` through a new
+  migration, enforce the cap at save time only, and add the document grouping from section 5, item 1. Synthetic tests must
+  cover the 10/10 boundary, refusal of approved rows, skill-scan exclusion, and account-deletion cascades.
+- **Option C (larger scope).** Build the stored LinkedIn-draft table with explicit save. This is a feature and should be
+  scheduled separately from Option B.
 
-## 6. Tests
+## 7. Tests
 
 No code was changed in this run, so no new tests were added or run. Existing backend tests were not re-run here.
 
-## 7. Recommended next step
+## 8. Recommended next step
 
-Founder or Data to decide blockers 1-4. Then a separate, narrowly scoped assignment implements Option B on a review branch with
-synthetic tests, including the 10/10 boundary, refusal of approved rows, and account-deletion cascades.
+Resolve open questions 1 and 2 (document grouping and legacy-row UI). Then a separate, narrowly scoped assignment implements
+Option B on a review branch with synthetic data. Option C is scheduled separately. Nothing here authorizes a migration, live
+data change, or merge.
