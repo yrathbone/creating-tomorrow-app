@@ -8,6 +8,7 @@ publication problems.
 """
 import calendar
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -250,6 +251,24 @@ class GateTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertNotIn("SECRET-LOOKING-VALUE-123", combined)
 
+    def test_expired_claim_is_listed_for_closing_when_attempts_are_exhausted(self):
+        runs = [_run(conclusion="failure", run_id=1),
+                _run(status="in_progress", started_at=OLD, external_id="500", run_id=2)]
+        code, out, _ = self.gate(_listing(runs), run_status={"500": "completed"})
+        self.assertEqual((code, out), (2, "skip:attempt-limit-reached"))
+        self.assertEqual(self.stale_ids(), ["2"])
+
+    def test_expired_claim_is_listed_for_closing_when_daily_cap_is_reached(self):
+        runs = [_run(status="in_progress", started_at=OLD, external_id="500", run_id=9)]
+        code, out, _ = self.gate(_listing(runs), run_status={"500": "completed"},
+                                 env={"RECENT_CLAIMS": "3"})
+        self.assertEqual((code, out), (2, "skip:daily-budget-reached"))
+        self.assertEqual(self.stale_ids(), ["9"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
 
 class ReportTests(unittest.TestCase):
     def setUp(self):
@@ -346,6 +365,56 @@ class EmbeddingTests(unittest.TestCase):
         end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "SCRIPT")
         return "\n".join(l[10:] for l in lines[start + 1:end]) + "\n"
 
+class RerunAndPreCallGuardTests(unittest.TestCase):
+    """Synthetic, static checks of the workflow wiring that stops a re-run from making a paid call (review #273 P1)."""
 
-if __name__ == "__main__":
-    unittest.main()
+    @classmethod
+    def setUpClass(cls):
+        cls.text = WORKFLOW.read_text(encoding="utf-8")
+        cls.jobs = {}
+        current = None
+        in_jobs = False
+        for line in cls.text.split("\n"):
+            if line == "jobs:":
+                in_jobs = True
+                continue
+            if not in_jobs:
+                continue
+            match = re.match(r"^  ([a-z-]+):$", line)
+            if match:
+                current = match.group(1)
+                cls.jobs[current] = []
+            elif current is not None:
+                cls.jobs[current].append(line)
+
+    def job(self, name):
+        return "\n".join(self.jobs[name])
+
+    def test_paid_job_refuses_every_re_run_attempt(self):
+        self.assertIn("github.run_attempt == 1", self.job("codex-review").split("steps:")[0])
+
+    def test_paid_job_is_gated_on_the_live_feature_switch_too(self):
+        self.assertIn("CODEX_REVIEW_ENABLED: ${{ vars.CODEX_REVIEW_ENABLED }}", self.job("codex-review"))
+
+    def test_pre_call_guard_runs_before_the_key_and_the_model_call(self):
+        job = self.job("codex-review")
+        guard = job.index("Pre-call guard")
+        self.assertLess(guard, job.index("Check that the model and key are configured"))
+        self.assertLess(guard, job.index("Ask the model for a read-only review"))
+
+    def test_pre_call_guard_requires_the_open_claim_on_this_commit(self):
+        guard = self.job("codex-review")
+        self.assertIn('"$CHECK_NAME|$HEAD_SHA|in_progress"', guard)
+        self.assertIn('-lt "$DAILY_MAX"', guard)
+
+    def test_expired_claims_are_closed_for_every_gate_decision(self):
+        self.assertIn("steps.gate.outputs.decided == 'true'", self.job("claim"))
+        self.assertNotIn("steps.gate.outputs.proceed == 'true'\n        env:\n          STALE_OUT",
+                         self.job("claim"))
+
+    def test_report_never_overwrites_a_finished_claim(self):
+        self.assertIn('if [ "$status" != "in_progress" ]', self.job("report-check"))
+
+    def test_daily_cap_counts_only_first_attempts(self):
+        # Re-runs never pay, so counting workflow runs by creation date is correct.
+        self.assertIn("created=>=$since", self.job("claim"))

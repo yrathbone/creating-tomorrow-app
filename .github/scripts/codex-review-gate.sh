@@ -6,7 +6,8 @@
 #   STALE_SECONDS    required. An in-progress claim older than this is 'expired'.
 #   RUN_STATUS_FILE  optional. JSON object: workflow run id -> run status, read for each expired claim. Without it,
 #                    an expired claim cannot be verified, so it is never recovered automatically.
-#   STALE_OUT        optional. On 'proceed', the check-run ids of expired claims that the caller must close.
+#   STALE_OUT        optional. The check-run ids of expired claims (verified complete) that the caller must close.
+#                    Written on 'proceed' and on every skip that reaches the attempt or daily checks.
 #   RECENT_CLAIMS    required. Codex review workflow runs started in the last 24 hours (counted by the caller).
 #   DAILY_MAX        required, at least 1. Hard cap on RECENT_CLAIMS. Once reached, nothing new may start.
 #
@@ -115,6 +116,15 @@ if [ "$manual" = 1 ]; then
   exit 2
 fi
 
+# Expired claims verified complete are listed for the caller to close, whatever the decision below.
+# Closing them is bookkeeping, not a paid call, and it keeps them from staying open forever.
+if [ -n "${STALE_OUT:-}" ]; then
+  : > "$STALE_OUT"
+  for id in "${expired_ids[@]+"${expired_ids[@]}"}"; do
+    printf '%s\n' "$id" >> "$STALE_OUT"
+  done
+fi
+
 # 6. Expired claims count as attempts, so recovery is bounded by the same limit as a failed review.
 attempts=$(jq 'length' <<<"$mine")
 if [ "$attempts" -ge "$max" ]; then
@@ -128,11 +138,5 @@ if [ "$RECENT_CLAIMS" -ge "$DAILY_MAX" ]; then
   exit 2
 fi
 
-if [ -n "${STALE_OUT:-}" ]; then
-  : > "$STALE_OUT"
-  for id in "${expired_ids[@]+"${expired_ids[@]}"}"; do
-    printf '%s\n' "$id" >> "$STALE_OUT"
-  done
-fi
 echo "proceed"
 exit 0
