@@ -58,4 +58,4 @@ Before a risky change, check the approved backup process and confirm it restores
 
 ## Work log
 
-Each session's outcome is recorded on its assignment issue as a `[CLAUDE COMPLETED]` or `[CLAUDE BLOCKED]` comment, or as a GitHub handoff on the relevant PR. Record the task and acceptance criteria, material decisions, branch and commit SHA, PR, files changed, checks run and not run, evidence, blockers, approvals still needed, and the next action. Do not archive raw conversations, secrets, real resumes, or unnecessary personal data.
+Each session's outcome is recorded on its assignment issue as a `[CLAUDE COMPLETED]` or `[CLAUDE BLOCKED]` comment; this terminal marker is required. A GitHub handoff on the relevant PR is supplementary and never replaces it. Record the task and acceptance criteria, material decisions, branch and commit SHA, PR, files changed, checks run and not run, evidence, blockers, approvals still needed, and the next action. Do not archive raw conversations, secrets, real resumes, or unnecessary personal data.

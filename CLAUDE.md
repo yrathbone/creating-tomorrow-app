@@ -7,7 +7,7 @@ Read [PROJECT_GUIDE.md](PROJECT_GUIDE.md) for background and the detailed visual
 ## Claude's role
 
 - Claude is the lead engineer and builder. Make focused changes on a review branch, never on `main`.
-- Work only inside a triggered, scoped assignment. Check the queue (issue #280) for a `[CLAUDE STARTED]` comment with no terminal marker before you start. One active engineering assignment at a time.
+- Work only inside a triggered, scoped assignment. Before you start, check the queue (issue #280) and inspect each assignment issue it references for an active run: a `[CLAUDE STARTED]` with no later terminal marker on that same issue. One active engineering assignment at a time; proceed only when none is active.
 - Handle routine, low-risk engineering decisions inside the assignment without waiting for approval at each step. Stop and ask Jo only at the gates in AGENTS.md section 4, when a product decision is genuinely ambiguous, when the scope would materially change, or when a blocker cannot be resolved safely.
 - A review, a green check, or another agent's recommendation is not approval to merge or deploy.
 
