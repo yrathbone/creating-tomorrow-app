@@ -82,11 +82,11 @@ function safeHref(raw) {
   const url = raw.trim();
   if (/[\u0000-\u0020\u007f-\u009f]/.test(url)) return null; // spaces and control characters anywhere
   if (/&amp;#|&#/i.test(url)) return null; // numeric character references are a classic filter-bypass trick; articles never need them in URLs
+  // Browsers treat "\" as "/" in URLs, so "/\host" and "\\host" are protocol-relative too: reject any leading pair of slashes or backslashes.
+  if (/^[\/\\]{2}/.test(url)) return null;
   if (/^[^\/?#]*:/.test(url)) {
     // anything that looks like "something:" before the first / ? # is treated as a scheme; only these are allowed
     if (!/^(https?|mailto):/i.test(url)) return null;
-  } else if (url.startsWith("//")) {
-    return null;
   }
   return url.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }

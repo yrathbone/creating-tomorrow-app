@@ -24,6 +24,15 @@ test("script-capable and unknown schemes never become links (case, spacing and c
   }
 });
 
+test("protocol-relative links written with backslashes are blocked (browsers read \\ as /)", () => {
+  const render = loadMarkdown();
+  for (const url of ["/\\evil.example/x", "\\\\evil.example/x", "\\/evil.example/x", "/\\/evil.example/x", "\\\\evil.example\\x", " \\\\evil.example/x"]) {
+    const html = render(`[click](${url})`);
+    assert.deepStrictEqual(hrefs(html), [], `${url} produced a link: ${html}`);
+    assert.ok(html.includes("click"), "the label is still shown as text");
+  }
+});
+
 test("a link cannot break out of its href attribute or add attributes", () => {
   const render = loadMarkdown();
   for (const url of [`https://a.example" onmouseover="alert(1)`, `https://a.example' onmouseover='alert(1)`, `https://a.example"><img src=x onerror=alert(1)>`, `https://a.example"onmouseover="alert(1)`]) {
@@ -38,11 +47,4 @@ test("ordinary links keep working and external ones keep rel=noopener", () => {
   const html = render("See [Render](https://dashboard.render.com), [mail](mailto:help@example.org), [guide](learn.html), [up](../index.html#top) and [root](/about.html).");
   assert.deepStrictEqual(hrefs(html), ["https://dashboard.render.com", "mailto:help@example.org", "learn.html", "../index.html#top", "/about.html"]);
   assert.ok(/rel="noopener"/.test(html));
-});
-
-test("control: the old behaviour would fail these tests (the fix is what makes them pass)", () => {
-  // a re-implementation of the old pattern, to show the assertions above can fail
-  const old = (t) => t.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  assert.ok(hrefs(old("[click](javascript:alert(1))")).length === 1, "old code produced a javascript: link");
-  assert.ok(/ onmouseover=/.test(old(`[x](https://a.example" onmouseover="alert(1))`)), "old code let attributes in");
 });
