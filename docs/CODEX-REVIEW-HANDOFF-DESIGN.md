@@ -139,3 +139,76 @@ Codex review remains read-only. Claude does not apply labels, and no bot identit
 7. Accept `checks: write` for the reporting job (§8).
 8. Set the OpenAI spending limit and the weekly cap (§10).
 9. Approve the cleanup sequence (§11), including converting or closing #242.
+
+## 14. Partial reviews, stale claims, budget, and the autonomous trigger (#274; draft, not enabled)
+
+Status: prepared on review branch only. Nothing here enables the trigger, adds a secret or variable, makes a paid call, or merges. The founder's direction in #274 is that Claude should initiate authorized routine reviews. The label step in §2 and §9 is the v1 design, not a founder decision; §14.4 covers the agent-triggered design, which is not built.
+
+### 14.1 Decision table (enforced in `.github/scripts/codex-review-gate.sh`, first match wins)
+
+| # | Situation on this commit | Gate result | Check-run conclusion | Paid call? |
+|---|---|---|---|---|
+| 1 | Invalid input (malformed listing, bad env, unreadable claim time) | `error` (exit 1) | none | No |
+| 2 | Complete review (`neutral`) or `success` exists | `skip:already-reviewed` | unchanged | No |
+| 3 | Partial review (`action_required`) exists | `skip:partial-review-needs-human` | `action_required` | No. Never re-run automatically |
+| 4 | Claim in progress and younger than `STALE_SECONDS` (3600) | `skip:attempt-in-progress` | in progress | No |
+| 5a | Claim older than `STALE_SECONDS`, and its workflow run is `completed` | `proceed`; the claim is closed first | closed as `failure` (counts as an attempt) | Yes, if within the limits |
+| 5b | Claim older than `STALE_SECONDS`, workflow run still running, or status unknown | `skip:expired-claim-needs-review` | unchanged | No. Human decision |
+| 6 | Attempts on this SHA reached `MAX_ATTEMPTS` (2) | `skip:attempt-limit-reached` | unchanged | No |
+| 7 | Codex-review workflow runs in the last 24 h reached `DAILY_MAX` (3) | `skip:daily-budget-reached` | unchanged | No |
+| 8 | None of the above | `proceed` | in progress, then `neutral` / `action_required` / `failure` | Yes (once) |
+| — | Review job fails, is cancelled, or its output is unusable | — | `failure` | Already spent; not retried beyond the limit |
+
+**Partial review semantics.** A diff over 150 KB is truncated, and the review covers only part of it. The check run is `action_required`, never `neutral`, and its summary says PARTIAL and that no automatic re-review runs. A human must decide. Bounded continuation (for example, reviewing the next chunk) is not built. It would need a new founder-approved coverage plan, because each chunk is a paid call.
+
+**Success is never written.** Every conclusion from the report script is `neutral`, `action_required`, or `failure`.
+
+### 14.2 Stale and interrupted claims
+
+- Each claim now records the workflow run id as `external_id`. The claim job reads the status of that run with `actions: read` (read-only).
+- A live claim blocks everything else for that SHA. Live wins over expired.
+- An expired claim is recovered only when its workflow run has **completed**. A completed run cannot still start its paid review job, because each job has a timeout and the run is finished. Recovery closes the stale check run as `failure`, so it counts toward the attempt limit. Retries stay bounded at two attempts per SHA.
+- If the run is not completed, or its status cannot be read, the gate stops and escalates. It never guesses.
+- Two label events for the same SHA: the claim job's concurrency group (`cancel-in-progress: false`) runs the claims one at a time, and the second sees the first's check run. A failure to publish the report leaves the claim open, and §14.2 recovers it after the expiry window, bounded as above.
+
+### 14.3 Budget
+
+- **Repository-side cap (enforced by the gate):** `DAILY_MAX` = 3 codex-review workflow runs per rolling 24 hours, across all commits. The count is conservative: runs for other labels also count, so the real number of paid reviews is at most the count. This is a placeholder; the founder sets the number.
+- **Provider-side hard limit (not set by Claude):** the OpenAI project spending limit in the dashboard. Only the founder can set it. Alerts are not a cap.
+- **Off switch:** `CODEX_REVIEW_ENABLED` = `false` stops all new runs. No auto-reload. A missing key fails closed without a paid call.
+- **Actions-based count:** the cap needs `actions: read` on the claim job. Before this is enabled, the founder should confirm the count matches the intended volume.
+
+### 14.4 Autonomous trigger (proposal, not built)
+
+Goal (per #274): Claude starts an authorized review of a specific SHA without a human applying a label, with identity validation, per-SHA dedup, budget enforcement, and an audit trail. Two options:
+
+| Option | How it starts | Identity check | Credential needed | Recommendation |
+|---|---|---|---|---|
+| A. `workflow_dispatch` | A new workflow trigger with inputs `pr_number` and `expected_head_sha`. The job re-reads the PR head and **fails closed** if it differs from `expected_head_sha` | `github.actor` must be the approved App bot; the gate's per-SHA and daily rules still apply | A GitHub App with `actions: write` on this repository, token minted per run. Not a personal token | **Recommended** |
+| B. Label by an App | A GitHub App applies `codex-ready` | The sender must equal the App's bot login exactly (today the gate checks `yrathbone`) | A GitHub App with `pull-requests: write` | Works, but changes the owner-only gate |
+
+Neither option is built. Both need a new credential, which is a founder decision (§14.6). The session that prepared this draft could not dispatch workflows or apply labels. Claude's current GitHub access is read-only for Actions.
+
+The `GITHUB_TOKEN` cannot start a new workflow, so a loop cannot form through it. The per-SHA attempt limit and the daily cap bound any other path.
+
+### 14.5 Security and quality changes in this draft
+
+- **Model text is no longer copied into the check run.** It stays in the job summary and the 7-day artifact, as before. The check run shows only the conclusion and a short summary. This keeps the review text (which can echo a secret-like line from the diff) out of a second place. It is not a new privacy boundary: the job summary was already readable by anyone with repository access.
+- **Check-run permission isolation:** `report-check` has `checks: write` and runs only the embedded report script. It never checks out or runs PR code.
+- **Pagination:** the check-run listing is 100 per page. If `total_count` exceeds the listed count, the gate fails closed.
+- **Publication failure:** a failed claim publication stops before any paid call. A failed report leaves an open claim, which §14.2 recovers.
+- **Clean SHA validation:** the head SHA is taken from the labeled event and pinned for the whole run.
+
+### 14.6 Founder decisions required (new)
+
+10. Set `DAILY_MAX` (the placeholder is 3) and the OpenAI project spending limit.
+11. Choose the autonomous trigger: option A (App with `actions: write`, recommended), option B (App label), or keep the human label.
+12. Approve `actions: read` on the claim job (for the daily count and expired-claim checks).
+13. Approve the partial-review rule: partial reviews are `action_required` and never re-run automatically, and continuation is a separate decision.
+
+### 14.7 Verification (synthetic only; no paid call, no GitHub write)
+
+- `python3 -m unittest` over `backend/tests/test_codex_review_gate.py` and `test_codex_review_summary.py`: 58 tests, all passing. They cover the whole decision table in §14.1, including each expired-claim branch, partial reviews, the daily cap, and fail-closed env values.
+- The embedded copies of the gate, report, and summary scripts in the workflow match the files exactly (unit tests).
+- Every `run:` script passes `bash -n`; the workflow YAML parses.
+- **Not verified:** a live GitHub Actions run, the `actions: read` count and run-status calls against the real API (their query syntax is untested), a real expired claim, a live OpenAI call, and any real label event.
