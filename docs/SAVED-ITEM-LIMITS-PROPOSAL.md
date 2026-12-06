@@ -7,7 +7,8 @@ merged, deployed, or migrated.
 
 Policy sources (issue #292, GitHub):
 - Comment 7463551006: original blocked report (historical, terminal).
-- Comment 7464723772: founder decisions for the design proposal (LinkedIn category, item definition, skill scans, export).
+- Comment 7464723772: founder decisions for the design proposal (LinkedIn category, item definition, skill scans, export),
+  plus a separate Data recommendation on legacy rows that was not itself a founder decision.
 - Comment 7465146867: founder decision on legacy automatically generated documents (approved).
 
 ## 1. Approved policy
@@ -65,13 +66,17 @@ The requirement "download without using a saved slot" is already met, because no
 - Enforce the 10-per-category cap **at save time only**. A full category returns HTTP 409 with the current count
   (for example "10/10") and requires the user to delete or replace an item explicitly.
 - **Never auto-delete or auto-overwrite.** No code path removes or replaces a saved item except a user action.
-- **Refuse deletion or replacement** of any row referenced by an approved opportunity document
+- **Rows linked to an approved document.** Some rows are referenced by an approved opportunity document
   (`Opportunity.approved_resume_version_id` and `OpportunityDocument.resume_version_id`, SET NULL in `backend/models.py`).
-  A replace or delete flow must refuse such rows or warn first, so an approved document's link is never stripped silently.
+  The fixed requirement is that an approved document's link is **never stripped silently**. Whether a delete or replace
+  of such a row is **refused outright** or **allowed after an explicit warning** is **not decided** (open question 6).
+  Until it is decided, an implementation must refuse.
 - **Over-limit data.** Nothing is deleted if a user is already over the limit by a count. The user sees their count and
   chooses what to keep. A downgrade path (drop `saved_at`) must not delete any data.
-- **Legacy-row choice.** Founder guidance: show a clear choice to save or delete when appropriate. The UI and trigger for
-  that choice are not specified here and need a separate decision.
+- **Legacy-row choice.** The founder-approved policy (7465146867) is preservation and opt-in counting: legacy automatic
+  rows stay available and uncounted unless the user explicitly saves one. Showing users a clear choice to save or delete
+  "when appropriate" is a **Data recommendation** (7464723772), not a founder decision. Its UI and trigger are not
+  specified here and need a separate decision.
 
 ## 5. Open questions (not answered by the founder decisions)
 
@@ -84,6 +89,9 @@ The requirement "download without using a saved slot" is already met, because no
    remains on **founder HOLD** and is not resolved here.
 5. **Cost and size impact:** not measured in this run. The formula to measure at 100 / 1,000 / 10,000 synthetic users is
    storage ≈ users × (resume rows × avg `resume_data` JSON bytes + scan rows × avg `result_data` JSON bytes).
+6. **Approved-document links:** when a user deletes or replaces a row that an approved opportunity document points to,
+   should the app refuse, or allow it after an explicit warning? Either way the link is never stripped silently. Until
+   decided, the safe default is to refuse.
 
 ## 6. Options
 
@@ -100,6 +108,6 @@ No code was changed in this run, so no new tests were added or run. Existing bac
 
 ## 8. Recommended next step
 
-Resolve open questions 1 and 2 (document grouping and legacy-row UI). Then a separate, narrowly scoped assignment implements
+Resolve open questions 1, 2 and 6 (document grouping, legacy-row UI, and approved-document links). Then a separate, narrowly scoped assignment implements
 Option B on a review branch with synthetic data. Option C is scheduled separately. Nothing here authorizes a migration, live
 data change, or merge.
