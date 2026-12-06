@@ -45,6 +45,9 @@ jobs:
     permissions:
       contents: read
       checks: write
+      # Read-only: lets the gate count recent runs of this workflow (daily cap) and read the status of
+      # the run behind an expired claim. No write access to Actions.
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -53,6 +56,12 @@ jobs:
       CHECK_NAME: Codex review (read-only)
       # Total runs of this check on one commit before the gate stops. 1 review + 1 retry after a failure.
       MAX_ATTEMPTS: "2"
+      # Recorded on the claim as external_id, so an expired claim can be traced to its workflow run.
+      RUN_ID: ${{ github.run_id }}
+      # Hard daily cap: codex-review workflow runs in the last 24 hours, across all commits. Change only by founder decision.
+      DAILY_MAX: "3"
+      # A claim older than this is 'expired'. It is recovered only if its workflow run has completed.
+      STALE_SECONDS: "3600"
     outputs:
       proceed: ${{ steps.gate.outputs.proceed }}
       check_run_id: ${{ steps.create.outputs.check_run_id }}
@@ -66,10 +75,33 @@ jobs:
           #!/usr/bin/env bash
           # Decides whether a read-only Codex review may start for one pull request head SHA. No network, no paid call.
           # Usage: codex-review-gate.sh <check-runs.json> <head-sha> <check-name> <max-attempts>
+          # Environment (every value is validated; a missing or malformed required value fails closed):
+          #   NOW_EPOCH        current time in epoch seconds. Optional; defaults to now. Tests set it.
+          #   STALE_SECONDS    required. An in-progress claim older than this is 'expired'.
+          #   RUN_STATUS_FILE  optional. JSON object: workflow run id -> run status, read for each expired claim. Without it,
+          #                    an expired claim cannot be verified, so it is never recovered automatically.
+          #   STALE_OUT        optional. On 'proceed', the check-run ids of expired claims that the caller must close.
+          #   RECENT_CLAIMS    required. Codex review workflow runs started in the last 24 hours (counted by the caller).
+          #   DAILY_MAX        required, at least 1. Hard cap on RECENT_CLAIMS. Once reached, nothing new may start.
+          #
           # Prints and exits:
-          #   0  "proceed"              no review exists, none is live, and the attempt budget is not spent.
-          #   2  "skip:<reason>"        a review already exists for this SHA, an attempt is still live, or the limit was reached.
-          #   1  "error:<reason>"       the input cannot be trusted (malformed, or not every check run was read). Fail closed.
+          #   0  "proceed"                          no completed review, no live attempt, attempt budget and daily cap not spent.
+          #                                         Expired claims (verified complete) are listed in STALE_OUT and count as failed attempts.
+          #   2  "skip:<reason>"                    a finished review exists (complete or partial), an attempt is live,
+          #                                         an expired claim cannot be verified, or a limit was reached.
+          #   1  "error:<reason>"                   the input cannot be trusted (malformed, or not every check run was read). Fail closed.
+          #
+          # Decision order (first match wins):
+          #   1. invalid input                                  -> error
+          #   2. completed success/neutral on this SHA          -> skip:already-reviewed        (no paid call, ever, for this SHA)
+          #   3. completed action_required (partial review)     -> skip:partial-review-needs-human
+          #   4. in-progress claim younger than STALE_SECONDS   -> skip:attempt-in-progress
+          #   5. in-progress claim older than STALE_SECONDS:
+          #        its workflow run is 'completed'              -> expired; counted as a failed attempt, closed by the caller
+          #        otherwise, or unknown                        -> skip:expired-claim-needs-review (manual exception)
+          #   6. attempts on this SHA >= max-attempts           -> skip:attempt-limit-reached
+          #   7. RECENT_CLAIMS >= DAILY_MAX                     -> skip:daily-budget-reached
+          #   8. otherwise                                      -> proceed
           # Only the reason text is printed, never the response body.
           set -euo pipefail
 
@@ -83,10 +115,19 @@ jobs:
             exit 1
           }
 
-          case "$max" in
-            ''|*[!0-9]*) fail "bad-max-attempts" ;;
-          esac
-          [ "$max" -ge 1 ] || fail "bad-max-attempts"
+          is_uint() {
+            case "$1" in
+              ''|*[!0-9]*) return 1 ;;
+            esac
+            return 0
+          }
+
+          is_uint "$max" && [ "$max" -ge 1 ] || fail "bad-max-attempts"
+          now="${NOW_EPOCH:-$(date +%s)}"
+          is_uint "$now" || fail "bad-now"
+          is_uint "${STALE_SECONDS:-}" && [ "$STALE_SECONDS" -ge 1 ] || fail "bad-stale-seconds"
+          is_uint "${RECENT_CLAIMS:-}" || fail "bad-recent-claims"
+          is_uint "${DAILY_MAX:-}" && [ "$DAILY_MAX" -ge 1 ] || fail "bad-daily-max"
 
           jq -e '(.total_count | type == "number") and (.check_runs | type == "array")' "$file" >/dev/null 2>&1 \
             || fail "malformed-response"
@@ -97,18 +138,75 @@ jobs:
           # Only runs with this exact name on this exact commit count as attempts.
           mine=$(jq --arg n "$name" --arg s "$sha" '[.check_runs[] | select(.name == $n and .head_sha == $s)]' "$file")
 
+          # 2. A complete review (or a review with no findings) is final for this SHA.
           if jq -e 'any(.[]; .status == "completed" and (.conclusion == "success" or .conclusion == "neutral"))' <<<"$mine" >/dev/null; then
             echo "skip:already-reviewed"
             exit 2
           fi
-          if jq -e 'any(.[]; .status != "completed")' <<<"$mine" >/dev/null; then
+          # 3. A partial review is final for this SHA too: it is never re-run automatically. A human must decide.
+          if jq -e 'any(.[]; .status == "completed" and .conclusion == "action_required")' <<<"$mine" >/dev/null; then
+            echo "skip:partial-review-needs-human"
+            exit 2
+          fi
+
+          # Every unfinished claim needs a readable start time. Otherwise its age, and so its status, cannot be judged.
+          if jq -e 'any(.[]; .status != "completed" and ((.started_at | type) != "string"))' <<<"$mine" >/dev/null; then
+            fail "unreadable-claim-time"
+          fi
+          rows=$(jq -r --argjson now "$now" \
+            '.[] | select(.status != "completed") | [.id, (.external_id // ""), ($now - (.started_at | fromdateiso8601))] | @tsv' <<<"$mine") \
+            || fail "unreadable-claim-time"
+
+          live=0
+          manual=0
+          expired_ids=()
+          while IFS=$'\t' read -r run_id ext_run age; do
+            [ -n "$run_id" ] || continue
+            # 4. Young or clock-skewed (negative age) claims are live. Fail toward waiting, not toward paying again.
+            if [ "$age" -lt "$STALE_SECONDS" ]; then
+              live=1
+              continue
+            fi
+            # 5. Expired. Recover only with evidence that the workflow run that made the claim has finished, so its
+            #    paid review job can no longer start. Anything else is left for a human.
+            status="unknown"
+            if [ -n "$ext_run" ] && [ -n "${RUN_STATUS_FILE:-}" ] && [ -s "$RUN_STATUS_FILE" ]; then
+              status=$(jq -r --arg k "$ext_run" 'if (.[$k] | type) == "string" then .[$k] else "unknown" end' "$RUN_STATUS_FILE" 2>/dev/null) || status="unknown"
+            fi
+            if [ "$status" = "completed" ]; then
+              expired_ids+=("$run_id")
+            else
+              manual=1
+            fi
+          done <<<"$rows"
+
+          if [ "$live" = 1 ]; then
             echo "skip:attempt-in-progress"
             exit 2
           fi
+          if [ "$manual" = 1 ]; then
+            echo "skip:expired-claim-needs-review"
+            exit 2
+          fi
+
+          # 6. Expired claims count as attempts, so recovery is bounded by the same limit as a failed review.
           attempts=$(jq 'length' <<<"$mine")
           if [ "$attempts" -ge "$max" ]; then
             echo "skip:attempt-limit-reached"
             exit 2
+          fi
+
+          # 7. Hard daily cap across all commits. Conservative: the caller counts every run of this workflow in 24 hours.
+          if [ "$RECENT_CLAIMS" -ge "$DAILY_MAX" ]; then
+            echo "skip:daily-budget-reached"
+            exit 2
+          fi
+
+          if [ -n "${STALE_OUT:-}" ]; then
+            : > "$STALE_OUT"
+            for id in "${expired_ids[@]+"${expired_ids[@]}"}"; do
+              printf '%s\n' "$id" >> "$STALE_OUT"
+            done
           fi
           echo "proceed"
           exit 0
@@ -121,8 +219,38 @@ jobs:
           gh api --method GET "repos/$REPO/commits/$HEAD_SHA/check-runs" \
             -f check_name="$CHECK_NAME" -f filter=all -f per_page=100 > "$RUNNER_TEMP/existing-check-runs.json"
 
+      - name: Count recent runs of this workflow (daily cap input)
+        run: |
+          set -euo pipefail
+          # Conservative: every run of this workflow counts, including runs for other labels and this run.
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          count=$(gh api -X GET "repos/$REPO/actions/workflows/codex-review.yml/runs" \
+            -f "created=>=$since" -f per_page=1 --jq '.total_count')
+          case "$count" in
+            ''|*[!0-9]*) echo "::error::Could not count recent runs. No review was started."; exit 1 ;;
+          esac
+          echo "RECENT_CLAIMS=$count" >> "$GITHUB_ENV"
+
+      - name: Look up the workflow runs behind unfinished claims
+        run: |
+          set -euo pipefail
+          # Maps workflow run id -> status for each unfinished claim on this commit. A missing entry means unknown.
+          out="$RUNNER_TEMP/run-status.json"
+          echo '{}' > "$out"
+          ids=$(jq -r --arg n "$CHECK_NAME" --arg s "$HEAD_SHA" \
+            '.check_runs[] | select(.name == $n and .head_sha == $s and .status != "completed") | .external_id // empty' \
+            "$RUNNER_TEMP/existing-check-runs.json")
+          for id in $ids; do
+            case "$id" in ''|*[!0-9]*) continue ;; esac
+            st=$(gh api "repos/$REPO/actions/runs/$id" --jq '.status' 2>/dev/null) || st="unknown"
+            jq --arg k "$id" --arg v "$st" '. + {($k): $v}' "$out" > "$out.tmp" && mv "$out.tmp" "$out"
+          done
+          echo "RUN_STATUS_FILE=$out" >> "$GITHUB_ENV"
+
       - name: Decide whether a review may start
         id: gate
+        env:
+          STALE_OUT: ${{ runner.temp }}/expired-claims.txt
         run: |
           set -uo pipefail
           decision=$(bash "$RUNNER_TEMP/codex-review-gate.sh" "$RUNNER_TEMP/existing-check-runs.json" "$HEAD_SHA" "$CHECK_NAME" "$MAX_ATTEMPTS") || true
@@ -132,7 +260,13 @@ jobs:
               ;;
             skip:*)
               reason="${decision#skip:}"
-              echo "::notice::Codex review not started for $HEAD_SHA: $reason."
+              case "$reason" in
+                partial-review-needs-human|expired-claim-needs-review|daily-budget-reached)
+                  # Needs a human decision. Surfaced as a warning, never a paid retry.
+                  echo "::warning::Codex review not started for $HEAD_SHA: $reason. Human decision required." ;;
+                *)
+                  echo "::notice::Codex review not started for $HEAD_SHA: $reason." ;;
+              esac
               echo "Codex review not started for $HEAD_SHA: $reason. No paid call was made." >> "$GITHUB_STEP_SUMMARY"
               echo "proceed=false" >> "$GITHUB_OUTPUT"
               ;;
@@ -142,13 +276,33 @@ jobs:
               ;;
           esac
 
+      - name: Close expired claims whose workflow run has completed
+        if: steps.gate.outputs.proceed == 'true'
+        env:
+          STALE_OUT: ${{ runner.temp }}/expired-claims.txt
+        run: |
+          set -euo pipefail
+          # Only ids the gate verified (its workflow run is 'completed') are listed here. Closing them as failure
+          # makes them count as failed attempts, so recovery is bounded.
+          f="$STALE_OUT"
+          [ -e "$f" ] || exit 0
+          while read -r id; do
+            [ -n "$id" ] || continue
+            case "$id" in ''|*[!0-9]*) echo "::error::Unexpected claim id; stopping."; exit 1 ;; esac
+            jq -n '{status: "completed", conclusion: "failure", completed_at: (now | strftime("%Y-%m-%dT%H:%M:%SZ")),
+                    output: {title: "Codex review (read-only), expired claim",
+                             summary: "This claim expired. Its workflow run had completed without finishing it. Counted as a failed attempt. Nothing was approved or blocked."}}' \
+              > "$RUNNER_TEMP/expired.json"
+            gh api --method PATCH "repos/$REPO/check-runs/$id" --input "$RUNNER_TEMP/expired.json" --jq '{id, status, conclusion}'
+          done < "$f"
+
       - name: Create the in-progress check run on the reviewed commit
         id: create
         if: steps.gate.outputs.proceed == 'true'
         run: |
           set -euo pipefail
-          jq -n --arg name "$CHECK_NAME" --arg sha "$HEAD_SHA" \
-            '{name: $name, head_sha: $sha, status: "in_progress",
+          jq -n --arg name "$CHECK_NAME" --arg sha "$HEAD_SHA" --arg run "$RUN_ID" \
+            '{name: $name, head_sha: $sha, external_id: $run, status: "in_progress",
               started_at: (now | strftime("%Y-%m-%dT%H:%M:%SZ")),
               output: {title: "Codex review (read-only), in progress",
                        summary: "A review of this commit is running. Advisory only. Nothing is approved or blocked."}}' \
@@ -360,9 +514,14 @@ jobs:
           #!/usr/bin/env bash
           # Builds the JSON body that finishes the Codex review check run. Advisory only. No network, no secret.
           # Usage: codex-review-report.sh <review-job-result> <review-file> <truncated-marker-file> <pr-number> <head-sha>
-          # Writes the JSON body to stdout. The review text is model output: it is read as data and never executed.
-          # Only a review that finished, carries the exact header for this PR and SHA, and is not marked partial is 'neutral'.
-          # Every other case, including a missing or truncated-to-nothing review, is 'failure'. Nothing is ever 'success'.
+          # Writes the JSON body to stdout. The review text is model output: it is never put in the check run and never executed.
+          # Conclusions (nothing is ever 'success'):
+          #   neutral          a complete review was produced for this PR and SHA, not marked partial.
+          #   action_required  a review was produced but covers only part of the diff (PARTIAL). The gate never re-runs it
+          #                    automatically; a human must decide. It is not shown as complete coverage.
+          #   failure          no usable review: the review job did not succeed, the output is missing, or its header does not
+          #                    match this PR and SHA (for example, an incomplete or failed model response).
+          # The full review text stays in the job summary and the short-retention artifact of the Actions run.
           set -euo pipefail
 
           result="$1"
@@ -372,31 +531,26 @@ jobs:
           sha="$5"
           header="## Codex review (read-only) for PR #$pr at $sha"
 
-          text_file=$(mktemp)
-          trap 'rm -f "$text_file"' EXIT
-          if [ -s "$review" ]; then head -c 60000 "$review" > "$text_file"; else : > "$text_file"; fi
-
           if [ "$result" = "success" ] && [ -s "$review" ] && grep -qxF "$header" "$review"; then
             if [ -e "$marker" ]; then
-              conclusion="neutral"
-              summary="PARTIAL: the diff was longer than the review limit, so the review covers only its first part. Advisory only. A human decides. This check does not approve or block the merge."
+              conclusion="action_required"
+              summary="PARTIAL: the diff was longer than the review limit, so the review covers only its first part. It is not complete coverage. Human decision required: no automatic re-review will run for this commit. Advisory only. This check does not approve or block the merge. The review text is in the job summary of the Actions run."
             else
               conclusion="neutral"
-              summary="Advisory review produced for this commit. A human decides. This check does not approve or block the merge."
+              summary="Advisory review produced for this commit. A human decides. This check does not approve or block the merge. The review text is in the job summary of the Actions run."
             fi
           else
             conclusion="failure"
-            summary="No review was produced for this commit (review job result: '$result'). Nothing was approved or blocked. See the Actions run."
+            summary="No usable review was produced for this commit (review job result: '$result'). Nothing was approved or blocked. See the Actions run."
           fi
 
           jq -n \
             --arg conclusion "$conclusion" \
             --arg summary "$summary" \
             --arg title "Codex review (read-only), advisory" \
-            --rawfile text "$text_file" \
             '{status: "completed", conclusion: $conclusion,
               completed_at: (now | strftime("%Y-%m-%dT%H:%M:%SZ")),
-              output: ({title: $title, summary: $summary} + (if $text == "" then {} else {text: $text} end))}'
+              output: {title: $title, summary: $summary}}'
           SCRIPT
 
       - name: Finish the claimed check run on the reviewed commit

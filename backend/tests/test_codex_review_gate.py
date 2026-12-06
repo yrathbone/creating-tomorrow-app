@@ -1,14 +1,18 @@
 """Synthetic checks for the Codex review deduplication gate, report script and workflow embedding.
 
 Fixtures only. No network, no API key, no GitHub call, no paid model call.
-Covers: duplicate label events, concurrent requests (the gate sees a live attempt), no findings, incomplete
-output, truncated diff, mismatched SHA, failed API / unreadable listing, and check publication problems.
+Covers: duplicate label events, concurrent requests (live attempt), expired claims (recovered only when the original
+workflow run is verified completed), partial reviews (never re-run automatically), daily budget cap, fail-closed
+inputs, no findings, incomplete output, truncated diff, mismatched SHA, failed API / unreadable listing, and check
+publication problems.
 """
+import calendar
 import json
 import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -22,10 +26,20 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
 NAME = "Codex review (read-only)"
 HEADER = f"## Codex review (read-only) for PR #42 at {SHA}"
+# Fixed clock: 10:01:00Z. A claim started at 10:00:00Z is 60 seconds old.
+NOW = calendar.timegm((2026, 12, 6, 10, 1, 0, 0, 0, 0))
+FRESH = "2026-12-06T10:00:00Z"
+OLD = "2026-12-06T08:00:00Z"  # two hours before NOW: expired at STALE_SECONDS=3600
 
 
-def _run(sha, status="completed", conclusion="failure", name=NAME, run_id=1):
-    return {"id": run_id, "name": name, "head_sha": sha, "status": status, "conclusion": conclusion}
+def _run(sha=SHA, status="completed", conclusion="failure", name=NAME, run_id=1,
+         started_at=None, external_id=None):
+    run = {"id": run_id, "name": name, "head_sha": sha, "status": status, "conclusion": conclusion}
+    if status != "completed":
+        run["conclusion"] = None
+        run["started_at"] = started_at or FRESH
+        run["external_id"] = external_id
+    return run
 
 
 def _listing(runs, total=None):
@@ -35,71 +49,173 @@ def _listing(runs, total=None):
 class GateTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.stale_out = os.path.join(self.tmp, "stale.txt")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def gate(self, body, sha=SHA, max_attempts="2", raw=None):
+    def gate(self, body, sha=SHA, max_attempts="2", raw=None, run_status=None, env=None):
         path = os.path.join(self.tmp, "runs.json")
         Path(path).write_text(raw if raw is not None else json.dumps(body), encoding="utf-8")
+        environ = {"PATH": os.environ["PATH"], "NOW_EPOCH": str(NOW), "STALE_SECONDS": "3600",
+                   "RECENT_CLAIMS": "0", "DAILY_MAX": "3", "STALE_OUT": self.stale_out}
+        if run_status is not None:
+            status_path = os.path.join(self.tmp, "run-status.json")
+            Path(status_path).write_text(json.dumps(run_status), encoding="utf-8")
+            environ["RUN_STATUS_FILE"] = status_path
+        for key, value in (env or {}).items():
+            if value is None:
+                environ.pop(key, None)
+            else:
+                environ[key] = value
         result = subprocess.run(
             ["bash", str(GATE), path, sha, NAME, max_attempts],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, timeout=30, env=environ,
         )
         return result.returncode, result.stdout.strip(), result.stdout + result.stderr
+
+    def stale_ids(self):
+        if not os.path.exists(self.stale_out):
+            return None
+        return [line for line in Path(self.stale_out).read_text().split("\n") if line]
+
+    # --- basic dedup and attempt budget -------------------------------------------------------
 
     def test_no_prior_runs_proceeds(self):
         code, out, _ = self.gate(_listing([]))
         self.assertEqual((code, out), (0, "proceed"))
 
     def test_duplicate_label_after_success_is_skipped(self):
-        code, out, _ = self.gate(_listing([_run(SHA, conclusion="success")]))
+        code, out, _ = self.gate(_listing([_run(conclusion="success")]))
         self.assertEqual((code, out), (2, "skip:already-reviewed"))
 
     def test_duplicate_label_after_neutral_review_is_skipped(self):
-        code, out, _ = self.gate(_listing([_run(SHA, conclusion="neutral")]))
+        code, out, _ = self.gate(_listing([_run(conclusion="neutral")]))
         self.assertEqual((code, out), (2, "skip:already-reviewed"))
 
-    def test_concurrent_request_sees_live_attempt_and_skips(self):
+    def test_concurrent_request_sees_fresh_live_attempt_and_skips(self):
         for status in ("queued", "in_progress"):
             with self.subTest(status=status):
-                code, out, _ = self.gate(_listing([_run(SHA, status=status, conclusion=None)]))
+                code, out, _ = self.gate(_listing([_run(status=status, external_id="500")]))
                 self.assertEqual((code, out), (2, "skip:attempt-in-progress"))
 
     def test_one_failed_attempt_allows_exactly_one_retry(self):
-        code, out, _ = self.gate(_listing([_run(SHA, conclusion="failure", run_id=1)]))
+        code, out, _ = self.gate(_listing([_run(conclusion="failure", run_id=1)]))
         self.assertEqual((code, out), (0, "proceed"))
 
     def test_retry_budget_is_bounded(self):
-        runs = [_run(SHA, conclusion="failure", run_id=1), _run(SHA, conclusion="failure", run_id=2)]
+        runs = [_run(conclusion="failure", run_id=1), _run(conclusion="failure", run_id=2)]
         code, out, _ = self.gate(_listing(runs))
         self.assertEqual((code, out), (2, "skip:attempt-limit-reached"))
 
     def test_cancelled_and_timed_out_attempts_count_toward_the_limit(self):
-        runs = [_run(SHA, conclusion="cancelled", run_id=1), _run(SHA, conclusion="failure", run_id=2)]
+        runs = [_run(conclusion="cancelled", run_id=1), _run(conclusion="failure", run_id=2)]
         code, out, _ = self.gate(_listing(runs))
         self.assertEqual((code, out), (2, "skip:attempt-limit-reached"))
 
     def test_no_findings_neutral_is_treated_as_done(self):
-        # A completed review with no findings is still a review: the same SHA must not be paid for again.
-        code, out, _ = self.gate(_listing([_run(SHA, conclusion="neutral")]))
+        code, out, _ = self.gate(_listing([_run(conclusion="neutral")]))
         self.assertEqual(out, "skip:already-reviewed")
 
     def test_mismatched_sha_runs_do_not_count(self):
-        runs = [_run(OTHER_SHA, conclusion="success"), _run(OTHER_SHA, conclusion="failure", run_id=2)]
+        runs = [_run(sha=OTHER_SHA, conclusion="success"), _run(sha=OTHER_SHA, conclusion="failure", run_id=2)]
         code, out, _ = self.gate(_listing(runs))
         self.assertEqual((code, out), (0, "proceed"))
 
     def test_other_check_names_do_not_count(self):
-        runs = [_run(SHA, conclusion="success", name="Some other check")]
+        runs = [_run(conclusion="success", name="Some other check")]
         code, out, _ = self.gate(_listing(runs))
         self.assertEqual((code, out), (0, "proceed"))
 
-    def test_incomplete_listing_fails_closed(self):
-        # total_count says more runs exist than were returned (for example, more than one page).
-        code, out, _ = self.gate(_listing([], total=150))
+    # --- partial reviews -----------------------------------------------------------------------
+
+    def test_partial_review_is_never_rerun_and_needs_a_human(self):
+        code, out, _ = self.gate(_listing([_run(conclusion="action_required")]))
+        self.assertEqual((code, out), (2, "skip:partial-review-needs-human"))
+
+    def test_partial_review_wins_over_a_later_failed_attempt(self):
+        runs = [_run(conclusion="action_required", run_id=1), _run(conclusion="failure", run_id=2)]
+        code, out, _ = self.gate(_listing(runs))
+        self.assertEqual(out, "skip:partial-review-needs-human")
+
+    # --- expired claims ------------------------------------------------------------------------
+
+    def test_expired_claim_with_completed_workflow_run_is_recovered_and_closed(self):
+        runs = [_run(status="in_progress", started_at=OLD, external_id="500", run_id=7)]
+        code, out, _ = self.gate(_listing(runs), run_status={"500": "completed"})
+        self.assertEqual((code, out), (0, "proceed"))
+        self.assertEqual(self.stale_ids(), ["7"])
+
+    def test_expired_claim_counts_as_an_attempt(self):
+        runs = [_run(conclusion="failure", run_id=1),
+                _run(status="in_progress", started_at=OLD, external_id="500", run_id=2)]
+        code, out, _ = self.gate(_listing(runs), run_status={"500": "completed"})
+        self.assertEqual((code, out), (2, "skip:attempt-limit-reached"))
+
+    def test_expired_claim_whose_run_is_still_running_is_escalated_not_recovered(self):
+        runs = [_run(status="in_progress", started_at=OLD, external_id="500")]
+        code, out, _ = self.gate(_listing(runs), run_status={"500": "in_progress"})
+        self.assertEqual((code, out), (2, "skip:expired-claim-needs-review"))
+        self.assertIsNone(self.stale_ids())
+
+    def test_expired_claim_without_status_file_is_escalated(self):
+        runs = [_run(status="in_progress", started_at=OLD, external_id="500")]
+        code, out, _ = self.gate(_listing(runs))
+        self.assertEqual((code, out), (2, "skip:expired-claim-needs-review"))
+
+    def test_expired_claim_without_external_id_is_escalated(self):
+        runs = [_run(status="in_progress", started_at=OLD, external_id=None)]
+        code, out, _ = self.gate(_listing(runs), run_status={"500": "completed"})
+        self.assertEqual((code, out), (2, "skip:expired-claim-needs-review"))
+
+    def test_expired_claim_with_unknown_run_id_is_escalated(self):
+        runs = [_run(status="in_progress", started_at=OLD, external_id="999")]
+        code, out, _ = self.gate(_listing(runs), run_status={"500": "completed"})
+        self.assertEqual((code, out), (2, "skip:expired-claim-needs-review"))
+
+    def test_live_claim_beats_expired_claim(self):
+        runs = [_run(status="in_progress", started_at=OLD, external_id="500", run_id=1),
+                _run(status="in_progress", started_at=FRESH, external_id="501", run_id=2)]
+        code, out, _ = self.gate(_listing(runs), run_status={"500": "completed", "501": "in_progress"})
+        self.assertEqual((code, out), (2, "skip:attempt-in-progress"))
+
+    def test_clock_skew_in_the_future_is_treated_as_live(self):
+        runs = [_run(status="in_progress", started_at="2026-12-06T10:30:00Z", external_id="500")]
+        code, out, _ = self.gate(_listing(runs), run_status={"500": "completed"})
+        self.assertEqual(out, "skip:attempt-in-progress")
+
+    def test_unreadable_claim_time_fails_closed(self):
+        run = _run(status="in_progress", external_id="500")
+        run["started_at"] = None
+        code, out, _ = self.gate(_listing([run]))
+        self.assertEqual((code, out), (1, "error:unreadable-claim-time"))
+
+    def test_malformed_claim_time_fails_closed(self):
+        run = _run(status="in_progress", external_id="500")
+        run["started_at"] = "yesterday-ish"
+        code, out, _ = self.gate(_listing([run]))
         self.assertEqual(code, 1)
-        self.assertEqual(out, "error:incomplete-listing")
+        self.assertTrue(out.startswith("error:"))
+
+    # --- daily cap -----------------------------------------------------------------------------
+
+    def test_daily_cap_reached_blocks_a_new_review(self):
+        code, out, _ = self.gate(_listing([]), env={"RECENT_CLAIMS": "3", "DAILY_MAX": "3"})
+        self.assertEqual((code, out), (2, "skip:daily-budget-reached"))
+
+    def test_below_daily_cap_proceeds(self):
+        code, out, _ = self.gate(_listing([]), env={"RECENT_CLAIMS": "2", "DAILY_MAX": "3"})
+        self.assertEqual((code, out), (0, "proceed"))
+
+    def test_completed_review_is_skipped_even_when_cap_is_reached(self):
+        code, out, _ = self.gate(_listing([_run(conclusion="success")]), env={"RECENT_CLAIMS": "9"})
+        self.assertEqual(out, "skip:already-reviewed")
+
+    # --- fail-closed inputs --------------------------------------------------------------------
+
+    def test_incomplete_listing_fails_closed(self):
+        code, out, _ = self.gate(_listing([], total=150))
+        self.assertEqual((code, out), (1, "error:incomplete-listing"))
 
     def test_malformed_response_fails_closed(self):
         for raw in ("", "not json", '{"check_runs": []}', '{"total_count": "1", "check_runs": []}'):
@@ -112,8 +228,22 @@ class GateTests(unittest.TestCase):
         for bad in ("0", "", "two", "-1"):
             with self.subTest(bad=bad):
                 code, out, _ = self.gate(_listing([]), max_attempts=bad)
-                self.assertEqual(code, 1)
-                self.assertEqual(out, "error:bad-max-attempts")
+                self.assertEqual((code, out), (1, "error:bad-max-attempts"))
+
+    def test_missing_or_bad_budget_settings_fail_closed(self):
+        cases = [
+            ({"STALE_SECONDS": None}, "error:bad-stale-seconds"),
+            ({"STALE_SECONDS": "0"}, "error:bad-stale-seconds"),
+            ({"RECENT_CLAIMS": None}, "error:bad-recent-claims"),
+            ({"RECENT_CLAIMS": "many"}, "error:bad-recent-claims"),
+            ({"DAILY_MAX": None}, "error:bad-daily-max"),
+            ({"DAILY_MAX": "0"}, "error:bad-daily-max"),
+            ({"NOW_EPOCH": "tomorrow"}, "error:bad-now"),
+        ]
+        for env, expected in cases:
+            with self.subTest(env=env):
+                code, out, _ = self.gate(_listing([]), env=env)
+                self.assertEqual((code, out), (1, expected))
 
     def test_error_output_never_echoes_the_response(self):
         code, out, combined = self.gate(None, raw='{"message": "SECRET-LOOKING-VALUE-123"}')
@@ -145,23 +275,22 @@ class ReportTests(unittest.TestCase):
     def test_complete_review_is_neutral_never_success(self):
         body = self.report("success", f"{HEADER}\n\n_Advisory._\n\nNo issues found.\n")
         self.assertEqual(body["conclusion"], "neutral")
-        self.assertIn("No issues found.", body["output"]["text"])
-        self.assertNotIn("success", body["conclusion"])
+        self.assertNotEqual(body["conclusion"], "success")
 
-    def test_no_findings_review_is_still_neutral(self):
-        body = self.report("success", f"{HEADER}\n\nNo issues found.\n")
-        self.assertEqual(body["conclusion"], "neutral")
+    def test_model_text_is_not_published_in_the_check_run(self):
+        body = self.report("success", f"{HEADER}\n\nSecret-looking-diff-line: abc123\n")
+        self.assertNotIn("text", body["output"])
+        self.assertNotIn("abc123", json.dumps(body))
 
-    def test_truncated_diff_is_reported_as_partial(self):
+    def test_truncated_diff_is_action_required_not_neutral(self):
         body = self.report("success", f"{HEADER}\n\nLooks fine so far.\n", truncated=True)
-        self.assertEqual(body["conclusion"], "neutral")
+        self.assertEqual(body["conclusion"], "action_required")
         self.assertIn("PARTIAL", body["output"]["summary"])
+        self.assertIn("Human decision required", body["output"]["summary"])
 
     def test_incomplete_model_output_is_failure(self):
-        # The summary script writes a FAILED line instead of the header when the response was incomplete.
-        body = self.report("success", f"## Codex review (read-only) for PR #42: FAILED, response not completed\n")
+        body = self.report("success", "## Codex review (read-only) for PR #42: FAILED, response not completed\n")
         self.assertEqual(body["conclusion"], "failure")
-        self.assertIn("FAILED", body["output"]["text"])
 
     def test_failed_review_job_is_failure(self):
         body = self.report("failure", f"{HEADER}\n\nSome text\n")
@@ -170,13 +299,11 @@ class ReportTests(unittest.TestCase):
     def test_cancelled_or_skipped_review_is_failure(self):
         for result in ("cancelled", "skipped"):
             with self.subTest(result=result):
-                body = self.report(result)
-                self.assertEqual(body["conclusion"], "failure")
+                self.assertEqual(self.report(result)["conclusion"], "failure")
 
-    def test_missing_review_file_is_failure_with_no_text(self):
+    def test_missing_review_file_is_failure(self):
         body = self.report("success", review_text=None)
         self.assertEqual(body["conclusion"], "failure")
-        self.assertNotIn("text", body["output"])
 
     def test_mismatched_sha_in_review_is_failure(self):
         body = self.report("success", f"## Codex review (read-only) for PR #42 at {OTHER_SHA}\n\nText\n")
@@ -186,15 +313,18 @@ class ReportTests(unittest.TestCase):
         body = self.report("success", f"## Codex review (read-only) for PR #7 at {SHA}\n\nText\n")
         self.assertEqual(body["conclusion"], "failure")
 
-    def test_long_review_is_capped_under_the_api_limit(self):
-        body = self.report("success", f"{HEADER}\n\n" + ("x" * 100000) + "\n")
-        self.assertLessEqual(len(body["output"]["text"]), 60000)
+    def test_report_never_yields_success_for_any_input(self):
+        for result in ("success", "failure", "cancelled", "skipped"):
+            for truncated in (False, True):
+                with self.subTest(result=result, truncated=truncated):
+                    body = self.report(result, f"{HEADER}\n\nText\n", truncated=truncated)
+                    self.assertIn(body["conclusion"], {"neutral", "action_required", "failure"})
 
     def test_model_text_is_data_not_markup_that_runs(self):
-        hostile = f"{HEADER}\n\n$(touch /tmp/should-not-exist) `rm -rf /` </script>\n"
-        body = self.report("success", hostile)
-        self.assertIn("$(touch /tmp/should-not-exist)", body["output"]["text"])
-        self.assertFalse(os.path.exists("/tmp/should-not-exist"))
+        marker_path = os.path.join(self.tmp, "should-not-exist")
+        hostile = f"{HEADER}\n\n$(touch {marker_path}) `rm -rf /` </script>\n"
+        self.report("success", hostile)
+        self.assertFalse(os.path.exists(marker_path))
 
 
 class EmbeddingTests(unittest.TestCase):
