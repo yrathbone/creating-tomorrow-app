@@ -111,17 +111,5 @@ jobs:
         if: steps.gate.outputs.ready == 'true'
         run: |
           set -euo pipefail
-          # The Responses API returns text under output[].content[] with type output_text (there is no top-level output_text in the raw JSON).
-          text=$(jq -r '[.output[]? | select(.type == "message") | .content[]? | select(.type == "output_text") | .text] | join("\n")' "$RUNNER_TEMP/response.json")
-          if [ -z "$text" ]; then
-            echo "::error::The model response contained no review text. No review was produced."
-            echo "## Codex review (read-only) for PR #$PR_NUMBER: FAILED, no review text returned" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          {
-            echo "## Codex review (read-only) for PR #$PR_NUMBER at $HEAD_SHA"
-            echo
-            echo "_Advisory output from a model. A human decides; nothing was posted or changed._"
-            echo
-            printf '%s\n' "$text"
-          } >> "$GITHUB_STEP_SUMMARY"
+          # Fail-closed: the script shows model text only when the response status is exactly "completed" and the text is not blank.
+          bash .github/scripts/codex-review-summary.sh "$RUNNER_TEMP/response.json" "$GITHUB_STEP_SUMMARY" "$PR_NUMBER" "$HEAD_SHA"
