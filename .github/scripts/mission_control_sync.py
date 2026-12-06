@@ -39,9 +39,29 @@ STAGES = (
     "BLOCKED",
 )
 CLAIM_LABEL = "claude-ready"
+# Exact display labels of the Founder Mission Control Project (https://github.com/users/yrathbone/projects/2).
+# Matching is case-sensitive; the internal enum above is never written to the Project directly.
+DISPLAY_LABELS = {
+    "QUEUED": "Queued",
+    "TRIGGERED": "Triggered",
+    "WORKING": "Working",
+    "ENGINEERING COMPLETE": "Engineering complete",
+    "AWAITING CODEX": "Awaiting Codex",
+    "REVIEW COMPLETE": "Review complete",
+    "BLOCKED": "Blocked",
+}
 MARKER_RE = re.compile(r"^\s*(?:#{1,6}\s*)?\[CLAUDE (STARTED|COMPLETED|BLOCKED)\]", re.MULTILINE)
-# A Codex receipt that still describes unfinished work does not count, even if it names the SHA.
-NOT_DONE_RE = re.compile(r"in progress|queued|pending|running|not yet", re.IGNORECASE)
+# Native Codex comments (verified against real comments on PRs #290 and #235):
+#   receipt:  <!-- codex-review-receipt:v1 --> ... **Reviewed commit:** `<10 or 12 hex>` ...
+#             "Codex Review: Didn't find any major issues" is the only clean verdict accepted.
+#   state:    <!-- codex-review-state:v1 {json} -->  with code_review.commit_sha (full 40-hex)
+#             and code_review.status / has_unresolved_findings.
+RECEIPT_MARKER = "<!-- codex-review-receipt:v1 -->"
+RECEIPT_COMMIT_RE = re.compile(r"\*\*Reviewed commit:\*\*\s*`([0-9a-f]{10}|[0-9a-f]{12})`")
+RECEIPT_CLEAN_RE = re.compile(r"^Codex Review: Didn't find any major issues", re.MULTILINE)
+STATE_MARKER = "<!-- codex-review-state:v1 "
+STATE_RE = re.compile(r"<!-- codex-review-state:v1 (\{.*?\}) -->", re.DOTALL)
+FULL_SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 
 class Ambiguous(Exception):
@@ -85,18 +105,56 @@ def claude_markers(comments):
     return markers
 
 
-def has_current_codex_receipt(pr):
-    """True only for a trusted Codex comment that names the exact current head SHA and is not pending."""
+def codex_verdicts_for_head(pr):
+    """Return one verdict per trusted Codex comment about the exact current head: True only if clean and completed.
+
+    Comments about an older head are ignored. Parsing is structural: no keyword matching on prose.
+    Malformed metadata from a trusted author raises Ambiguous rather than being guessed.
+    """
     head = pr.get("head_sha") or ""
-    if not re.fullmatch(r"[0-9a-f]{40}", head):
+    if not FULL_SHA_RE.fullmatch(head):
         raise Ambiguous("PR head SHA is missing or malformed")
+    verdicts = []
     for comment in pr.get("comments", []):
         if comment.get("author") not in TRUSTED_CODEX_AUTHORS:
             continue
         body = comment.get("body") or ""
-        if head in body and not NOT_DONE_RE.search(body):
-            return True
-    return False
+        if RECEIPT_MARKER in body:
+            match = RECEIPT_COMMIT_RE.search(body)
+            if not match:
+                raise Ambiguous("Codex receipt has no reviewed-commit line")
+            if head.startswith(match.group(1)):
+                verdicts.append(bool(RECEIPT_CLEAN_RE.search(body)))
+        if STATE_MARKER in body:
+            match = STATE_RE.search(body)
+            if not match:
+                raise Ambiguous("Codex review-state block is malformed")
+            try:
+                state = json.loads(match.group(1))
+            except ValueError as exc:
+                raise Ambiguous("Codex review-state JSON does not parse") from exc
+            code = state.get("code_review") if isinstance(state, dict) else None
+            if not isinstance(code, dict):
+                raise Ambiguous("Codex review-state has no code_review object")
+            sha = code.get("commit_sha")
+            if not isinstance(sha, str) or not FULL_SHA_RE.fullmatch(sha):
+                raise Ambiguous("Codex review-state commit_sha is not a full SHA")
+            if sha == head:
+                verdicts.append(code.get("status") == "completed" and code.get("has_unresolved_findings") is False)
+    return verdicts
+
+
+def has_current_codex_receipt(pr):
+    """True only if trusted Codex evidence for the exact current head is complete and clean.
+
+    Agreeing duplicates are fine. Evidence for the same head that disagrees is ambiguous and fails closed.
+    """
+    verdicts = codex_verdicts_for_head(pr)
+    if not verdicts:
+        return False
+    if len(set(verdicts)) > 1:
+        raise Ambiguous("Codex evidence for the current head disagrees")
+    return verdicts[0]
 
 
 def classify(assignment):
@@ -132,7 +190,21 @@ def build_plan(snapshot):
         raise SystemExit("refusing: project id or Agent Stage field id is missing (fail closed)")
     if project.get("field_name") not in ALLOWED_FIELDS:
         raise SystemExit("refusing: field is not on the allowlist")
-    options = project.get("options") or {}
+    # Options must be a list of {"name", "id"} so duplicates can be detected. A dict cannot express them.
+    raw_options = project.get("options")
+    if not isinstance(raw_options, list) or not raw_options:
+        raise SystemExit("refusing: options must be a non-empty list of {name, id} (fail closed)")
+    options = {}
+    folded = set()
+    for option in raw_options:
+        name = option.get("name") if isinstance(option, dict) else None
+        option_id = option.get("id") if isinstance(option, dict) else None
+        if not isinstance(name, str) or not name or not isinstance(option_id, str) or not option_id:
+            raise SystemExit("refusing: malformed Agent Stage option (fail closed)")
+        if name in options or name.casefold() in folded:
+            raise SystemExit(f"refusing: duplicated Agent Stage option {name!r} (fail closed)")
+        options[name] = option_id
+        folded.add(name.casefold())
     items = project.get("items") or {}
 
     plan = []
@@ -150,10 +222,11 @@ def build_plan(snapshot):
         except Ambiguous as exc:
             plan.append({"issue": number, "action": "skip", "reason": f"ambiguous evidence: {exc}"})
             continue
-        if stage not in options:
-            plan.append({"issue": number, "action": "skip", "reason": f"no exact option named {stage!r}"})
+        label = DISPLAY_LABELS[stage]
+        if label not in options:
+            plan.append({"issue": number, "action": "skip", "reason": f"no exact option named {label!r}"})
             continue
-        if item.get("agent_stage") == stage:
+        if item.get("agent_stage") == label:
             plan.append({"issue": number, "action": "noop", "stage": stage, "reason": reason})
             continue
         plan.append({
@@ -161,8 +234,9 @@ def build_plan(snapshot):
             "action": "update",
             "field": project["field_name"],
             "from": item.get("agent_stage"),
-            "to": stage,
-            "option_id": options[stage],
+            "stage": stage,
+            "to": label,
+            "option_id": options[label],
             "item_id": item["item_id"],
             "reason": reason,
         })

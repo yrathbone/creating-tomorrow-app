@@ -5,7 +5,7 @@ Status: **prepared, not enabled.** Assignment CT-MISSION-SYNC-2026-12-06-01, iss
 ## What exists
 
 - `.github/scripts/mission_control_sync.py`: a stdlib-only classifier. It reads a JSON evidence snapshot and prints the `Agent Stage` update it *would* make. It makes no network calls and has no write path. `--write` exits with code 2.
-- `backend/tests/test_mission_control_sync.py`: 26 unit tests on synthetic fixtures. They run in the existing backend CI command, with no token and no network.
+- `backend/tests/test_mission_control_sync.py`: unit tests on synthetic fixtures. They run in the existing backend CI command, with no token and no network. Fixtures copy the native Codex receipt and review-state shapes seen on PRs #290 and #235.
 
 ## What does not exist (deliberately)
 
@@ -22,9 +22,13 @@ Status: **prepared, not enabled.** Assignment CT-MISSION-SYNC-2026-12-06-01, iss
 | `Founder Decision`, `Agent Owner`, `Status` are never written | same; tested |
 | Only the founder account's comments count as Claude markers | `TRUSTED_CLAUDE_AUTHORS` |
 | Only the Codex bot's comments count as receipts | `TRUSTED_CODEX_AUTHORS` |
-| A receipt counts only if it names the exact current 40-hex head SHA and has no pending wording | `has_current_codex_receipt()` |
+| Codex evidence counts only when it is for the exact current head: a receipt whose `Reviewed commit` is a 10- or 12-character prefix of the head, or a `codex-review-state:v1` block whose full `commit_sha` equals the head with `status=completed` and `has_unresolved_findings=false` | `codex_verdicts_for_head()`, `has_current_codex_receipt()` |
+| A receipt is clean only with the "Codex Review: Didn't find any major issues" verdict line. No keyword matching on prose | `RECEIPT_CLEAN_RE` |
+| Agreeing duplicate evidence for the head is accepted; disagreeing evidence is ambiguous | `has_current_codex_receipt()` |
+| Malformed Codex metadata from a trusted author (bad JSON, missing reviewed-commit line, short `commit_sha`) skips the item with a reason | `codex_verdicts_for_head()` |
 | Ordering comes from `created_at`, not delivery order; duplicates by id are dropped | `claude_markers()` |
-| Same-timestamp contradictions, a malformed SHA, a missing project item, a cross-repo item, a missing exact option name: all skip with a reason | `build_plan()`, `classify()` |
+| Stage to Project option: explicit, case-sensitive display labels (`Queued`, `Triggered`, `Working`, `Engineering complete`, `Awaiting Codex`, `Review complete`, `Blocked`). Option list must be `[{name, id}]`; duplicated names, including case-only duplicates, refuse the whole plan | `DISPLAY_LABELS`, `build_plan()` |
+| Same-timestamp contradictions, a malformed SHA, a missing project item, a cross-repo item, a missing exact option label: all skip with a reason | `build_plan()`, `classify()` |
 
 Stage mapping:
 
@@ -42,7 +46,9 @@ REVIEW COMPLETE means only "a Codex receipt exists for this head". It does not m
 
 ## Not verified yet
 
-- **The native Codex receipt format.** The matching rule assumes a receipt is a comment by `chatgpt-codex-connector[bot]` that contains the full head SHA. The live format has not been checked against a real comment. A review-submission format is not handled at all.
+- **Live Project option labels.** The display labels above come from the founder's report of Project https://github.com/users/yrathbone/projects/2. They have not been re-read from the live Project here, and the Project was not contacted.
+- **Review-submission Codex format.** Only the receipt comment and the review-state comment are handled. A review-submission format is not handled at all.
+- **Native receipt format on new heads.** The shapes are copied from two observed comments (PRs #290 and #235). Other verdict wording fails closed as "not clean".
 - **GitHub permission facts.** The issue cites GitHub documentation that the default `GITHUB_TOKEN` cannot write user-owned Projects V2, and that fine-grained PATs do not cover user-owned Projects. Those statements have not been independently re-verified here.
 - **Project ID and field IDs.** These must be discovered from GitHub with an authorized token. They were not guessed and are not in this repository.
 

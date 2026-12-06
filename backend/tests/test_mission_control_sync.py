@@ -32,8 +32,29 @@ COMPLETED = "[CLAUDE COMPLETED] Assignment done."
 BLOCKED = "[CLAUDE BLOCKED] Cannot proceed."
 
 
+def real_receipt(sha, short=10):
+    """Synthetic copy of the native receipt shape seen on PRs #290 and #235."""
+    return (
+        "<!-- codex-review-receipt:v1 -->\n\n"
+        "Codex Review: Didn't find any major issues. Delightful!\n\n"
+        f"**Reviewed commit:** `{sha[:short]}`\n\n"
+        "<details> <summary>About Codex in GitHub</summary> ... </details>"
+    )
+
+
+def state_block(sha, status="completed", unresolved=False):
+    """Synthetic copy of the codex-review-state:v1 structured summary."""
+    payload = {
+        "code_review": {"commit_sha": sha, "has_any_findings": unresolved,
+                        "has_unresolved_findings": unresolved, "status": status},
+        "security_review": {"commit_sha": None, "has_any_findings": None,
+                            "has_unresolved_findings": None, "status": None},
+    }
+    return "<!-- codex-review-state:v1 " + json.dumps(payload) + " -->"
+
+
 def codex_receipt(cid, sha, when, body=None):
-    text = body if body is not None else f"Codex review of {sha}: no major issues."
+    text = body if body is not None else real_receipt(sha)
     return comment(cid, CODEX, when, text)
 
 
@@ -160,6 +181,10 @@ class ClassifyTests(unittest.TestCase):
             sync.classify(a)
 
 
+REAL_LABELS = ["Queued", "Triggered", "Working", "Engineering complete",
+               "Awaiting Codex", "Review complete", "Blocked"]
+
+
 def snapshot(assignments, items=None, options=None, field_name="Agent Stage"):
     return {
         "repo": REPO,
@@ -168,7 +193,8 @@ def snapshot(assignments, items=None, options=None, field_name="Agent Stage"):
             "id": "PVT_synthetic",
             "field_id": "PVTSSF_synthetic",
             "field_name": field_name,
-            "options": options if options is not None else {s: f"opt-{i}" for i, s in enumerate(sync.STAGES)},
+            "options": options if options is not None
+            else [{"name": label, "id": f"opt-{i}"} for i, label in enumerate(REAL_LABELS)],
             "items": items if items is not None else {},
         },
         "assignments": assignments,
@@ -192,20 +218,145 @@ class BuildPlanTests(unittest.TestCase):
 
     def test_update_is_proposed_when_stage_differs(self):
         plan = sync.build_plan(snapshot([assignment(9, labels=["claude-ready"])],
-                                        items={"9": item("i9", stage="QUEUED")}))
+                                        items={"9": item("i9", stage="Queued")}))
         entry = plan["plan"][0]
         self.assertEqual(entry["action"], "update")
-        self.assertEqual((entry["from"], entry["to"]), ("QUEUED", "TRIGGERED"))
+        self.assertEqual((entry["from"], entry["to"], entry["stage"]), ("Queued", "Triggered", "TRIGGERED"))
 
     def test_identical_stage_is_a_noop_so_reruns_are_idempotent(self):
         plan = sync.build_plan(snapshot([assignment(9, labels=["claude-ready"])],
-                                        items={"9": item("i9", stage="TRIGGERED")}))
+                                        items={"9": item("i9", stage="Triggered")}))
         self.assertEqual(plan["plan"][0]["action"], "noop")
 
     def test_missing_exact_option_fails_closed(self):
         plan = sync.build_plan(snapshot([assignment(9, labels=["claude-ready"])],
-                                        items={"9": item("i9", stage="QUEUED")},
-                                        options={"QUEUED": "opt-q"}))
+                                        items={"9": item("i9", stage="Queued")},
+                                        options=[{"name": "Queued", "id": "opt-q"}]))
+        self.assertEqual(plan["plan"][0]["action"], "skip")
+
+    def test_dict_shaped_options_are_refused(self):
+        with self.assertRaises(SystemExit):
+            sync.build_plan(snapshot([], options={"Queued": "opt-q"}))
+
+    def test_duplicated_option_name_refuses_the_whole_plan(self):
+        opts = [{"name": "Queued", "id": "a"}, {"name": "Queued", "id": "b"}]
+        with self.assertRaises(SystemExit):
+            sync.build_plan(snapshot([], options=opts))
+
+    def test_case_only_duplicate_option_refuses_the_whole_plan(self):
+        opts = [{"name": "Queued", "id": "a"}, {"name": "queued", "id": "b"}]
+        with self.assertRaises(SystemExit):
+            sync.build_plan(snapshot([], options=opts))
+
+
+class CodexParsingTests(unittest.TestCase):
+    def completed_with(self, *codex_comments):
+        return assignment(1, [comment(1, FOUNDER, "2026-12-06T10:30:00Z", COMPLETED)],
+                          linked=pr(HEAD, *codex_comments))
+
+    def test_real_receipt_shape_with_ten_char_sha_is_review_complete(self):
+        self.assertEqual(stage_of(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z"))),
+                         "REVIEW COMPLETE")
+
+    def test_twelve_char_short_sha_is_accepted(self):
+        body = real_receipt(HEAD, short=12)
+        self.assertEqual(stage_of(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", body))),
+                         "REVIEW COMPLETE")
+
+    def test_running_words_in_boilerplate_do_not_block_a_clean_receipt(self):
+        body = real_receipt(HEAD) + "\nCodex can keep running reviews; queued and pending items show elsewhere."
+        self.assertEqual(stage_of(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", body))),
+                         "REVIEW COMPLETE")
+
+    def test_receipt_with_findings_is_awaiting(self):
+        body = real_receipt(HEAD).replace("Didn't find any major issues. Delightful!", "Found 2 issues.")
+        self.assertEqual(stage_of(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", body))),
+                         "AWAITING CODEX")
+
+    def test_state_block_completed_clean_full_sha_is_review_complete(self):
+        body = state_block(HEAD)
+        self.assertEqual(stage_of(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", body))),
+                         "REVIEW COMPLETE")
+
+    def test_state_block_pending_is_awaiting(self):
+        body = state_block(HEAD, status="in_progress")
+        self.assertEqual(stage_of(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", body))),
+                         "AWAITING CODEX")
+
+    def test_state_block_unresolved_findings_is_awaiting(self):
+        body = state_block(HEAD, unresolved=True)
+        self.assertEqual(stage_of(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", body))),
+                         "AWAITING CODEX")
+
+    def test_state_block_with_null_unresolved_flag_fails_closed(self):
+        body = state_block(HEAD).replace('"has_unresolved_findings": false', '"has_unresolved_findings": null')
+        self.assertEqual(stage_of(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", body))),
+                         "AWAITING CODEX")
+
+    def test_state_block_for_an_older_head_is_ignored(self):
+        body = state_block(OLD)
+        self.assertEqual(stage_of(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", body))),
+                         "AWAITING CODEX")
+
+    def test_forged_state_block_from_a_stranger_is_ignored(self):
+        forged = comment(2, STRANGER, "2026-12-06T11:00:00Z", state_block(HEAD))
+        self.assertEqual(stage_of(self.completed_with(forged)), "AWAITING CODEX")
+
+    def test_malformed_state_json_from_codex_is_ambiguous(self):
+        with self.assertRaises(sync.Ambiguous):
+            sync.classify(self.completed_with(
+                codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", "<!-- codex-review-state:v1 {not json} -->")))
+
+    def test_state_block_with_a_short_sha_is_ambiguous(self):
+        body = state_block("b" * 10)
+        with self.assertRaises(sync.Ambiguous):
+            sync.classify(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", body)))
+
+    def test_receipt_without_a_reviewed_commit_line_is_ambiguous(self):
+        body = "<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues."
+        with self.assertRaises(sync.Ambiguous):
+            sync.classify(self.completed_with(codex_receipt(2, HEAD, "2026-12-06T11:00:00Z", body)))
+
+    def test_agreeing_duplicate_receipts_are_review_complete(self):
+        self.assertEqual(stage_of(self.completed_with(
+            codex_receipt(2, HEAD, "2026-12-06T11:00:00Z"),
+            codex_receipt(3, HEAD, "2026-12-06T11:05:00Z", state_block(HEAD)))),
+            "REVIEW COMPLETE")
+
+    def test_disagreeing_evidence_for_the_current_head_is_ambiguous(self):
+        with self.assertRaises(sync.Ambiguous):
+            sync.classify(self.completed_with(
+                codex_receipt(2, HEAD, "2026-12-06T11:00:00Z"),
+                codex_receipt(3, HEAD, "2026-12-06T11:05:00Z", state_block(HEAD, unresolved=True))))
+
+
+class RealLabelPlanTests(unittest.TestCase):
+    def test_update_writes_the_exact_display_label_and_its_option_id(self):
+        a = assignment(9, [comment(1, FOUNDER, "2026-12-06T10:30:00Z", COMPLETED)],
+                       linked=pr(HEAD, codex_receipt(2, HEAD, "2026-12-06T11:00:00Z")))
+        plan = sync.build_plan(snapshot([a], items={"9": item("i9", stage="Awaiting Codex")}))
+        entry = plan["plan"][0]
+        self.assertEqual((entry["action"], entry["to"], entry["option_id"]),
+                         ("update", "Review complete", "opt-5"))
+        self.assertEqual(entry["stage"], "REVIEW COMPLETE")
+        self.assertEqual(plan["writes_performed"], 0)
+
+    def test_every_internal_stage_maps_to_one_exact_real_label(self):
+        self.assertEqual(set(sync.DISPLAY_LABELS), set(sync.STAGES))
+        self.assertEqual(sorted(sync.DISPLAY_LABELS.values()), sorted(REAL_LABELS))
+
+    def test_uppercase_only_option_names_fail_closed(self):
+        upper = [{"name": s, "id": f"u-{i}"} for i, s in enumerate(sync.STAGES)]
+        plan = sync.build_plan(snapshot([assignment(9, labels=["claude-ready"])],
+                                        items={"9": item("i9", stage="Queued")}, options=upper))
+        self.assertEqual(plan["plan"][0]["action"], "skip")
+
+    def test_case_mismatch_option_fails_closed(self):
+        # Only a lowercase "triggered" exists. The exact label "Triggered" is absent, so the plan must skip.
+        opts = [{"name": n, "id": str(i)} for i, n in enumerate(REAL_LABELS) if n != "Triggered"]
+        opts.append({"name": "triggered", "id": "x"})
+        plan = sync.build_plan(snapshot([assignment(9, labels=["claude-ready"])],
+                                        items={"9": item("i9", stage="Queued")}, options=opts))
         self.assertEqual(plan["plan"][0]["action"], "skip")
 
     def test_only_the_agent_stage_field_can_be_planned(self):
