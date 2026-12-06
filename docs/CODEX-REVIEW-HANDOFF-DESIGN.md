@@ -100,9 +100,17 @@ Codex review remains read-only. Claude does not apply labels, and no bot identit
 
 **Loop limits:** at most one automatic Codex review per commit (one label event, one check run per SHA). A second review of the same SHA needs a human decision. A review of a review is not allowed.
 
-**Who applies the trigger (updated per founder decision in #270):** the founder does not want to apply `codex-ready` by hand. A requirement that a human apply it is no longer the design. Proposal, pending Data review and a founder-set cost policy: Claude applies `codex-ready` itself, at most once per PR and head SHA, with no retries, and only while `CODEX_REVIEW_ENABLED` is on. Until the cost policy is approved, no new paid review is triggered. Data reads the check runs and the exception summaries instead of routing each trigger.
+**Who applies the trigger (proposal; the current code does not do this):** the founder does not want to apply `codex-ready` by hand, so the design moves toward Claude applying the label itself. This is a proposal, not the implemented behaviour. The workflow as it exists today accepts a `codex-ready` label only when the event sender is the repository owner (`yrathbone`), and it starts a paid review only when `CODEX_REVIEW_ENABLED` is `true`. Nothing in the current code lets an agent apply the label on its own.
 
-**Known gap (not yet enforced in code):** the workflow does not refuse a second label event on the same SHA. Each `codex-ready` event posts another `Codex review (read-only)` check run on that SHA. Deduplication needs a check before the review job runs, and it must be reviewed before the autonomous trigger is enabled.
+**Prerequisites before any autonomous trigger (all must hold; none is in place yet):**
+1. A founder-set cost policy (§10), approved in writing.
+2. The owner-only sender check is either kept (so the label must be applied under the owner's identity) or deliberately widened by a founder decision, with the trust consequences written down. Applying the label under another identity fails this check today, so an agent cannot simply apply it.
+3. The live pre-call guard and the rerun block, so a repeat or re-run cannot pay. These are in the remediation of #273 (branch `claude/loving-hamilton-8qnmlf`, commit `ed6fb72`), which is not yet independently reviewed.
+4. Data's review of this proposal.
+
+Until all four hold, no autonomous trigger is enabled and no new paid review is started. Data reads the check runs and the exception summaries instead of routing each trigger.
+
+**Duplicate reviews of one SHA:** the workflow on the #269 head does not refuse a second label event on the same SHA; each `codex-ready` event posts another `Codex review (read-only)` check run. The #273 gate (claim job) refuses a repeat review of the same SHA once a review exists, is in progress, or the attempt limit is reached. That behaviour is in the #273 branch, not in #269, and it is not yet independently reviewed.
 
 ## 10. Cost policy (proposal; founder sets the numbers)
 
@@ -111,22 +119,24 @@ Codex review remains read-only. Claude does not apply labels, and no bot identit
 - Alerts are not a stop. A hard stop is a **project spending limit in the OpenAI dashboard**, set by the founder. Claude does not change billing.
 - Kill switch: set the repository variable `CODEX_REVIEW_ENABLED` to `false`. That stops all new runs immediately.
 - No auto-reload of credits. If the key is missing, the job fails closed without a paid call.
-- Deduplication: one run per label event. Not yet built: refusing a repeat review of the same SHA automatically (needs state).
+- Deduplication: one run per label event on the #269 head. Refusing a repeat review of the same SHA is implemented on the #273 branch (claim gate, `ed6fb72`), pending independent review.
 
-## 11. Cleanup inventory (recommendations only; no label, close, or branch action taken)
+## 11. Cleanup inventory (historical; the actions below were taken in #270, and no further action is pending)
 
-| PR | State | Label | Head branch | Recommendation |
+The table records the state before #270 so the audit trail is clear. Recommendations in the last column were carried out in #270, except where noted.
+
+| PR | State before #270 | Label before #270 | Head branch | Outcome |
 |---|---|---|---|---|
-| #259 | draft | `codex-ready` | `claude/codex-trigger-test-258` | Close after this draft is reviewed. Delete the branch after closing. |
-| #265 | draft | `codex-ready` | `claude/codex-live-test-264` | Same as #259. |
-| #267 | draft | `codex-ready` | `claude/loving-hamilton-kx0llr` | Same as #259. |
-| #242 | **not a draft** | `codex-ready` | `claude/loving-hamilton-o3v4cw` | **Flag:** a test PR (documentation-only handoff validation) that is open and not a draft. Convert to draft or close, and make sure it is never merged. |
-| #244 | draft, no label | none | `claude/loving-hamilton-cq36iq` | Superseded by the consolidated workflow. Close after review. |
-| #246 | draft, no label | none | `claude/loving-hamilton-kfv5hm` | Earlier lineage of the same workflow (not an ancestor of this branch). Close after review. |
+| #259 | draft | `codex-ready` | `claude/codex-trigger-test-258` | Label removed; PR closed with a note. Branch kept as evidence. |
+| #265 | draft | `codex-ready` | `claude/codex-live-test-264` | Label removed; PR closed with a note. Branch kept as evidence. |
+| #267 | draft | `codex-ready` | `claude/loving-hamilton-kx0llr` | Label removed; PR closed with a note. Branch kept as evidence. |
+| #242 | **not a draft** | `codex-ready` | `claude/loving-hamilton-o3v4cw` | Label removed; PR closed with a note. Branch kept as evidence. |
+| #244 | draft, no label | none | `claude/loving-hamilton-cq36iq` | Closed with a note (superseded by #269). Branch kept. |
+| #246 | draft, no label | none | `claude/loving-hamilton-kfv5hm` | Closed with a note. Branch kept. |
 
-**Stale labels:** `codex-ready` is on #242, #259, #265, and #267. While `CODEX_REVIEW_ENABLED` is unset, these labels do nothing. Once the feature is enabled, a label event on any of them would start a paid review. Removing the labels is safe, since removing a label does not trigger the workflow. Do it only after approval, and before enabling.
+**Stale labels (historical):** `codex-ready` was on #242, #259, #265 and #267 before #270. Removing those labels was safe because removing a label does not trigger the workflow. No label is on any of them now.
 
-**Status (after #270):** steps (1) to (3) are done. Nothing was merged. `codex-ready` was removed from #242, #259, #265, and #267, and all six PRs (#242, #244, #246, #259, #265, #267) were closed with a note, since they were disposable tests or superseded by #269. Their branches are kept as evidence, and branch deletion is still optional and not done.
+**Status after #270:** steps (1) to (3) are done. Nothing was merged. All six PRs (#242, #244, #246, #259, #265, #267) were closed with a note, since they were disposable tests or superseded by #269. Branch deletion is optional and was not done. Whether the #270 steps matched founder decision 9 is for the founder to confirm; this document does not record that confirmation.
 
 ## 12. Verification of v2 (synthetic and static only)
 
