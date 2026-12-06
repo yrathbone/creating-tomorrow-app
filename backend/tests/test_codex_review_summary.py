@@ -120,5 +120,22 @@ class CodexReviewSummaryTests(unittest.TestCase):
         self.assertIn("reason: other", result.stdout + result.stderr)
 
 
+class EmbeddedSummaryScriptTests(unittest.TestCase):
+    """The workflow runs an embedded copy of the parser (no checkout on the runner). It must match the repo script."""
+
+    WORKFLOW = REPO_ROOT / ".github" / "workflows" / "codex-review.yml"
+
+    def test_embedded_copy_matches_repo_script(self):
+        lines = self.WORKFLOW.read_text(encoding="utf-8").split("\n")
+        start = lines.index("          cat > \"$RUNNER_TEMP/codex-review-summary.sh\" <<'SCRIPT'")
+        end = lines.index("          SCRIPT", start)
+        embedded = "\n".join(line[10:] if line.strip() else "" for line in lines[start + 1:end]) + "\n"
+        self.assertEqual(embedded, SCRIPT.read_text(encoding="utf-8"))
+
+    def test_workflow_does_not_call_repo_script_path(self):
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("bash .github/scripts/", text)
+
+
 if __name__ == "__main__":
     unittest.main()
