@@ -100,7 +100,9 @@ Codex review remains read-only. Claude does not apply labels, and no bot identit
 
 **Loop limits:** at most one automatic Codex review per commit (one label event, one check run per SHA). A second review of the same SHA needs a human decision. A review of a review is not allowed.
 
-**Who applies the trigger:** `codex-ready` is still applied by a human (the owner). Claude requests the re-review in a handoff; the owner applies the label. This is why Data does not have to route every trigger. Data reads the check runs and the exception summaries instead.
+**Who applies the trigger (updated per founder decision in #270):** the founder does not want to apply `codex-ready` by hand. A requirement that a human apply it is no longer the design. Proposal, pending Data review and a founder-set cost policy: Claude applies `codex-ready` itself, at most once per PR and head SHA, with no retries, and only while `CODEX_REVIEW_ENABLED` is on. Until the cost policy is approved, no new paid review is triggered. Data reads the check runs and the exception summaries instead of routing each trigger.
+
+**Known gap (not yet enforced in code):** the workflow does not refuse a second label event on the same SHA. Each `codex-ready` event posts another `Codex review (read-only)` check run on that SHA. Deduplication needs a check before the review job runs, and it must be reviewed before the autonomous trigger is enabled.
 
 ## 10. Cost policy (proposal; founder sets the numbers)
 
@@ -124,7 +126,7 @@ Codex review remains read-only. Claude does not apply labels, and no bot identit
 
 **Stale labels:** `codex-ready` is on #242, #259, #265, and #267. While `CODEX_REVIEW_ENABLED` is unset, these labels do nothing. Once the feature is enabled, a label event on any of them would start a paid review. Removing the labels is safe, since removing a label does not trigger the workflow. Do it only after approval, and before enabling.
 
-**Safe sequence (for approval):** (1) merge nothing; (2) remove `codex-ready` from #242, #259, #265, #267; (3) close #244, #246, #259, #265, #267 after the consolidated PR is reviewed; (4) delete their branches; (5) fix or close #242.
+**Status (after #270):** steps (1) to (3) are done. Nothing was merged. `codex-ready` was removed from #242, #259, #265, and #267, and all six PRs (#242, #244, #246, #259, #265, #267) were closed with a note, since they were disposable tests or superseded by #269. Their branches are kept as evidence, and branch deletion is still optional and not done.
 
 ## 12. Verification of v2 (synthetic and static only)
 
