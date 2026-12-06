@@ -1,0 +1,75 @@
+# PR #75 PostgreSQL validation (review branch only; not part of the main test workflow).
+# Starts a throwaway PostgreSQL 18 server inside this job, with TLS, reachable only from localhost, and runs the
+# PostgreSQL checks against it. Synthetic data only. No Render, staging or production host is used, and nothing is
+# deployed or written anywhere except this job's own container, which is removed at the end.
+name: PR 75 PostgreSQL validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [review/pr75-postgres-validation, review/pr75-wire-live-draft]
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install the test libraries (same as the main test workflow)
+        run: pip install -r backend/requirements-dev.txt
+
+      - name: Create a throwaway TLS certificate for the test server
+        run: |
+          mkdir -p "$RUNNER_TEMP/pgcerts"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost" \
+            -keyout "$RUNNER_TEMP/pgcerts/server.key" -out "$RUNNER_TEMP/pgcerts/server.crt"
+          # The official PostgreSQL image runs as uid 999, which must own a private key readable only by it.
+          # Set the mode first (the runner user still owns the file), then hand ownership to uid 999.
+          chmod 600 "$RUNNER_TEMP/pgcerts/server.key"
+          sudo chown 999:999 "$RUNNER_TEMP/pgcerts/server.key"
+
+      - name: Start PostgreSQL 18 (throwaway, TLS on, localhost only)
+        run: |
+          PW="$(openssl rand -hex 24)"
+          echo "::add-mask::$PW"
+          docker run -d --name ct-pg18 -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_USER=ct_test -e POSTGRES_PASSWORD="$PW" -e POSTGRES_DB=ct_c52_test \
+            -v "$RUNNER_TEMP/pgcerts:/certs:ro" \
+            postgres:18 -c ssl=on -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key
+          for i in $(seq 1 30); do
+            if docker exec ct-pg18 pg_isready -U ct_test -d ct_c52_test >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec ct-pg18 pg_isready -U ct_test -d ct_c52_test
+          # Settings for the harness in backend/tests/harness/pg_test_config.py. The mode name is the harness's explicit
+          # opt-in; this server is a throwaway container on the runner, not a Render or production host.
+          {
+            echo "CT_TEST_HOST_MODE=selfhosted"
+            echo "CT_TEST_SELFHOSTED_HOST=localhost"
+            echo "CT_TEST_POSTGRES_DB=ct_c52_test"
+            echo "CT_TEST_DISPOSABLE_CONFIRMED=yes"
+            echo "CT_TEST_PG_MAJOR=18"
+            echo "CT_TEST_POSTGRES_URL=postgresql+psycopg://ct_test:${PW}@localhost:5432/ct_c52_test?sslmode=require"
+          } >> "$GITHUB_ENV"
+
+      - name: Run the PostgreSQL checks (migrations, C-52 concurrency, draft sweep)
+        working-directory: backend
+        run: python -m unittest -v tests.test_postgres_migration tests.test_postgres_concurrency tests.test_draft_sweep_postgres
+
+      - name: Show server log if a step failed
+        if: failure()
+        run: docker logs --tail 80 ct-pg18 || true
+
+      - name: Remove the throwaway server
+        if: always()
+        run: docker rm -f ct-pg18 || true
