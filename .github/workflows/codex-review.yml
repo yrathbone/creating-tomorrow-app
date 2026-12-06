@@ -2,14 +2,18 @@
 # Safe by default: it does nothing unless the repository variable CODEX_REVIEW_ENABLED is set to 'true',
 # and it also needs CODEX_REVIEW_MODEL (a variable) and OPENAI_API_KEY (a secret), which the founder must add separately.
 # It never checks out or runs code from the pull request, never comments, and never writes to the repository.
-# Its output goes to the job summary (for people reading the Actions run page) and, through a separate
-# reporting job, to a read-only-for-humans check run on the reviewed commit, so Claude and Data can read it through the
-# GitHub API. The check run is advisory: it is 'neutral' when a review was produced and 'failure' when none was,
-# and it never approves or blocks a merge. The review job itself keeps read-only permissions; only the
-# reporting job can write, and only `checks: write`. It never checks out code, and it reads the review as data.
+#
+# Three jobs, in order:
+#  1. claim (checks: write, no secret, no paid call): reads the check runs for the pinned head SHA. If a review already
+#     exists, one is in progress, or the attempt limit is reached, it stops. Otherwise it creates an in-progress check run
+#     on that SHA. This is the deduplication gate.
+#  2. codex-review (contents: read only, the paid call): runs only when claim said 'proceed'.
+#  3. report-check (checks: write, no secret, no paid call): finishes the claimed check run with 'neutral' (review produced,
+#     advisory) or 'failure' (anything else). Never 'success'.
+# Concurrency is keyed by the head SHA with cancel-in-progress: false, so two label events for the same commit run one
+# after the other. The second one then sees the first one's check run. A fresh push creates a new SHA and a new budget.
+# Fail-closed everywhere: a gate or publication error stops before any paid call, and a missing review is red.
 # Issues are deliberately excluded: an issue has no diff to review, and its body is untrusted text.
-# Fail-closed: if the model or key is missing, every later step is skipped (no paid call). If the API call fails
-# or returns no review text, the run is red, never green.
 name: Codex review (read-only)
 
 on:
@@ -20,13 +24,9 @@ permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: codex-review-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
-  codex-review:
-    # Trust and cost gates. All must hold before any secret is read or any paid API is called:
+  claim:
+    # Trust and cost gates, identical to the review job. All must hold before any check run is created.
     #  - the feature switch is on;
     #  - the label is exactly codex-ready;
     #  - the label was applied by the repository owner (not by a fork or another actor);
@@ -36,6 +36,134 @@ jobs:
       github.event.label.name == 'codex-ready' &&
       github.event.sender.login == 'yrathbone' &&
       github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Serialize per commit. A second run for the same SHA waits here, so its check-run read sees the first run's result.
+    concurrency:
+      group: codex-review-sha-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      checks: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      REPO: ${{ github.repository }}
+      CHECK_NAME: Codex review (read-only)
+      # Total runs of this check on one commit before the gate stops. 1 review + 1 retry after a failure.
+      MAX_ATTEMPTS: "2"
+    outputs:
+      proceed: ${{ steps.gate.outputs.proceed }}
+      check_run_id: ${{ steps.create.outputs.check_run_id }}
+    steps:
+      - name: Write the deduplication gate script
+        run: |
+          set -euo pipefail
+          # Embedded, not checked out: no pull request code is fetched or run on the runner.
+          # It must stay identical to .github/scripts/codex-review-gate.sh; a unit test enforces that.
+          cat > "$RUNNER_TEMP/codex-review-gate.sh" <<'SCRIPT'
+          #!/usr/bin/env bash
+          # Decides whether a read-only Codex review may start for one pull request head SHA. No network, no paid call.
+          # Usage: codex-review-gate.sh <check-runs.json> <head-sha> <check-name> <max-attempts>
+          # Prints and exits:
+          #   0  "proceed"              no review exists, none is live, and the attempt budget is not spent.
+          #   2  "skip:<reason>"        a review already exists for this SHA, an attempt is still live, or the limit was reached.
+          #   1  "error:<reason>"       the input cannot be trusted (malformed, or not every check run was read). Fail closed.
+          # Only the reason text is printed, never the response body.
+          set -euo pipefail
+
+          file="$1"
+          sha="$2"
+          name="$3"
+          max="$4"
+
+          fail() {
+            echo "error:$1"
+            exit 1
+          }
+
+          case "$max" in
+            ''|*[!0-9]*) fail "bad-max-attempts" ;;
+          esac
+          [ "$max" -ge 1 ] || fail "bad-max-attempts"
+
+          jq -e '(.total_count | type == "number") and (.check_runs | type == "array")' "$file" >/dev/null 2>&1 \
+            || fail "malformed-response"
+          total=$(jq -r '.total_count' "$file")
+          listed=$(jq -r '.check_runs | length' "$file")
+          [ "$total" = "$listed" ] || fail "incomplete-listing"
+
+          # Only runs with this exact name on this exact commit count as attempts.
+          mine=$(jq --arg n "$name" --arg s "$sha" '[.check_runs[] | select(.name == $n and .head_sha == $s)]' "$file")
+
+          if jq -e 'any(.[]; .status == "completed" and (.conclusion == "success" or .conclusion == "neutral"))' <<<"$mine" >/dev/null; then
+            echo "skip:already-reviewed"
+            exit 2
+          fi
+          if jq -e 'any(.[]; .status != "completed")' <<<"$mine" >/dev/null; then
+            echo "skip:attempt-in-progress"
+            exit 2
+          fi
+          attempts=$(jq 'length' <<<"$mine")
+          if [ "$attempts" -ge "$max" ]; then
+            echo "skip:attempt-limit-reached"
+            exit 2
+          fi
+          echo "proceed"
+          exit 0
+          SCRIPT
+
+      - name: Read the existing check runs for this commit
+        run: |
+          set -euo pipefail
+          # Any failure here stops the job. No review can start without a complete read.
+          gh api --method GET "repos/$REPO/commits/$HEAD_SHA/check-runs" \
+            -f check_name="$CHECK_NAME" -f filter=all -f per_page=100 > "$RUNNER_TEMP/existing-check-runs.json"
+
+      - name: Decide whether a review may start
+        id: gate
+        run: |
+          set -uo pipefail
+          decision=$(bash "$RUNNER_TEMP/codex-review-gate.sh" "$RUNNER_TEMP/existing-check-runs.json" "$HEAD_SHA" "$CHECK_NAME" "$MAX_ATTEMPTS") || true
+          case "$decision" in
+            proceed)
+              echo "proceed=true" >> "$GITHUB_OUTPUT"
+              ;;
+            skip:*)
+              reason="${decision#skip:}"
+              echo "::notice::Codex review not started for $HEAD_SHA: $reason."
+              echo "Codex review not started for $HEAD_SHA: $reason. No paid call was made." >> "$GITHUB_STEP_SUMMARY"
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::The deduplication gate could not decide safely ($decision). No review was started."
+              exit 1
+              ;;
+          esac
+
+      - name: Create the in-progress check run on the reviewed commit
+        id: create
+        if: steps.gate.outputs.proceed == 'true'
+        run: |
+          set -euo pipefail
+          jq -n --arg name "$CHECK_NAME" --arg sha "$HEAD_SHA" \
+            '{name: $name, head_sha: $sha, status: "in_progress",
+              started_at: (now | strftime("%Y-%m-%dT%H:%M:%SZ")),
+              output: {title: "Codex review (read-only), in progress",
+                       summary: "A review of this commit is running. Advisory only. Nothing is approved or blocked."}}' \
+            > "$RUNNER_TEMP/claim.json"
+          # If this publication fails, the job fails here, before any paid call.
+          id=$(gh api --method POST "repos/$REPO/check-runs" --input "$RUNNER_TEMP/claim.json" --jq '.id')
+          case "$id" in
+            ''|*[!0-9]*) echo "::error::No check run id was returned. No review was started."; exit 1 ;;
+          esac
+          echo "check_run_id=$id" >> "$GITHUB_OUTPUT"
+
+  codex-review:
+    # Runs only after claim decided 'proceed' for this exact commit.
+    needs: claim
+    if: needs.claim.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -76,6 +204,8 @@ jobs:
             head -c "$MAX_DIFF_BYTES" "$RUNNER_TEMP/pr.diff" > "$RUNNER_TEMP/pr-trimmed.diff"
             printf '\n[TRUNCATED: the diff was %s bytes; only the first %s bytes are shown.]\n' "$bytes" "$MAX_DIFF_BYTES" >> "$RUNNER_TEMP/pr-trimmed.diff"
             mv "$RUNNER_TEMP/pr-trimmed.diff" "$RUNNER_TEMP/pr.diff"
+            # Marker read by the reporting job: a review of a truncated diff is reported as PARTIAL, never as complete.
+            : > "$RUNNER_TEMP/codex-review-truncated"
           fi
 
       - name: Ask the model for a read-only review
@@ -188,28 +318,31 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: codex-review-output
-          path: ${{ runner.temp }}/codex-review-output.md
+          path: |
+            ${{ runner.temp }}/codex-review-output.md
+            ${{ runner.temp }}/codex-review-truncated
           if-no-files-found: ignore
           # Short retention: the text can echo parts of the diff.
           retention-days: 7
 
   report-check:
-    # Posts the review result as a check run on the exact commit that was reviewed (HEAD_SHA, pinned at label time).
-    # Runs only after the review job has run. A missing or failed review is reported as 'failure', never as success.
-    # The only write permission in this workflow is checks: write, and this job runs no code from the pull request.
-    needs: codex-review
-    if: always() && needs.codex-review.result != 'skipped'
+    # Finishes the check run that claim created, on the exact commit that was reviewed (HEAD_SHA, pinned at label time).
+    # Runs whenever claim created one, even if the review failed or was cancelled, so a claimed run is never left open
+    # without a result. A missing or failed review is reported as 'failure', never as success.
+    # Only checks: write, and this job runs no code from the pull request.
+    needs: [claim, codex-review]
+    if: always() && needs.claim.result == 'success' && needs.claim.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: read
-      checks: write
       contents: read
+      checks: write
     env:
       GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       REPO: ${{ github.repository }}
+      CHECK_RUN_ID: ${{ needs.claim.outputs.check_run_id }}
       REVIEW_RESULT: ${{ needs.codex-review.result }}
     steps:
       - name: Download the saved review text
@@ -219,34 +352,62 @@ jobs:
           name: codex-review-output
           path: ${{ runner.temp }}/review
 
-      - name: Create the check run on the reviewed commit
+      - name: Write the deduplication report script
         run: |
           set -euo pipefail
-          review="$RUNNER_TEMP/review/codex-review-output.md"
-          header="## Codex review (read-only) for PR #$PR_NUMBER at $HEAD_SHA"
-          body="$RUNNER_TEMP/check-body.md"
-          # The body is model text: it is passed as a file (--rawfile), never executed, and capped under the 65535-character API limit.
-          if [ -s "$review" ]; then head -c 60000 "$review" > "$body"; else : > "$body"; fi
+          # Embedded, not checked out. It must stay identical to .github/scripts/codex-review-report.sh; a unit test enforces that.
+          cat > "$RUNNER_TEMP/codex-review-report.sh" <<'SCRIPT'
+          #!/usr/bin/env bash
+          # Builds the JSON body that finishes the Codex review check run. Advisory only. No network, no secret.
+          # Usage: codex-review-report.sh <review-job-result> <review-file> <truncated-marker-file> <pr-number> <head-sha>
+          # Writes the JSON body to stdout. The review text is model output: it is read as data and never executed.
+          # Only a review that finished, carries the exact header for this PR and SHA, and is not marked partial is 'neutral'.
+          # Every other case, including a missing or truncated-to-nothing review, is 'failure'. Nothing is ever 'success'.
+          set -euo pipefail
 
-          # 'neutral' means a review was produced: advisory, neither a pass nor a block. Anything else is 'failure'.
-          if [ "$REVIEW_RESULT" = "success" ] && [ -s "$review" ] && grep -qxF "$header" "$review"; then
-            conclusion="neutral"
-            summary="Advisory review produced for this commit. A human decides. This check does not approve or block the merge."
+          result="$1"
+          review="$2"
+          marker="$3"
+          pr="$4"
+          sha="$5"
+          header="## Codex review (read-only) for PR #$pr at $sha"
+
+          text_file=$(mktemp)
+          trap 'rm -f "$text_file"' EXIT
+          if [ -s "$review" ]; then head -c 60000 "$review" > "$text_file"; else : > "$text_file"; fi
+
+          if [ "$result" = "success" ] && [ -s "$review" ] && grep -qxF "$header" "$review"; then
+            if [ -e "$marker" ]; then
+              conclusion="neutral"
+              summary="PARTIAL: the diff was longer than the review limit, so the review covers only its first part. Advisory only. A human decides. This check does not approve or block the merge."
+            else
+              conclusion="neutral"
+              summary="Advisory review produced for this commit. A human decides. This check does not approve or block the merge."
+            fi
           else
             conclusion="failure"
-            summary="No review was produced for this commit (the review job result was '$REVIEW_RESULT'). Nothing was approved or blocked. See the Actions run."
+            summary="No review was produced for this commit (review job result: '$result'). Nothing was approved or blocked. See the Actions run."
           fi
 
           jq -n \
-            --arg name "Codex review (read-only)" \
-            --arg sha "$HEAD_SHA" \
             --arg conclusion "$conclusion" \
-            --arg title "Codex review (read-only), advisory" \
             --arg summary "$summary" \
-            --rawfile text "$body" \
-            '{name: $name, head_sha: $sha, status: "completed", conclusion: $conclusion,
+            --arg title "Codex review (read-only), advisory" \
+            --rawfile text "$text_file" \
+            '{status: "completed", conclusion: $conclusion,
               completed_at: (now | strftime("%Y-%m-%dT%H:%M:%SZ")),
-              output: ({title: $title, summary: $summary} + (if $text == "" then {} else {text: $text} end))}' \
-            > "$RUNNER_TEMP/check-run.json"
+              output: ({title: $title, summary: $summary} + (if $text == "" then {} else {text: $text} end))}'
+          SCRIPT
 
-          gh api --method POST "repos/$REPO/check-runs" --input "$RUNNER_TEMP/check-run.json" --jq '{id, name, conclusion, head_sha}'
+      - name: Finish the claimed check run on the reviewed commit
+        run: |
+          set -euo pipefail
+          case "$CHECK_RUN_ID" in
+            ''|*[!0-9]*) echo "::error::No claimed check run id; nothing to finish."; exit 1 ;;
+          esac
+          bash "$RUNNER_TEMP/codex-review-report.sh" "$REVIEW_RESULT" \
+            "$RUNNER_TEMP/review/codex-review-output.md" "$RUNNER_TEMP/review/codex-review-truncated" \
+            "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/check-run.json"
+          # The response body is not printed; only the id and the conclusion are shown.
+          gh api --method PATCH "repos/$REPO/check-runs/$CHECK_RUN_ID" --input "$RUNNER_TEMP/check-run.json" \
+            --jq '{id, name, status, conclusion}'
