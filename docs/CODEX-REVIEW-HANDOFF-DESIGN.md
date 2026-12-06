@@ -61,3 +61,81 @@ Any new push --> the reviewed SHA is now stale; a new label is needed to review 
 4. Create a label-applying GitHub App for the return channel, or keep labels human-only?
 5. Pin actions to commit SHAs (currently version tags, matching `tests.yml`)?
 6. Rate limit beyond one run per label: acceptable, or add a state check?
+
+## 8. Machine-readable return channel (v2, tracking #268)
+
+Problem: v1 writes only to the job summary. Claude and Data cannot read it through the GitHub connector, so every review needed a human to copy it.
+
+| Option | API-readable | Write permission | Notes |
+|---|---|---|---|
+| Job summary (v1) | No | none | Current state. Actions UI only. |
+| PR comment | Yes | `pull-requests: write` | Posts model text under the PR. Needs dedup and comment-spam control. Rejected for v2. |
+| Workflow artifact | Yes, with a download step | `actions: read` | Not visible on the PR. Kept only as the hand-off between jobs (7-day retention). |
+| **Check run on the reviewed SHA (chosen)** | Yes, by commit and name | `checks: write` | Pinned to `HEAD_SHA`. Shows on the PR checks list. Advisory conclusion. |
+
+**Chosen design, in `.github/workflows/codex-review.yml`:**
+- `codex-review` (read-only, as before) writes the parser output to a file, shows it in the job summary, and uploads it as an artifact.
+- `report-check` (`needs: codex-review`, `checks: write` only, no checkout) creates one check run named `Codex review (read-only)` on the pinned head SHA.
+  - `neutral`: a review was produced. Advisory only; it neither passes nor blocks.
+  - `failure`: no review was produced, or the review job failed. Fail-closed and visible.
+- Model text is passed to the API as a file (`--rawfile`) and capped at 60,000 characters. It is never executed.
+- The check run is created by `GITHUB_TOKEN`, which does not start other workflows, so it cannot loop.
+
+**Founder decision (new):** accept `checks: write` for the reporting job. It is narrower than `pull-requests: write`, but it is still a write permission.
+
+**Risk (accepted, not solved):** the review can repeat text from the diff, including anything secret-like. A check run is readable by anyone with repository read access, as the job summary already is. A secret scanner before posting is future work.
+
+## 9. Automated triage (proposal, for Data review)
+
+Codex review remains read-only. Claude does not apply labels, and no bot identity is created.
+
+| Finding class | Who handles it |
+|---|---|
+| Low-risk: docs, copy, test gaps, clear one-line bug | Claude fixes on its own review branch, then asks for one re-review of the **new** SHA. |
+| Critical security or privacy, retention, deletion, auth, payments | Escalate to Data and the founder. No automatic fix. |
+| Codex and Claude disagree | Escalate to Data. Do not loop. |
+| Ambiguous fix or scope change | Escalate to Data. |
+| Spend threshold reached | Stop. Founder decides. |
+| Release-readiness or any production action | Founder approval, as before. A check run is never approval. |
+
+**Loop limits:** at most one automatic Codex review per commit (one label event, one check run per SHA). A second review of the same SHA needs a human decision. A review of a review is not allowed.
+
+**Who applies the trigger:** `codex-ready` is still applied by a human (the owner). Claude requests the re-review in a handoff; the owner applies the label. This is why Data does not have to route every trigger. Data reads the check runs and the exception summaries instead.
+
+## 10. Cost policy (proposal; founder sets the numbers)
+
+- Target: the founder sets a monthly budget. Suggested starting point: no more than 10 labeled reviews per week until the first live run is measured.
+- Per request: diff capped at 150 KB, output at 2,000 tokens, 240 s timeout, one request per label, no retries.
+- Alerts are not a stop. A hard stop is a **project spending limit in the OpenAI dashboard**, set by the founder. Claude does not change billing.
+- Kill switch: set the repository variable `CODEX_REVIEW_ENABLED` to `false`. That stops all new runs immediately.
+- No auto-reload of credits. If the key is missing, the job fails closed without a paid call.
+- Deduplication: one run per label event. Not yet built: refusing a repeat review of the same SHA automatically (needs state).
+
+## 11. Cleanup inventory (recommendations only; no label, close, or branch action taken)
+
+| PR | State | Label | Head branch | Recommendation |
+|---|---|---|---|---|
+| #259 | draft | `codex-ready` | `claude/codex-trigger-test-258` | Close after this draft is reviewed. Delete the branch after closing. |
+| #265 | draft | `codex-ready` | `claude/codex-live-test-264` | Same as #259. |
+| #267 | draft | `codex-ready` | `claude/loving-hamilton-kx0llr` | Same as #259. |
+| #242 | **not a draft** | `codex-ready` | `claude/loving-hamilton-o3v4cw` | **Flag:** a test PR (documentation-only handoff validation) that is open and not a draft. Convert to draft or close, and make sure it is never merged. |
+| #244 | draft, no label | none | `claude/loving-hamilton-cq36iq` | Superseded by the consolidated workflow. Close after review. |
+| #246 | draft, no label | none | `claude/loving-hamilton-kfv5hm` | Earlier lineage of the same workflow (not an ancestor of this branch). Close after review. |
+
+**Stale labels:** `codex-ready` is on #242, #259, #265, and #267. While `CODEX_REVIEW_ENABLED` is unset, these labels do nothing. Once the feature is enabled, a label event on any of them would start a paid review. Removing the labels is safe, since removing a label does not trigger the workflow. Do it only after approval, and before enabling.
+
+**Safe sequence (for approval):** (1) merge nothing; (2) remove `codex-ready` from #242, #259, #265, #267; (3) close #244, #246, #259, #265, #267 after the consolidated PR is reviewed; (4) delete their branches; (5) fix or close #242.
+
+## 12. Verification of v2 (synthetic and static only)
+
+- The workflow YAML parses. The jobs are `codex-review` and `report-check`. `report-check` has only `actions: read`, `checks: write`, and `contents: read`. The top-level permissions are unchanged.
+- Every `run:` block passes `bash -n`.
+- The embedded parser still matches `.github/scripts/codex-review-summary.sh` (unit test). All 14 parser tests pass.
+- `report-check` ran locally against a fake `gh` with four synthetic cases: produced review gives `neutral` on the pinned SHA; no review gives `failure`; a FAILED parse gives `failure`; a header naming a different SHA gives `failure`.
+- **Not verified:** a live OpenAI call (none made); a real labeled event; `checks: write` actually creating a check run in Actions; the artifact hand-off between the two jobs; the action tags (`@v4`, not pinned SHAs; founder decision 5).
+
+## 13. Open founder decisions (add to §7)
+
+7. Accept `checks: write` for the reporting job (§8).
+8. Set the OpenAI spending limit and the weekly cap (§10).
+9. Approve the cleanup sequence (§11), including converting or closing #242.

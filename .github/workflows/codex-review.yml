@@ -2,7 +2,11 @@
 # Safe by default: it does nothing unless the repository variable CODEX_REVIEW_ENABLED is set to 'true',
 # and it also needs CODEX_REVIEW_MODEL (a variable) and OPENAI_API_KEY (a secret), which the founder must add separately.
 # It never checks out or runs code from the pull request, never comments, and never writes to the repository.
-# Its output goes only to the job summary, so a reviewer reads it in the Actions run page.
+# Its output goes to the job summary (for people reading the Actions run page) and, through a separate
+# reporting job, to a read-only-for-humans check run on the reviewed commit, so Claude and Data can read it through the
+# GitHub API. The check run is advisory: it is 'neutral' when a review was produced and 'failure' when none was,
+# and it never approves or blocks a merge. The review job itself keeps read-only permissions; only the
+# reporting job can write, and only `checks: write`. It never checks out code, and it reads the review as data.
 # Issues are deliberately excluded: an issue has no diff to review, and its body is untrusted text.
 # Fail-closed: if the model or key is missing, every later step is skipped (no paid call). If the API call fails
 # or returns no review text, the run is red, never green.
@@ -168,4 +172,81 @@ jobs:
             printf '%s\n' "$text"
           } >> "$summary"
           SCRIPT
-          bash "$RUNNER_TEMP/codex-review-summary.sh" "$RUNNER_TEMP/response.json" "$GITHUB_STEP_SUMMARY" "$PR_NUMBER" "$HEAD_SHA"
+          # Write to a file, not straight to the summary, so the next steps can save the same text as an artifact.
+          bash "$RUNNER_TEMP/codex-review-summary.sh" "$RUNNER_TEMP/response.json" "$RUNNER_TEMP/codex-review-output.md" "$PR_NUMBER" "$HEAD_SHA"
+
+      - name: Show the review in the job summary
+        if: always() && steps.gate.outputs.ready == 'true'
+        run: |
+          # Runs even after a failed parse, so the FAILED line is shown to the reader.
+          if [ -s "$RUNNER_TEMP/codex-review-output.md" ]; then
+            cat "$RUNNER_TEMP/codex-review-output.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Save the review text for the reporting job
+        if: always() && steps.gate.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-review-output
+          path: ${{ runner.temp }}/codex-review-output.md
+          if-no-files-found: ignore
+          # Short retention: the text can echo parts of the diff.
+          retention-days: 7
+
+  report-check:
+    # Posts the review result as a check run on the exact commit that was reviewed (HEAD_SHA, pinned at label time).
+    # Runs only after the review job has run. A missing or failed review is reported as 'failure', never as success.
+    # The only write permission in this workflow is checks: write, and this job runs no code from the pull request.
+    needs: codex-review
+    if: always() && needs.codex-review.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      REPO: ${{ github.repository }}
+      REVIEW_RESULT: ${{ needs.codex-review.result }}
+    steps:
+      - name: Download the saved review text
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: codex-review-output
+          path: ${{ runner.temp }}/review
+
+      - name: Create the check run on the reviewed commit
+        run: |
+          set -euo pipefail
+          review="$RUNNER_TEMP/review/codex-review-output.md"
+          header="## Codex review (read-only) for PR #$PR_NUMBER at $HEAD_SHA"
+          body="$RUNNER_TEMP/check-body.md"
+          # The body is model text: it is passed as a file (--rawfile), never executed, and capped under the 65535-character API limit.
+          if [ -s "$review" ]; then head -c 60000 "$review" > "$body"; else : > "$body"; fi
+
+          # 'neutral' means a review was produced: advisory, neither a pass nor a block. Anything else is 'failure'.
+          if [ "$REVIEW_RESULT" = "success" ] && [ -s "$review" ] && grep -qxF "$header" "$review"; then
+            conclusion="neutral"
+            summary="Advisory review produced for this commit. A human decides. This check does not approve or block the merge."
+          else
+            conclusion="failure"
+            summary="No review was produced for this commit (the review job result was '$REVIEW_RESULT'). Nothing was approved or blocked. See the Actions run."
+          fi
+
+          jq -n \
+            --arg name "Codex review (read-only)" \
+            --arg sha "$HEAD_SHA" \
+            --arg conclusion "$conclusion" \
+            --arg title "Codex review (read-only), advisory" \
+            --arg summary "$summary" \
+            --rawfile text "$body" \
+            '{name: $name, head_sha: $sha, status: "completed", conclusion: $conclusion,
+              completed_at: (now | strftime("%Y-%m-%dT%H:%M:%SZ")),
+              output: ({title: $title, summary: $summary} + (if $text == "" then {} else {text: $text} end))}' \
+            > "$RUNNER_TEMP/check-run.json"
+
+          gh api --method POST "repos/$REPO/check-runs" --input "$RUNNER_TEMP/check-run.json" --jq '{id, name, conclusion, head_sha}'
