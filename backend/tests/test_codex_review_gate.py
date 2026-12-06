@@ -396,11 +396,22 @@ class RerunAndPreCallGuardTests(unittest.TestCase):
     def test_paid_job_is_gated_on_the_live_feature_switch_too(self):
         self.assertIn("CODEX_REVIEW_ENABLED: ${{ vars.CODEX_REVIEW_ENABLED }}", self.job("codex-review"))
 
-    def test_pre_call_guard_runs_before_the_key_and_the_model_call(self):
+    def test_pre_call_guard_runs_after_diff_prep_and_immediately_before_the_model_call(self):
+        # Authorization must be re-checked after the diff is prepared (the diff fetch can take time and change
+        # nothing about authorization), and no step may sit between the guard and the paid request.
         job = self.job("codex-review")
-        guard = job.index("Pre-call guard")
-        self.assertLess(guard, job.index("Check that the model and key are configured"))
-        self.assertLess(guard, job.index("Ask the model for a read-only review"))
+        steps = [line for line in job.split("\n") if line.startswith("      - name: ")]
+        names = [s[len("      - name: "):] for s in steps]
+        guard = names.index("Pre-call guard (live authorization check, no paid call)")
+        model = names.index("Ask the model for a read-only review")
+        diff = names.index("Fetch the pull request diff through the REST API (no checkout)")
+        self.assertLess(diff, guard)
+        self.assertEqual(model, guard + 1)
+        self.assertLess(names.index("Check that the model and key are configured"), guard)
+        # The guard is not allowed to run before the gate step decides the model is configured.
+        self.assertIn("if: steps.gate.outputs.ready == 'true'", job.split("- name: Pre-call guard")[1].split("- name:")[0])
+        # The paid key is only ever in the model step's env, never in the guard.
+        self.assertNotIn("secrets.OPENAI_API_KEY", job.split("- name: Pre-call guard")[1].split("- name:")[0])
 
     def test_pre_call_guard_requires_the_open_claim_on_this_commit(self):
         guard = self.job("codex-review")

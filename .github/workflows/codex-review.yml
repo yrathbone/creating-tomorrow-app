@@ -356,35 +356,6 @@ jobs:
       # Upper bound on the diff sent to the model (cost and rate-limit control). Larger diffs are truncated and labelled as such.
       MAX_DIFF_BYTES: "150000"
     steps:
-      # Pre-call guard, run immediately before any paid call. It re-checks, live, everything the claim job checked:
-      #  - the feature switch is still on;
-      #  - this is the first attempt of the run;
-      #  - the claim check run this review belongs to is still in progress (not yet finished by report-check, so it can
-      #    be paid for only once), on the same commit and with the same name;
-      #  - the number of runs of this workflow in the last 24 hours is still below the daily cap.
-      # Any doubt fails the job before the key is read. report-check then finishes the claim as failure.
-      - name: Pre-call guard (live authorization check, no paid call)
-        run: |
-          set -euo pipefail
-          fail() { echo "::error::Pre-call guard refused the paid review: $1. No model call was made."; exit 1; }
-
-          [ "$CODEX_REVIEW_ENABLED" = "true" ] || fail "feature switch is off"
-          [ "$RUN_ATTEMPT" = "1" ] || fail "re-run attempt $RUN_ATTEMPT is never allowed to pay"
-          case "$CHECK_RUN_ID" in ''|*[!0-9]*) fail "no claimed check run id" ;; esac
-
-          # Live read of the claim: name, commit and status, in one line.
-          claim=$(gh api "repos/$REPO/check-runs/$CHECK_RUN_ID" --jq '.name + "|" + .head_sha + "|" + .status') \
-            || fail "could not read the claim check run"
-          [ "$claim" = "$CHECK_NAME|$HEAD_SHA|in_progress" ] || fail "claim is not open for this commit ($claim)"
-
-          # Daily cap, recounted now. The claim gate counted this run too, so the same rule applies: the cap is reached at DAILY_MAX.
-          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          count=$(gh api -X GET "repos/$REPO/actions/workflows/codex-review.yml/runs" \
-            -f "created=>=$since" -f per_page=1 --jq '.total_count') || fail "could not count recent runs"
-          case "$count" in ''|*[!0-9]*) fail "run count was not a number" ;; esac
-          [ "$count" -lt "$DAILY_MAX" ] || fail "daily cap reached ($count of $DAILY_MAX runs in 24 hours)"
-
-          echo "Pre-call guard passed for $HEAD_SHA (claim $CHECK_RUN_ID, $count runs in 24 hours)."
       # Gate step: sets an output instead of calling `exit 0`, because `exit 0` only ends this step and the
       # following steps would still run. Every later step checks this output.
       - name: Check that the model and key are configured
@@ -416,6 +387,37 @@ jobs:
             : > "$RUNNER_TEMP/codex-review-truncated"
           fi
 
+      # Pre-call guard, run AFTER the diff is prepared and IMMEDIATELY before the paid request (the next step). It re-checks,
+      # live, everything the claim job checked:
+      #  - the feature switch is still on;
+      #  - this is the first attempt of the run;
+      #  - the claim check run this review belongs to is still in progress (not yet finished by report-check, so it can
+      #    be paid for only once), on the same commit and with the same name;
+      #  - the number of runs of this workflow in the last 24 hours is still below the daily cap.
+      # Any doubt fails the job before the key is read. report-check then finishes the claim as failure.
+      - name: Pre-call guard (live authorization check, no paid call)
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::Pre-call guard refused the paid review: $1. No model call was made."; exit 1; }
+
+          [ "$CODEX_REVIEW_ENABLED" = "true" ] || fail "feature switch is off"
+          [ "$RUN_ATTEMPT" = "1" ] || fail "re-run attempt $RUN_ATTEMPT is never allowed to pay"
+          case "$CHECK_RUN_ID" in ''|*[!0-9]*) fail "no claimed check run id" ;; esac
+
+          # Live read of the claim: name, commit and status, in one line.
+          claim=$(gh api "repos/$REPO/check-runs/$CHECK_RUN_ID" --jq '.name + "|" + .head_sha + "|" + .status') \
+            || fail "could not read the claim check run"
+          [ "$claim" = "$CHECK_NAME|$HEAD_SHA|in_progress" ] || fail "claim is not open for this commit ($claim)"
+
+          # Daily cap, recounted now. The claim gate counted this run too, so the same rule applies: the cap is reached at DAILY_MAX.
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          count=$(gh api -X GET "repos/$REPO/actions/workflows/codex-review.yml/runs" \
+            -f "created=>=$since" -f per_page=1 --jq '.total_count') || fail "could not count recent runs"
+          case "$count" in ''|*[!0-9]*) fail "run count was not a number" ;; esac
+          [ "$count" -lt "$DAILY_MAX" ] || fail "daily cap reached ($count of $DAILY_MAX runs in 24 hours)"
+
+          echo "Pre-call guard passed for $HEAD_SHA (claim $CHECK_RUN_ID, $count runs in 24 hours)."
       - name: Ask the model for a read-only review
         if: steps.gate.outputs.ready == 'true'
         env:
