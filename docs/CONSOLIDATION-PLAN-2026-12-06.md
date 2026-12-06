@@ -53,7 +53,7 @@ Disposition values are proposals only. No PR is closed or merged by this plan.
 | 50 | 0496ebaa | main | no | I | tests success, CodeQL neutral | `pillow` requirement to ≥13.0.0 in `requirements-dev.txt`. |
 | 51 | c095c9f5 | main | no | I | tests success, CodeQL neutral | `sqlalchemy` 2.1.3 → 2.1.6. |
 
-Counts: 35 open PRs (5 lane A, 2 lane B, 5 lane C, 4 lane D, 2 lane E, 8 lane F, 1 lane G, 1 lane H, 6 lane I, 1 lane J). Lane assignments follow #280.
+Point-in-time inventory: the 35 PRs below were open at the read time above. The live open-PR count at 2026-12-06 is 36, because PR #282 (this document) is itself open. Counts: 35 open PRs (5 lane A, 2 lane B, 5 lane C, 4 lane D, 2 lane E, 8 lane F, 1 lane G, 1 lane H, 6 lane I, 1 lane J). Lane assignments follow #280.
 
 Note on CI: "success" means the listed check runs passed at that head SHA. It is not review, and it does not show that the PR is safe to merge or that its base is current.
 
@@ -67,7 +67,7 @@ Note on CI: "success" means the listed check runs passed at that head SHA. It is
 
 ## 4. Findings that need attention
 
-1. **#228 scope.** Titled "Copy pass 1: US English consistency (no behavior change)". The sampled patches on `backend/abuse_guard.py`, `backend/turnstile.py` and `backend/main.py` change only string literals, mostly straight to curly apostrophes. These are user-visible error and rate-limit messages. Some tests or frontend code may match on the old text, and CI does not prove otherwise. The PR also adds `backend/scratch.py` (a 2-line change in a file named "scratch"). This needs confirmation that it is not a stray file. The PR is also non-draft. Recommendation: audit the 23 backend files individually, and split out any non-copy change before the PR is consolidated.
+1. **#228 scope.** Titled "Copy pass 1: US English consistency (no behavior change)". The sampled patches on `backend/abuse_guard.py`, `backend/turnstile.py` and `backend/main.py` change only string literals, mostly straight to curly apostrophes. These are user-visible error and rate-limit messages. Some tests or frontend code may match on the old text, and CI does not prove otherwise. PR #228 also touches `backend/scratch.py`, which already exists at the baseline and implements the existing "Start From Scratch" resume tool. It is not a new or stray file. The only change to it in #228 is two `ScratchError` message literals, where a straight apostrophe in "couldn't" becomes a curly one. That is a user-visible string change, and no test or frontend match on the old text has been checked. The PR is also non-draft. Recommendation: audit the 23 backend files individually, and split out any non-copy change before the PR is consolidated.
 2. **#224 vs #225.** #224's unique commit removes the sweep cron block from `render.yaml`. This has not been checked against #225's `render.yaml`. Confirm that #225 carries the same effect before treating #224 as superseded.
 3. **#227 is not standalone.** Its compare-and-set fix sits on #225. Consolidating retention without #227 would drop the fix.
 4. **Shared-file collisions.** `backend/main.py` (#221, #228, #237); `backend/career/routes.py` (#74, #222, #223, #225, #228, #237); `backend/requirements.txt` (#47, #48, #49, #51, serial rebase needed); `frontend/privacy.html` (#226 vs #232, mutually exclusive wording); `AGENTS.md` (#219 vs #229).
@@ -91,7 +91,7 @@ Each wave is a proposal. Nothing is merged or closed by this document.
 1. **30-day retention policy.** Hold remains. No retention PR is to be merged, cron enabled, or live data deleted under this plan.
 2. **Privacy wording.** Choose one of #226 or #232, or neither. Publication needs legal review. This document does not give legal advice or propose final wording.
 3. **Provider backup and point-in-time recovery.** Still unresolved. Needed before any release that touches data.
-4. **#228.** Approve a split (copy-only) or a hold. Confirm whether `backend/scratch.py` is intended.
+4. **#228.** Approve a split (copy-only) or a hold. The `backend/scratch.py` change is an existing file with two apostrophe changes in its error messages, so it falls under the copy audit rather than a stray-file question.
 5. **Superseded-PR closures.** None authorized. Any closure needs the verifications in section 4 and explicit approval.
 6. **Major dependency upgrades.** Approve or defer #48 and #49 individually.
 7. **Speech feature (#74).** Priority decision.
