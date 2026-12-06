@@ -10,6 +10,8 @@ Policy sources (issue #292, GitHub):
 - Comment 7464723772: founder decisions for the design proposal (LinkedIn category, item definition, skill scans, export),
   plus a separate Data recommendation on legacy rows that was not itself a founder decision.
 - Comment 7465146867: founder decision on legacy automatically generated documents (approved).
+- Comment 7467115159: founder decision on approved-record document links (2026-12-06). Blocking deletion or replacement
+  while the link exists; a warning does not override the block. Design rule only.
 
 ## 1. Approved policy
 
@@ -22,6 +24,7 @@ Policy sources (issue #292, GitHub):
 | Automatic rows | Existing automatically generated documents are **preserved**. They are not silently deleted, overwritten, or made inaccessible. They do not count toward the limit unless the user explicitly saves them. | 7465146867 |
 | Save direction | Saving is user-initiated only. Automatic writes never create a saved item. | 7464723772, 7465146867 |
 | Export and download | Available **without consuming a saved-item slot**. | 7464723772, 7465146867 |
+| Approved-document links | Deleting or replacing a saved document that is linked to an approved record is **blocked** while the link exists, so the approved record keeps its document. A warning does not override the block. The link is never stripped silently. | 7467115159 |
 | Retention | Unchanged. The 30-day retention decision remains on **founder HOLD**. Nothing in this document enables cleanup. | Standing hold |
 
 Scope of this approval: **product policy and design only.** It does not authorize a database or schema migration, access to
@@ -68,9 +71,9 @@ The requirement "download without using a saved slot" is already met, because no
 - **Never auto-delete or auto-overwrite.** No code path removes or replaces a saved item except a user action.
 - **Rows linked to an approved document.** Some rows are referenced by an approved opportunity document
   (`Opportunity.approved_resume_version_id` and `OpportunityDocument.resume_version_id`, SET NULL in `backend/models.py`).
-  The fixed requirement is that an approved document's link is **never stripped silently**. Whether a delete or replace
-  of such a row is **refused outright** or **allowed after an explicit warning** is **not decided** (open question 6).
-  Until it is decided, an implementation must refuse.
+  Founder decision 7467115159 settles the rule: a delete or replace of such a row is **blocked** while the link exists.
+  A warning does not override the block, and the link is never stripped silently. An implementation must enforce this
+  block; it is not a refuse-or-warn choice.
 - **Over-limit data.** Nothing is deleted if a user is already over the limit by a count. The user sees their count and
   chooses what to keep. A downgrade path (drop `saved_at`) must not delete any data.
 - **Legacy-row choice.** The founder-approved policy (7465146867) is preservation and opt-in counting: legacy automatic
@@ -89,9 +92,9 @@ The requirement "download without using a saved slot" is already met, because no
    remains on **founder HOLD** and is not resolved here.
 5. **Cost and size impact:** not measured in this run. The formula to measure at 100 / 1,000 / 10,000 synthetic users is
    storage ≈ users × (resume rows × avg `resume_data` JSON bytes + scan rows × avg `result_data` JSON bytes).
-6. **Approved-document links:** when a user deletes or replaces a row that an approved opportunity document points to,
-   should the app refuse, or allow it after an explicit warning? Either way the link is never stripped silently. Until
-   decided, the safe default is to refuse.
+
+Resolved: the former open question on approved-document links is settled by founder decision 7467115159 (blocked while
+linked; see section 1 and section 4).
 
 ## 6. Options
 
@@ -108,6 +111,6 @@ No code was changed in this run, so no new tests were added or run. Existing bac
 
 ## 8. Recommended next step
 
-Resolve open questions 1, 2 and 6 (document grouping, legacy-row UI, and approved-document links). Then a separate, narrowly scoped assignment implements
+Resolve open questions 1 and 2 (document grouping and legacy-row UI). Approved-document links are settled by 7467115159. Then a separate, narrowly scoped assignment implements
 Option B on a review branch with synthetic data. Option C is scheduled separately. Nothing here authorizes a migration, live
 data change, or merge.
