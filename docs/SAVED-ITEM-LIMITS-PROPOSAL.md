@@ -2,7 +2,7 @@
 
 Status: **Founder policy and design decisions recorded. Design only.** No cap enforcement, schema change, migration, or data
 change has been written or authorized. This document records the approved product policy, the founder decisions on the
-open design points, what the code does today, the engineering questions that remain, and the synthetic acceptance criteria.
+design points, what the code does today, the engineering questions that remain, and the synthetic acceptance criteria.
 Review-branch material only. Not release approval; nothing here is merged, deployed, or migrated.
 
 Policy sources (issue #292 and draft PR #293, GitHub):
@@ -15,6 +15,7 @@ Policy sources (issue #292 and draft PR #293, GitHub):
 - #292 comment 7467550944: founder approval of this proposal for review. Not implementation, migration, or deletion of member data.
 - PR #293 comment 7467981687: founder decisions on section 9.7 (grouping, versions, saved-document removal, in-place edits,
   list paging), and a separate narrow authorization for the live Delete gap.
+- PR #293 comment 7468711266: founder decisions on the section 5.2 items (dismissed jobs, Replace, page size of 20 rows).
 
 ## 1. Approved policy
 
@@ -30,9 +31,10 @@ Policy sources (issue #292 and draft PR #293, GitHub):
 | Legacy grouping | Legacy versions stay **ungrouped** in the first release. No grouping is inferred and no backfill is run. | PR #293 7467981687 |
 | Versions per document | **One version per saved document** in the first release. | PR #293 7467981687 |
 | Removing a saved document | Removes the saved item only. Its versions **stay as unsaved rows**, still downloadable. Nothing a member did not ask to remove is deleted. | PR #293 7467981687 |
-| Approved-document links | Deleting or replacing a saved document that is linked to an approved record is **blocked** while the link exists, so the approved record keeps its document. A warning does not override the block. The link is never stripped silently. | 7467115159 |
+| Approved-document links | Deleting or replacing a saved document that is linked to an approved record is **blocked** while the link exists, so the approved record keeps its document. A warning does not override the block. The link is never stripped silently. A dismissed saved job that still holds an approval continues to protect its linked document; dismissal does not silently remove the approval. | 7467115159, 7468711266 |
+| Replace | No separate Replace UI in this release. Any later Replace workflow needs its own explicit review and gives no implied permission to replace a linked approved document. | PR #293 7468711266 |
 | In-place edits to a linked version | **Allowed.** The approved snapshot is preserved, and the approval shows a changed-since-approval indicator. | PR #293 7467981687 |
-| List paging | The list is **paged before** per-document legacy Save and Delete controls ship, so rows beyond 50 stay reachable. | PR #293 7467981687 |
+| List paging | The list is **paged before** per-document legacy Save and Delete controls ship, so rows beyond 50 stay reachable. Page size is **20 rows** initially, with accessible pagination. | PR #293 7467981687, 7468711266 |
 | Live Delete gap | The current history-screen Delete can sever an approved link. It is handled as a **separate narrow fix** on review branch (PR #305), not as part of the saved-item feature. | PR #293 7467981687 |
 | Retention | Unchanged. The 30-day retention decision remains on **founder HOLD**. Nothing in this document enables cleanup. | Standing hold |
 
@@ -82,7 +84,8 @@ The requirement "download without using a saved slot" is already met, because no
   (`Opportunity.approved_resume_version_id` and `OpportunityDocument.resume_version_id`, `ON DELETE SET NULL` in `backend/models.py:315`, `:333`).
   Founder decision 7467115159 settles the rule: a delete or replace of such a row is **blocked** while the link exists.
   A warning does not override the block, and the link is never stripped silently. An implementation must enforce this
-  block; it is not a refuse-or-warn choice.
+  block; it is not a refuse-or-warn choice. A dismissed job that still holds an approval also protects its linked row (PR #293
+  comment 7468711266): dismissal does not silently remove the approval.
 - **Over-limit data.** Nothing is deleted if a user is already over the limit by a count. The user sees their count and
   chooses what to keep. A downgrade path (clearing `saved_at`) must not delete any data.
 - **Legacy-row choice.** The founder-approved policy (7465146867) is preservation and opt-in counting: legacy automatic
@@ -99,15 +102,16 @@ The requirement "download without using a saved slot" is already met, because no
 - In-place edits to linked versions are allowed; the approved snapshot and changed-since-approval indicator apply (PR #293 7467981687).
 - List paging before per-document legacy controls (PR #293 7467981687).
 
-### 5.2 Still open for Jo (product, not engineering)
+### 5.2 Product questions: decided by Jo (PR #293 comment 7468711266)
 
-1. **Dismissed jobs.** Claude reports (PR #305 handoff, not independently reproduced) that a dismissed job that still holds an
-   approval may block deletion of its version. Whether a dismissed job counts as "linked to an approved record" is not covered by
-   7467115159. **Decision needed: Jo.**
-2. **Which action counts as "replace."** In the first release a document has one version and no save-as-new-version flow, so
-   "replace" has no UI path yet. This document treats the block as covering delete of the saved document and any action that would
-   point it at a different version. **Confirm when a save-as-new-version option is considered.** Decision needed: Jo, later.
-3. **Legacy-row page size.** Section 9.6 proposes 20 rows per page for review. **Decision needed: Jo** (or confirm the default).
+1. **Dismissed jobs (decided).** A dismissed saved job that still holds an approval continues to protect its linked document or
+   resume. Dismissal does not silently remove the approval. Claude's PR #305 report (not independently reproduced) that a dismissed
+   job holding an approval blocks deletion of its version is therefore the intended behavior. Implementation tests must cover it.
+2. **"Replace" (decided).** No separate Replace UI in this release. A Replace action is deferred to a later, explicitly reviewed
+   workflow, with no implied permission to replace a linked approved document. The block in sections 4 and 9.4 applies to any
+   future action that would point a saved document at a different version.
+3. **Legacy-row page size (decided).** 20 rows per page initially, with accessible pagination shipped before the legacy Save and
+   Delete controls.
 
 ### 5.3 Engineering unknowns (not founder policy; resolved by tests and reading during implementation)
 
@@ -147,15 +151,15 @@ No code was changed in this pass, so no new tests were added or run. The existin
 
 ## 8. Recommended next step
 
-Jo decides the section 5.2 items. Then a separate, narrowly scoped assignment implements Option B on a review branch with
+Jo's section 5.2 decisions are recorded (PR #293 comment 7468711266). A separate, narrowly scoped assignment implements Option B on a review branch with
 synthetic data, starting with the migration and the counted Save path. The live approved-link Delete fix remains a separate
 review-branch assignment (PR #305, draft, not merged). Option C is scheduled separately. Nothing here authorizes a migration,
 live data change, or merge.
 
 ## 9. Design update: document identity, legacy rows, and per-document controls
 
-Status: **design for review only.** Founder approval 7467550944 covers the proposal and review. The decisions in PR #293 comment
-7467981687 are incorporated below. Neither covers implementation, migration, deletion of existing member data, merge, or
+Status: **design for review only.** Founder approval 7467550944 covers the proposal and review. The decisions in PR #293 comments
+7467981687 and 7468711266 are incorporated below. Neither covers implementation, migration, deletion of existing member data, merge, or
 deployment. Facts are from reading `33b6e97` and `d89497d`; no code was run against data.
 
 ### 9.1 Verified current behavior
@@ -212,11 +216,12 @@ deployment. Facts are from reading `33b6e97` and `d89497d`; no code was run agai
 |---|---|---|
 | **Download** (every row, saved or not, legacy or new) | `GET /resume-versions/{id}/download`, unchanged | Never checks or changes the saved count. Owner-scoped. |
 | **Save** | `POST /resume-versions/{id}/save` | Owner-scoped. Refused with HTTP 409 and the current count when the category is at 10/10. Idempotent: a second Save returns 200 and changes nothing. Does not change `resume_data`. Counted under a row lock (5.3, item 2). |
-| **Delete** (a version, saved or not) | `DELETE /resume-versions/{id}`, extended | 409 when a recorded application uses the version (existing rule), **or** when `approved_resume_version_id` or `opportunity_documents.resume_version_id` references it (decision 7467115159). If that leaves its saved document with no versions, the document is removed in the same transaction (5.3, item 5). A 409 returns a message that says what happened and what to do next. |
+| **Delete** (a version, saved or not) | `DELETE /resume-versions/{id}`, extended | 409 when a recorded application uses the version (existing rule), **or** when `approved_resume_version_id` or `opportunity_documents.resume_version_id` references it (decision 7467115159). A dismissed job that still holds an approval counts as linked (7468711266). If that leaves its saved document with no versions, the document is removed in the same transaction (5.3, item 5). A 409 returns a message that says what happened and what to do next. |
 | **Remove a saved document** (keeps its versions) | `DELETE /resume-documents/{id}` (new) | Requires confirmation in the UI. 409 when any of its versions is linked, as above. Otherwise, in one transaction: set `resume_versions.document_id = NULL` for its versions, then delete the `resume_documents` row. The versions remain as unsaved rows and downloadable (decided, PR #293 7467981687). The route never deletes a version. |
 
-**"Replace"** has no UI path in the first release (one version per document; 5.2, item 2). The block applies to any future
-action that would point a saved document at a different version.
+**"Replace"** has no UI path in this release (one version per document; decided in 5.2, item 2, PR #293 7468711266). The
+block applies to any later Replace workflow, which needs its own review and gives no implied permission to replace a linked
+approved document.
 
 Member-facing messages are proposed copy and need approval under `docs/COPY-DECISIONS.md` before use. Example wording for the
 approved-link refusal: "This resume is linked to an approved job, so it can’t be deleted yet. Clear the approval on that job first."
@@ -237,8 +242,9 @@ Any 409 must be shown on screen, not dropped (9.1).
   Remove, and Download.
 - None of these routes calls an AI service, so no consent check applies. No member text is logged.
 
-**Paging (decided, PR #293 7467981687):** the list is paged before the per-row Save and Delete controls ship. Proposed page size
-is 20 rows, for review (5.2, item 3). Each page is a stable, owner-scoped query ordered newest first.
+**Paging (decided, PR #293 7467981687; page size decided in 7468711266):** the list is paged before the per-row Save and Delete
+controls ship. Page size is 20 rows, with accessible pagination (5.2, item 3). Each page is a stable, owner-scoped query ordered
+newest first.
 
 **In-place edits (decided, PR #293 7467981687):** suggestion apply and undo on a linked version are **allowed**. The approved
 snapshot (`OpportunityDocument` bytes and `resume_snapshot`) is not changed, and the approval reads `changed_since_approval`
@@ -259,7 +265,7 @@ through the existing hash comparison (9.1). The link is not cleared.
 Synthetic profile with 12 legacy rows, one approved-linked row, one row used by a recorded application, two `job_comparison`
 scans, and two `skill_scan` rows. Synthetic data only.
 
-1. The list shows all 12 legacy rows, paged at the proposed 20 per page, not capped at 50. Each has Download, Save, and Delete. The resume counter reads 0/10.
+1. The list shows all 12 legacy rows, paged at 20 per page, not capped at 50. Each has Download, Save, and Delete. The resume counter reads 0/10.
 2. Download any legacy row returns the DOCX. The counter is unchanged, and the row's `resume_data` is byte-identical before and after.
 3. Save a legacy row: the counter reads 1/10, and `resume_data` is unchanged. A second Save leaves the counter at 1/10.
 4. With 10 documents saved, an 11th Save returns 409 with "10/10". No document or version row is created or changed.
@@ -276,23 +282,25 @@ scans, and two `skill_scan` rows. Synthetic data only.
 13. Account deletion removes that member's documents, versions, and scans, and leaves another member's rows untouched.
 14. On a database with existing rows, every row has `document_id` NULL, no `resume_documents` rows exist, and both counters read 0.
 15. Two concurrent Saves at 9/10 produce exactly one success and one 409. **Not verified: needs a PostgreSQL disposable database.**
-16. In the browser, a 409 from Delete shows its message in the history screen at 375 px and 1280 px, and the 50-plus list pages at both widths. **Not checked in a browser in this pass.**
+16. In the browser, a 409 from Delete shows its message in the history screen at 375 px and 1280 px, and the 20-per-page pagination works at both widths. **Not checked in a browser in this pass.**
 
 Tests 1–15 are synthetic backend and frontend-contract tests. They have not been written or run.
 
 ### 9.7 Decisions (recorded) and open points
 
-Founder decisions recorded in PR #293 comment 7467981687, incorporated in this document:
+Founder decisions recorded in PR #293 comments 7467981687 and 7468711266, incorporated in this document:
 
 1. **Legacy grouping:** ungrouped for the first release. No inferred grouping. (decided)
 2. **Revisions after the first save:** one version per saved document in the first release. (decided)
 3. **Removing a saved document:** the saved item is removed and its versions stay as unsaved rows. (decided)
 4. **Approved-link block:** stays as decided in 7467115159. A version an approved job uses cannot be deleted until the approval is cleared. (decided)
 5. **In-place edits to a linked version:** allowed; approved snapshot preserved; changed-since-approval indicator. (decided)
-6. **List paging:** paging ships before the per-row controls. (decided; page size in 5.2)
+6. **List paging:** paging ships before the per-row controls, at 20 rows per page with accessible pagination. (decided, 7468711266)
 7. **Live Delete gap:** a separate narrow review-branch fix (PR #305), not a saved-item feature. (decided; authorization separate from this design)
+8. **Dismissed jobs holding an approval:** still protect the linked document; dismissal does not remove the approval. (decided, 7468711266)
+9. **Replace:** no Replace UI in this release; no implied permission to replace a linked approved document. (decided, 7468711266)
 
-Still open: see section 5.2.
+No founder decision in this section is open. Section 5.2 records the same decisions.
 
 ### 9.8 Not verified in this pass
 
