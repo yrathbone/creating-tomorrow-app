@@ -325,9 +325,9 @@ class PostgresResumeDeleteGuard(unittest.TestCase):
         vid = self._new_version(self.a_sub, "Unapprove-first resume")
         oid = self._new_opportunity()
         self.assertEqual(self._approve(oid, vid).status_code, 200)
-        paused, release = threading.Event(), threading.Event()
+        paused, release, paused_pid = threading.Event(), threading.Event(), {}
         original = opportunities_module._drop_approved_documents
-        with mock.patch.object(opportunities_module, "_drop_approved_documents", self._pausing(original, paused, release)):
+        with mock.patch.object(opportunities_module, "_drop_approved_documents", self._pausing(original, paused, release, paused_pid)):
             unapprove_t, unapprove_box = self._start(lambda c: c.put(f"/api/career/opportunities/{oid}/approval", headers=self.a, json={"approved_resume_version_id": None}))
             try:
                 self.assertTrue(paused.wait(WAIT_SECONDS), "unapprove never reached its hook")
