@@ -130,6 +130,21 @@ class BuildRoute(OwnershipTestCase):
         self.assertIn("Treasury Analyst", profile_text)
         self.assertEqual(resume_text, "")
 
+    def test_an_omitted_use_resume_field_keeps_its_false_default_even_with_a_file_attached(self):
+        # FastAPI 0.162 no longer infers a value for omitted bool form fields; the declared Form(False) default must still apply.
+        self.call("POST", "/experiences", self.a, json={"title": "Treasury Analyst", "organization": "Bank A"})
+        with mock.patch("career.routes.extract_text_async", new=mock.AsyncMock(return_value="Led reconciliations at Bank A.")) as extract, \
+                mock.patch("career.routes.build_linkedin_draft", return_value=GOOD) as build:
+            no_file = self.call("POST", "/linkedin-build", self.a, data={})
+            with_file = self.call("POST", "/linkedin-build", self.a, data={},
+                                  files={"resume_file": ("cv.txt", b"Led reconciliations at Bank A.", "text/plain")})
+        self.assertEqual(no_file.status_code, 200, no_file.text)
+        self.assertFalse(no_file.json()["used_resume"])
+        self.assertEqual(with_file.status_code, 200, with_file.text)
+        self.assertFalse(with_file.json()["used_resume"], "an attached file is ignored unless use_resume is true")
+        extract.assert_not_awaited()
+        self.assertEqual(build.call_args.args[1], "", "no resume text reaches the AI when use_resume is omitted")
+
     def test_it_adds_an_uploaded_resume_only_when_asked_for_it(self):
         self.call("POST", "/experiences", self.a, json={"title": "Treasury Analyst", "organization": "Bank A"})
         with mock.patch("career.routes.extract_text_async", new=mock.AsyncMock(return_value="Led reconciliations at Bank A.")), \
