@@ -1561,19 +1561,35 @@ def _resume_version_to_dict(v: ResumeVersion) -> dict:
     }
 
 
+# Saved resumes come one page at a time, newest first. X-Total-Count is every saved resume of the member, so the list can
+# show "Page 2 of 3" and reach every row, not only the first page.
+RESUME_PAGE_SIZE = 20
+
+
 @router.get("/resume-versions")
 async def list_resume_versions(
+    response: Response,
+    offset: int = Query(0, ge=0, le=100000),
+    limit: int = Query(RESUME_PAGE_SIZE, ge=1, le=RESUME_PAGE_SIZE),
+    scan_history_id: int | None = Query(None, ge=1),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
+    base = db.query(ResumeVersion).filter_by(career_profile_id=profile.id)
+    if scan_history_id is not None:
+        base = base.filter(ResumeVersion.scan_history_id == scan_history_id)
+    # counted on id alone: a full-row count would select downloaded_at, which a database not yet on migration 0012 does not have
+    total = base.with_entities(ResumeVersion.id).count()
+    response.headers["X-Total-Count"] = str(total)
+    # id breaks ties so two rows saved in the same instant keep one stable order across pages
+    newest_first = (ResumeVersion.created_at.desc(), ResumeVersion.id.desc())
     try:
         entries = (
-            db.query(ResumeVersion)
-            .options(undefer(ResumeVersion.downloaded_at))  # deferred in the model so other reads never need the column
-            .filter_by(career_profile_id=profile.id)
-            .order_by(ResumeVersion.created_at.desc())
-            .limit(MAX_HISTORY_LIST)
+            base.options(undefer(ResumeVersion.downloaded_at))  # deferred in the model so other reads never need the column
+            .order_by(*newest_first)
+            .offset(offset)
+            .limit(limit)
             .all()
         )
     except (OperationalError, ProgrammingError) as e:
@@ -1584,10 +1600,10 @@ async def list_resume_versions(
         # page then counts a built resume as finished, as it did before downloads were tracked
         logger.error("Database schema not upgraded for resume downloads (run alembic upgrade head): %s", e.__class__.__name__)
         rows = (
-            db.query(ResumeVersion.id, ResumeVersion.scan_history_id, ResumeVersion.resume_data, ResumeVersion.created_at)
-            .filter_by(career_profile_id=profile.id)
-            .order_by(ResumeVersion.created_at.desc())
-            .limit(MAX_HISTORY_LIST)
+            base.with_entities(ResumeVersion.id, ResumeVersion.scan_history_id, ResumeVersion.resume_data, ResumeVersion.created_at)
+            .order_by(*newest_first)
+            .offset(offset)
+            .limit(limit)
             .all()
         )
         return [

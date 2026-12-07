@@ -215,6 +215,14 @@ function buildScanExtras(entry) {
   return canOfferApply(entry) && applyScanOpen === entry.id ? [buildApplyForm(entry)] : [];
 }
 
+// The newest saved resume built from this scan, or null. Throws when the server cannot answer, so the form can say so.
+async function resumeForScan(scanHistoryId) {
+  const res = await authedFetch("/api/career/resume-versions?limit=1&scan_history_id=" + scanHistoryId);
+  if (!res.ok) throw new Error("Couldn’t save that right now. Please try again.");
+  const entries = await res.json();
+  return Array.isArray(entries) && entries.length > 0 ? entries[0] : null;
+}
+
 function buildApplyForm(entry) {
   const label = entry.job_title || "";
   const at = label.lastIndexOf(" at ");
@@ -240,10 +248,11 @@ function buildApplyForm(entry) {
       error.hidden = false;
       return;
     }
-    // The resume built from this comparison, when there is one, is linked to the application too.
-    const resume = (Array.isArray(allResumeVersions) ? allResumeVersions : []).find((v) => v.scan_history_id === entry.id);
     submit.disabled = true;
     try {
+      // The resume built from this comparison, when there is one, is linked to the application too. Asked of the server:
+      // the saved-resume list is paged, so this resume may not be on the page that is showing.
+      const resume = await resumeForScan(entry.id);
       await addApplication({
         job_title: title,
         company: companyField.querySelector("input").value.trim() || null,
@@ -334,13 +343,95 @@ function renderScanCards() {
 
 // ---- resumes ----------------------------------------------------------------------------
 
-async function loadResumeVersions() {
-  const res = await authedFetch("/api/career/resume-versions");
-  const entries = await res.json();
-  allResumeVersions = Array.isArray(entries) ? entries : [];
+// The saved resumes come in pages of RESUME_PAGE_SIZE, newest first. The server says how many there are in all (X-Total-Count),
+// so the tile counts every resume and the pager can reach every page.
+const RESUME_PAGE_SIZE = 20;
+let resumeVersionTotal = 0;
+let resumeOffset = 0;
+// The offset whose request failed most recently, or null. A failed request is not an empty page: the rows, count and pager on
+// screen stay as they were, and the list offers "Try again" for the page that failed (#335 review).
+let resumeLoadFailedOffset = null;
+
+// { ok: true, entries, total } for a successful response (even an empty page); { ok: false } for any failure: an HTTP error,
+// a network error, or a body that is not a list.
+async function fetchResumePage(offset) {
+  let res;
+  try {
+    res = await authedFetch("/api/career/resume-versions?limit=" + RESUME_PAGE_SIZE + "&offset=" + offset);
+  } catch (err) {
+    return { ok: false };
+  }
+  if (!res || !res.ok) return { ok: false };
+  let entries;
+  try {
+    entries = await res.json();
+  } catch (err) {
+    return { ok: false };
+  }
+  if (!Array.isArray(entries)) return { ok: false };
+  const total = Number(res.headers && res.headers.get ? res.headers.get("X-Total-Count") : NaN);
+  return { ok: true, entries, total: Number.isFinite(total) ? total : null };
+}
+
+async function loadResumeVersions(offset = 0) {
+  let page = await fetchResumePage(offset);
+  if (!page.ok) {
+    // keep the rows, count and pager already on screen; the error and "Try again" are drawn above them
+    resumeLoadFailedOffset = offset;
+    renderResumeCards();
+    return;
+  }
+  // the last row of a page was removed (or the page no longer exists): step back until a page has rows
+  while (page.entries.length === 0 && offset > 0) {
+    offset = Math.max(0, offset - RESUME_PAGE_SIZE);
+    page = await fetchResumePage(offset);
+    if (!page.ok) {
+      resumeLoadFailedOffset = offset;
+      renderResumeCards();
+      return;
+    }
+  }
+  resumeLoadFailedOffset = null;
+  resumeOffset = offset;
+  allResumeVersions = page.entries;
+  resumeVersionTotal = page.total === null ? allResumeVersions.length : page.total;
   resumesLoaded = true;
   if (typeof updateDashboardSummary === "function") updateDashboardSummary();
   renderResumeCards();
+}
+
+// Moves the list to another page, then puts focus on the panel heading: the pager button that was pressed may now be disabled.
+async function goToResumePage(offset) {
+  await loadResumeVersions(offset);
+  focusHistoryHeading("panel-resumes-heading");
+}
+
+// Tries the page that failed again, then puts focus on the panel heading (the Try again button may be gone).
+async function retryResumeLoad() {
+  const offset = resumeLoadFailedOffset === null ? resumeOffset : resumeLoadFailedOffset;
+  await loadResumeVersions(offset);
+  focusHistoryHeading("panel-resumes-heading");
+}
+
+// Previous and Next, with the position in words, so the page is readable with a screen reader and usable by keyboard.
+function resumePager() {
+  const pageNumber = Math.floor(resumeOffset / RESUME_PAGE_SIZE);
+  const pageCount = Math.max(1, Math.ceil(resumeVersionTotal / RESUME_PAGE_SIZE));
+  const first = resumeOffset + 1;
+  const last = resumeOffset + allResumeVersions.length;
+  const nav = document.createElement("nav");
+  nav.className = "resume-pager";
+  nav.setAttribute("aria-label", "Saved resume pages");
+  const status = document.createElement("p");
+  status.className = "hint resume-pager-status";
+  status.setAttribute("aria-live", "polite");
+  status.textContent = "Showing " + first + " to " + last + " of " + resumeVersionTotal + " resumes. Page " + (pageNumber + 1) + " of " + pageCount + ".";
+  const previous = visualButton("Previous page", "btn-secondary", () => goToResumePage(Math.max(0, resumeOffset - RESUME_PAGE_SIZE)));
+  previous.disabled = pageNumber === 0;
+  const next = visualButton("Next page", "btn-secondary", () => goToResumePage(resumeOffset + RESUME_PAGE_SIZE));
+  next.disabled = pageNumber >= pageCount - 1;
+  nav.append(previous, status, next);
+  return nav;
 }
 
 async function downloadResumeVersion(entry, name, template, role) {
@@ -377,11 +468,26 @@ function renderResumeCards() {
   if (!container) return;
   container.textContent = "";
 
+  const failed = resumeLoadFailedOffset !== null;
+  if (failed) {
+    const alert = document.createElement("div");
+    alert.className = "resume-load-error";
+    alert.setAttribute("role", "alert");
+    const message = document.createElement("p");
+    message.className = "hint";
+    message.textContent = "We couldn’t load this page of resumes. Your list is unchanged. Please try again.";
+    alert.append(message, visualButton("Try again", "btn-secondary", retryResumeLoad));
+    container.appendChild(alert);
+  }
+
   if (allResumeVersions.length === 0) {
-    const p = document.createElement("p");
-    p.className = "hint";
-    p.textContent = "No resumes built yet.";
-    container.appendChild(p);
+    // while a load has failed, the list is not known to be empty, so do not say so
+    if (!failed) {
+      const p = document.createElement("p");
+      p.className = "hint";
+      p.textContent = "No resumes built yet.";
+      container.appendChild(p);
+    }
     return;
   }
 
@@ -450,11 +556,12 @@ function renderResumeCards() {
             refuse("Couldn’t delete that resume. Please try again.");
             return;
           }
-          await loadResumeVersions();
+          await loadResumeVersions(resumeOffset); // stay on this page; loadResumeVersions steps back if it is now empty
           focusHistoryHeading("panel-resumes-heading");
         }),
       ],
     }));
   }
   container.appendChild(grid);
+  if (resumeVersionTotal > RESUME_PAGE_SIZE) container.appendChild(resumePager());
 }

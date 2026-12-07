@@ -285,7 +285,7 @@ test("history lists: Delete, Bring back and Make default return focus to a headi
   const src = read("js", "history.js");
   assert.match(src, /function focusHistoryHeading\(id\) \{[\s\S]*?heading\.focus\(\{ preventScroll: true \}\)/);
   const resumeDelete = src.slice(src.indexOf('"/api/career/resume-versions/" + entry.id, { method: "DELETE" }'));
-  assert.match(resumeDelete.slice(0, 900), /await loadResumeVersions\(\);\s*focusHistoryHeading\("panel-resumes-heading"\);/);
+  assert.match(resumeDelete.slice(0, 900), /await loadResumeVersions\(resumeOffset\);[^\n]*\s*focusHistoryHeading\("panel-resumes-heading"\);/);
   // a refused delete is shown on the card, not swallowed, and the success path only runs after the server says ok
   assert.match(resumeDelete.slice(0, 900), /if \(!res\.ok\) \{[\s\S]*?refuse\(formatErrorDetail\(body\.detail,/);
   assert.match(src, /function showResumeCardError\(card, text\) \{[\s\S]*?role", "alert"\)/);
