@@ -838,6 +838,9 @@ body.dashboard-v4 .vis-grid { display: grid; grid-template-columns: repeat(auto-
 /* saved-resume pager: wraps on a phone, Previous and Next keep their own size, the position text takes the spare room */
 body.dashboard-v4 .resume-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; margin-top: 0.9rem; }
 body.dashboard-v4 .resume-pager .resume-pager-status { margin: 0; flex: 1 1 14rem; text-align: center; }
+/* a failed page load: the message and Try again wrap on a phone */
+body.dashboard-v4 .resume-load-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; margin-bottom: 0.75rem; }
+body.dashboard-v4 .resume-load-error .hint { margin: 0; flex: 1 1 14rem; }
 body.dashboard-v4 .vcard-foot { margin-top: auto; padding-top: 0.6rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 body.dashboard-v4 .vcard-date { font-size: 0.78rem; color: var(--v4-muted); }
 

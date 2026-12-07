@@ -348,22 +348,50 @@ function renderScanCards() {
 const RESUME_PAGE_SIZE = 20;
 let resumeVersionTotal = 0;
 let resumeOffset = 0;
+// The offset whose request failed most recently, or null. A failed request is not an empty page: the rows, count and pager on
+// screen stay as they were, and the list offers "Try again" for the page that failed (#335 review).
+let resumeLoadFailedOffset = null;
 
+// { ok: true, entries, total } for a successful response (even an empty page); { ok: false } for any failure: an HTTP error,
+// a network error, or a body that is not a list.
 async function fetchResumePage(offset) {
-  const res = await authedFetch("/api/career/resume-versions?limit=" + RESUME_PAGE_SIZE + "&offset=" + offset);
-  if (!res.ok) return { entries: [], total: null };
-  const entries = await res.json();
+  let res;
+  try {
+    res = await authedFetch("/api/career/resume-versions?limit=" + RESUME_PAGE_SIZE + "&offset=" + offset);
+  } catch (err) {
+    return { ok: false };
+  }
+  if (!res || !res.ok) return { ok: false };
+  let entries;
+  try {
+    entries = await res.json();
+  } catch (err) {
+    return { ok: false };
+  }
+  if (!Array.isArray(entries)) return { ok: false };
   const total = Number(res.headers && res.headers.get ? res.headers.get("X-Total-Count") : NaN);
-  return { entries: Array.isArray(entries) ? entries : [], total: Number.isFinite(total) ? total : null };
+  return { ok: true, entries, total: Number.isFinite(total) ? total : null };
 }
 
 async function loadResumeVersions(offset = 0) {
   let page = await fetchResumePage(offset);
+  if (!page.ok) {
+    // keep the rows, count and pager already on screen; the error and "Try again" are drawn above them
+    resumeLoadFailedOffset = offset;
+    renderResumeCards();
+    return;
+  }
   // the last row of a page was removed (or the page no longer exists): step back until a page has rows
   while (page.entries.length === 0 && offset > 0) {
     offset = Math.max(0, offset - RESUME_PAGE_SIZE);
     page = await fetchResumePage(offset);
+    if (!page.ok) {
+      resumeLoadFailedOffset = offset;
+      renderResumeCards();
+      return;
+    }
   }
+  resumeLoadFailedOffset = null;
   resumeOffset = offset;
   allResumeVersions = page.entries;
   resumeVersionTotal = page.total === null ? allResumeVersions.length : page.total;
@@ -374,6 +402,13 @@ async function loadResumeVersions(offset = 0) {
 
 // Moves the list to another page, then puts focus on the panel heading: the pager button that was pressed may now be disabled.
 async function goToResumePage(offset) {
+  await loadResumeVersions(offset);
+  focusHistoryHeading("panel-resumes-heading");
+}
+
+// Tries the page that failed again, then puts focus on the panel heading (the Try again button may be gone).
+async function retryResumeLoad() {
+  const offset = resumeLoadFailedOffset === null ? resumeOffset : resumeLoadFailedOffset;
   await loadResumeVersions(offset);
   focusHistoryHeading("panel-resumes-heading");
 }
@@ -433,11 +468,26 @@ function renderResumeCards() {
   if (!container) return;
   container.textContent = "";
 
+  const failed = resumeLoadFailedOffset !== null;
+  if (failed) {
+    const alert = document.createElement("div");
+    alert.className = "resume-load-error";
+    alert.setAttribute("role", "alert");
+    const message = document.createElement("p");
+    message.className = "hint";
+    message.textContent = "We couldn’t load this page of resumes. Your list is unchanged. Please try again.";
+    alert.append(message, visualButton("Try again", "btn-secondary", retryResumeLoad));
+    container.appendChild(alert);
+  }
+
   if (allResumeVersions.length === 0) {
-    const p = document.createElement("p");
-    p.className = "hint";
-    p.textContent = "No resumes built yet.";
-    container.appendChild(p);
+    // while a load has failed, the list is not known to be empty, so do not say so
+    if (!failed) {
+      const p = document.createElement("p");
+      p.className = "hint";
+      p.textContent = "No resumes built yet.";
+      container.appendChild(p);
+    }
     return;
   }
 
