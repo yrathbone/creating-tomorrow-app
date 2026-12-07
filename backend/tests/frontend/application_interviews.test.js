@@ -195,3 +195,40 @@ test("the date and time inputs and the add button meet the 44px tap height", () 
   assert.match(css, /\.application-interview-form input \{ min-height: 44px; \}/);
   assert.match(css, /\.application-interview-form button \{ min-height: 44px; \}/);
 });
+
+// Founder direction CT-DECISION-2026-12-05-PRIVACY-01: a minimisation hint under every "Who with" box.
+function fakeElement(tag) {
+  return {
+    tag, children: [], attrs: {}, className: "", id: "", textContent: "", value: "",
+    appendChild(c) { this.children.push(c); return c; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    querySelector(sel) { return this.children.find((c) => c.tag === sel.replace(/\[.*$/, "")) || null; },
+  };
+}
+
+test("the Who with box carries a hint that the screen reader reads with it", () => {
+  const sb = load();
+  sb.document.createElement = fakeElement;
+  const field = sb.interviewField("Who with", "text", "interview-who", "", "Optional. A first name or job title is enough.");
+  const input = field.children.find((c) => c.tag === "input");
+  const hint = field.children.find((c) => c.tag === "span");
+  assert.strictEqual(hint.textContent, "Optional. A first name or job title is enough.");
+  assert.strictEqual(input.attrs["aria-describedby"], hint.id);
+  const second = sb.interviewField("Who with", "text", "interview-who", "", "Optional. A first name or job title is enough.");
+  assert.notStrictEqual(second.children.find((c) => c.tag === "span").id, hint.id, "each hint id is unique on the page");
+});
+
+test("fields without a hint stay exactly as they were", () => {
+  const sb = load();
+  sb.document.createElement = fakeElement;
+  const field = sb.interviewField("Notes", "text", "interview-notes", "");
+  assert.strictEqual(field.children.length, 1);
+  assert.strictEqual(field.children[0].attrs["aria-describedby"], undefined);
+});
+
+test("all three Who with boxes (add, inline round, change time) pass the hint, and the hint text is the agreed one", () => {
+  assert.match(source, /const WHO_WITH_HINT = "Optional. A first name or job title is enough.";/);
+  const calls = source.match(/interviewField\("Who with"[^)]*\)/g) || [];
+  assert.strictEqual(calls.length, 3);
+  for (const c of calls) assert.match(c, /WHO_WITH_HINT\)$/);
+});
