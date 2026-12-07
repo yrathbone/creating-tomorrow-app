@@ -53,6 +53,15 @@ test("the existing feedback card and deletion sentence are still there", () => {
   assert.match(html, /You can delete your data and account yourself at any time, from Your Data on your dashboard/);
 });
 
+test("account-deletion instructions use the approved live-database wording, not 'permanently erases'", () => {
+  const privacy = read("privacy.html");
+  const panel = read("career", "login.html");
+  assert.ok(!/permanently erases/i.test(privacy), "Privacy does not say 'permanently erases'");
+  assert.ok(!/permanently erases/i.test(panel), "the delete panel does not say 'permanently erases'");
+  assert.match(privacy, /then removes from our live database your saved Career Profile/);
+  assert.match(panel, /This removes these from our live database, and then your sign-in account:/);
+});
+
 test("Privacy and the consent screen use one deletion description and make no backup claim without evidence", () => {
   const privacy = read("privacy.html");
   const consentText = consent();
