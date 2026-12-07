@@ -130,7 +130,8 @@ def claude_ready_applied_at(assignment, labels):
     """Verify the claude-ready label history and return the time it was last applied, or None if no events.
 
     Evidence shape: assignment["label_events"] = [{"id", "label", "action": "applied"|"removed", "created_at"}].
-    Events for other labels are ignored. Raises Ambiguous when an event is malformed, has no usable time or id,
+    Events for other labels are ignored. Identical copies of one event id collapse; copies that disagree on action
+    or time are ambiguous. Raises Ambiguous when an event is malformed, has no usable time or id,
     shares a timestamp with another claude-ready event, or disagrees with the current label list.
     The label's history is never inferred from the label list alone.
     """
@@ -140,7 +141,7 @@ def claude_ready_applied_at(assignment, labels):
     if not isinstance(events, list):
         raise Ambiguous("label events are not a list")
     parsed = []
-    seen_ids = set()
+    seen_events = {}  # event id -> (action, time); a repeated id must carry the same action and time
     for event in events:
         if not isinstance(event, dict):
             raise Ambiguous("label event is not an object")
@@ -152,10 +153,14 @@ def claude_ready_applied_at(assignment, labels):
         event_id = event.get("id")
         if isinstance(event_id, bool) or not isinstance(event_id, (int, str)):
             raise Ambiguous("claude-ready event has no usable id")
-        if event_id in seen_ids:
-            continue  # duplicate delivery of the same event
-        seen_ids.add(event_id)
-        parsed.append((parse_time(event.get("created_at")), action))
+        when = parse_time(event.get("created_at"))
+        if event_id in seen_events:
+            if seen_events[event_id] != (action, when):
+                # Copies of one event that disagree on action or time cannot be ordered; array order must not decide.
+                raise Ambiguous("two copies of one claude-ready event disagree on action or time")
+            continue  # identical duplicate delivery of the same event
+        seen_events[event_id] = (action, when)
+        parsed.append((when, action))
     parsed.sort(key=lambda entry: entry[0])
     for earlier, later in zip(parsed, parsed[1:]):
         if earlier[0] == later[0]:
@@ -277,6 +282,10 @@ def classify(assignment):
         raise Ambiguous("labels are missing or malformed")
     labels = set(raw_labels)
     pr = assignment.get("pr")
+    # Validate the linked PR's shape before any state is read. A malformed value is row-level ambiguity, so it can
+    # never raise AttributeError or hide neighboring rows (active_view and build_plan catch only Ambiguous).
+    if pr is not None and not isinstance(pr, dict):
+        raise Ambiguous("linked PR value is not an object")
     # Verified label history, or None when the evidence carries no label events. Malformed events raise Ambiguous here.
     applied_at = claude_ready_applied_at(assignment, labels)
     label_present = CLAIM_LABEL in labels
@@ -289,9 +298,20 @@ def classify(assignment):
         if applied_at == marker_time:
             raise Ambiguous("claude-ready application and the terminal marker share a timestamp")
         if applied_at > marker_time:
-            return "TRIGGERED", "claude-ready re-applied after the last terminal marker; new dispatch pending pickup"
-        # Applied before the terminal marker: the label belongs to the run that marker closed, so it hides nothing.
-        label_present = False
+            # A newer dispatch must also be ordered against the linked PR's own end, as in the marker-free path below.
+            # Otherwise a PR that ended at the same instant (or after the dispatch) is not checked.
+            if pr is not None and pr_state(pr) in TERMINAL_PR_STATES:
+                terminal_time = pr_terminal_time(pr)
+                if applied_at == terminal_time:
+                    raise Ambiguous("claude-ready application and the linked PR's end share a timestamp")
+                if applied_at > terminal_time:
+                    return "TRIGGERED", "claude-ready re-applied after the last terminal marker and the linked PR ended; new dispatch pending pickup"
+                # Applied before the PR ended: stale label on finished work. Falls through to the COMPLETED branch below.
+            else:
+                return "TRIGGERED", "claude-ready re-applied after the last terminal marker; new dispatch pending pickup"
+        else:
+            # Applied before the terminal marker: the label belongs to the run that marker closed, so it hides nothing.
+            label_present = False
     if last == "STARTED":
         return "WORKING", "latest trusted marker is STARTED with no later terminal marker"
     if last == "BLOCKED":

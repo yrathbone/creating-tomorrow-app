@@ -897,5 +897,81 @@ class ExitRowIsolationTests(unittest.TestCase):
         self.assertNotIn("Approved", view)
 
 
+class Codex353FindingTests(unittest.TestCase):
+    """Regressions for the three Codex P2 findings on stacked PR #353 (assignment #354)."""
+
+    # Finding 1: a dispatch applied after a terminal marker must be ordered against the linked PR's own end.
+    def test_dispatch_tied_with_pr_merge_time_after_completed_is_ambiguous(self):
+        for linked in (merged_pr(merged_at=T2), closed_pr(closed_at=T2)):
+            with self.subTest(state=linked["state"]):
+                a = with_events(assignment(401, [comment(1, FOUNDER, T1, COMPLETED)],
+                                           labels=["claude-ready"], linked=linked),
+                                [ready_event(1, "applied", T2)])
+                with self.assertRaises(sync.Ambiguous):
+                    sync.classify(a)
+
+    def test_dispatch_applied_after_pr_end_following_completed_is_still_triggered(self):
+        a = with_events(assignment(402, [comment(1, FOUNDER, T1, COMPLETED)],
+                                   labels=["claude-ready"], linked=merged_pr(merged_at=T2)),
+                        [ready_event(1, "applied", T3)])
+        self.assertEqual(sync.classify(a)[0], "TRIGGERED")
+
+    def test_stale_label_applied_before_pr_end_following_completed_does_not_dispatch(self):
+        a = with_events(assignment(403, [comment(1, FOUNDER, T1, COMPLETED)],
+                                   labels=["claude-ready"], linked=merged_pr(merged_at=T2)),
+                        [ready_event(1, "applied", "2026-12-06T10:30:00Z")])
+        self.assertEqual(sync.classify(a)[0], "ENGINEERING COMPLETE")
+
+    def test_open_pr_dispatch_after_completed_is_unchanged_triggered(self):
+        a = with_events(assignment(404, [comment(1, FOUNDER, T1, COMPLETED)],
+                                   labels=["claude-ready"], linked=pr(HEAD, state="open")),
+                        [ready_event(1, "applied", T2)])
+        self.assertEqual(sync.classify(a)[0], "TRIGGERED")
+
+    # Finding 2: only identical copies of one label event collapse; conflicting copies are ambiguous.
+    def test_conflicting_copies_of_one_event_id_are_ambiguous_in_either_order(self):
+        after = ready_event(1, "applied", T3)
+        before = ready_event(1, "applied", T0)
+        removed = ready_event(1, "removed", T3)
+        for events in ([after, before], [before, after], [after, removed], [removed, after]):
+            with self.subTest(events=[(e["action"], e["created_at"]) for e in events]):
+                a = with_events(assignment(405, [comment(1, FOUNDER, T1, COMPLETED)], labels=["claude-ready"]),
+                                events)
+                with self.assertRaises(sync.Ambiguous):
+                    sync.classify(a)
+
+    def test_identical_copies_with_equivalent_timestamp_spellings_still_collapse(self):
+        a = with_events(assignment(406, labels=["claude-ready"]),
+                        [ready_event(1, "applied", "2026-12-06T09:00:00Z"),
+                         ready_event(1, "applied", "2026-12-06T09:00:00+00:00")])
+        self.assertEqual(sync.classify(a)[0], "TRIGGERED")
+
+    # Finding 3: a malformed linked-PR value is row-level unknown and never hides neighboring rows.
+    def test_malformed_linked_pr_shape_is_ambiguous_for_marker_free_and_completed_rows(self):
+        for bad in ([], "open", 7, ["open"], True):
+            with self.subTest(pr=bad):
+                with self.assertRaises(sync.Ambiguous):
+                    sync.classify(assignment(407, linked=bad))
+                with self.assertRaises(sync.Ambiguous):
+                    sync.classify(assignment(408, [comment(1, FOUNDER, T1, COMPLETED)], linked=bad))
+
+    def test_malformed_pr_on_marker_free_row_does_not_hide_neighboring_rows(self):
+        bad = assignment(409, linked=[])
+        good_queued = assignment(410)
+        good_triggered = assignment(411, labels=["claude-ready"])
+        good_working = assignment(412, [comment(1, FOUNDER, T1, STARTED)])
+        snap = snapshot([bad, good_queued, good_triggered, good_working],
+                        items={str(n): item(f"PVTI_{n}") for n in (409, 410, 411, 412)})
+        view = {r["issue"]: (r["stage"], r["bucket"]) for r in sync.active_view(snap)}
+        self.assertEqual(view[409], (None, "unknown"))
+        self.assertEqual(view[410], ("QUEUED", "queued"))
+        self.assertEqual(view[411], ("TRIGGERED", "in-flight"))
+        self.assertEqual(view[412], ("WORKING", "in-flight"))
+        plan = {p["issue"]: p for p in sync.build_plan(snap)["plan"]}
+        self.assertEqual(plan[409]["action"], "skip")
+        self.assertIn("ambiguous evidence", plan[409]["reason"])
+        self.assertEqual([plan[n]["stage"] for n in (410, 411, 412)], ["QUEUED", "TRIGGERED", "WORKING"])
+
+
 if __name__ == "__main__":
     unittest.main()
