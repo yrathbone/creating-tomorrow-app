@@ -11,13 +11,15 @@ from unittest import mock
 from sqlalchemy.orm import Query
 
 from career.opportunities import UNSUPPORTED_ADDRESS
-from models import Application, CareerProfile, Opportunity, ResumeVersion
+from models import Application, CareerProfile, Opportunity, OpportunityDocument, ResumeVersion
 from tests import test_opportunities as base
 
 GOOD = base.GOOD_URL
 from career.routes import RECORDED_REFERENCE_LOCKED as LOCK_409
 VERSION_409 = "A job application recorded from a saved job uses this resume version"
 APPROVAL_409 = "cannot change. The application keeps the resume it was recorded with."
+APPROVED_409 = ("This resume is approved for a saved job, so it can’t be deleted yet. "
+                "Its approval can’t be removed from here yet, so this resume stays saved.")
 
 
 class LockSpy:
@@ -174,6 +176,81 @@ class CloseoutTests(unittest.TestCase):
             opp2 = self.create(job_url="https://jobs.example-employer.com/postings/lock").json()
             self.client.put(f"/api/career/opportunities/{opp2['id']}/approval", json={"approved_resume_version_id": self.my_resume_id})
             self.client.post(f"/api/career/opportunities/{opp2['id']}/record-application", json={})
+        self.assertIn("Opportunity", spy.locks)
+        self.assertIn("ResumeVersion", spy.locks)
+
+    # ----------------------------------------------------------------- D: resume delete guard for approved links (CT-RESUME-DELETE-GUARD-01)
+    def test_D01_resume_approved_for_a_saved_job_cannot_be_deleted_and_nothing_changes(self):
+        made = self.create(job_url=GOOD).json()
+        ap = self.client.put(f"/api/career/opportunities/{made['id']}/approval", json={"approved_resume_version_id": self.my_resume_id})
+        self.assertEqual(ap.status_code, 200, ap.text)
+        db = self._db()
+        before_opp = db.get(Opportunity, made["id"])
+        before_hash, before_data = before_opp.approved_resume_hash, dict(db.get(ResumeVersion, self.my_resume_id).resume_data)
+        before_doc = db.query(OpportunityDocument).filter_by(opportunity_id=made["id"]).one()
+        before_docx, before_snapshot = before_doc.docx, dict(before_doc.resume_snapshot)
+        db.close()
+        r = self.client.delete(f"/api/career/resume-versions/{self.my_resume_id}")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["detail"], APPROVED_409)
+        # the refusal must not send the member to an action the frontend does not offer (Codex P2 on #305)
+        self.assertNotIn("Remove", r.json()["detail"])
+        self.assertNotIn("résumé", r.json()["detail"])
+        db = self._db()
+        self.assertIsNotNone(db.get(ResumeVersion, self.my_resume_id))
+        self.assertEqual(dict(db.get(ResumeVersion, self.my_resume_id).resume_data), before_data)
+        self.assertEqual(db.get(Opportunity, made["id"]).approved_resume_version_id, self.my_resume_id)
+        self.assertEqual(db.get(Opportunity, made["id"]).approved_resume_hash, before_hash)
+        doc = db.query(OpportunityDocument).filter_by(opportunity_id=made["id"]).one()
+        self.assertEqual(doc.docx, before_docx)                       # the approved snapshot is kept byte for byte
+        self.assertEqual(dict(doc.resume_snapshot), before_snapshot)
+        self.assertEqual(doc.resume_version_id, self.my_resume_id)
+        db.close()
+
+    def test_D02_approved_document_link_alone_blocks_delete(self):
+        made = self.create(job_url=GOOD).json()
+        self.client.put(f"/api/career/opportunities/{made['id']}/approval", json={"approved_resume_version_id": self.my_resume_id})
+        db = self._db()
+        db.get(Opportunity, made["id"]).approved_resume_version_id = None   # only the approved document still points at the version
+        db.commit()
+        db.close()
+        r = self.client.delete(f"/api/career/resume-versions/{self.my_resume_id}")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["detail"], APPROVED_409)
+        db = self._db()
+        self.assertIsNotNone(db.get(ResumeVersion, self.my_resume_id))
+        self.assertIsNotNone(db.query(OpportunityDocument).filter_by(opportunity_id=made["id"]).one_or_none())
+        db.close()
+
+    def test_D03_after_the_approval_is_removed_the_resume_can_be_deleted(self):
+        made = self.create(job_url=GOOD).json()
+        self.client.put(f"/api/career/opportunities/{made['id']}/approval", json={"approved_resume_version_id": self.my_resume_id})
+        self.assertEqual(self.client.delete(f"/api/career/resume-versions/{self.my_resume_id}").status_code, 409)
+        cleared = self.client.put(f"/api/career/opportunities/{made['id']}/approval", json={"approved_resume_version_id": None})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertEqual(self.client.delete(f"/api/career/resume-versions/{self.my_resume_id}").status_code, 200)
+        db = self._db()
+        self.assertIsNone(db.get(ResumeVersion, self.my_resume_id))
+        self.assertIsNone(db.get(Opportunity, made["id"]).approved_resume_version_id)
+        db.close()
+
+    def test_D04_another_member_cannot_delete_my_approved_resume(self):
+        made = self.create(job_url=GOOD).json()
+        self.client.put(f"/api/career/opportunities/{made['id']}/approval", json={"approved_resume_version_id": self.my_resume_id})
+        self.current_id = self.other_id
+        r = self.client.delete(f"/api/career/resume-versions/{self.my_resume_id}")
+        self.assertEqual(r.status_code, 404, r.text)
+        self.current_id = self.me_id
+        db = self._db()
+        self.assertIsNotNone(db.get(ResumeVersion, self.my_resume_id))
+        self.assertEqual(db.get(Opportunity, made["id"]).approved_resume_version_id, self.my_resume_id)
+        db.close()
+
+    def test_D05_approval_locks_the_resume_version_like_delete_does(self):
+        made = self.create(job_url=GOOD).json()
+        with LockSpy() as spy:
+            r = self.client.put(f"/api/career/opportunities/{made['id']}/approval", json={"approved_resume_version_id": self.my_resume_id})
+        self.assertEqual(r.status_code, 200, r.text)
         self.assertIn("Opportunity", spy.locks)
         self.assertIn("ResumeVersion", spy.locks)
 
