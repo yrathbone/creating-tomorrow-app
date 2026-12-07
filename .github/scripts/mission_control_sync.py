@@ -190,7 +190,8 @@ def classify(assignment):
         if pr is None:
             return "ENGINEERING COMPLETE", "completed; no linked PR needs independent review"
         state = pr.get("state")
-        if state not in PR_STATES:
+        # Type-check before set membership: an unhashable value (list, dict) would raise TypeError, not Ambiguous.
+        if not isinstance(state, str) or state not in PR_STATES:
             raise Ambiguous("linked PR state is missing or unknown")
         if state in TERMINAL_PR_STATES:
             return "ENGINEERING COMPLETE", f"linked PR is {state}; assignment leaves the active queue; Codex evidence not consulted"
@@ -202,14 +203,33 @@ def classify(assignment):
     return "QUEUED", "scoped issue exists; not triggered"
 
 
+def project_membership(snapshot, number):
+    """Return (problem, item). Shared by build_plan and active_view so both apply the same Project checks.
+
+    problem is None only when the assignment has a Project item in the expected repository.
+    """
+    items = (snapshot.get("project") or {}).get("items") or {}
+    item = items.get(str(number))
+    if item is None:
+        return "no project item for this issue", None
+    if item.get("repo") != EXPECTED_REPO:
+        return "project item belongs to another repo", None
+    return None, item
+
+
 def active_view(snapshot):
     """Read-only proposal of a Project view: one row per assignment, bucketed from the same classifier.
 
-    Ambiguous evidence is bucketed as "unknown" (never guessed into a stage). Nothing here is written anywhere.
+    Assignments that are not Project items in the expected repository are "excluded" and can never be active
+    Project work. Ambiguous evidence is bucketed as "unknown" (never guessed into a stage). Nothing here is written.
     """
     rows = []
     for assignment in snapshot.get("assignments", []):
         number = assignment["number"]
+        problem, _ = project_membership(snapshot, number)
+        if problem is not None:
+            rows.append({"issue": number, "stage": None, "bucket": "excluded", "reason": problem})
+            continue
         try:
             stage, reason = classify(assignment)
         except Ambiguous as exc:
@@ -245,17 +265,12 @@ def build_plan(snapshot):
             raise SystemExit(f"refusing: duplicated Agent Stage option {name!r} (fail closed)")
         options[name] = option_id
         folded.add(name.casefold())
-    items = project.get("items") or {}
-
     plan = []
     for assignment in snapshot.get("assignments", []):
         number = assignment["number"]
-        item = items.get(str(number))
-        if item is None:
-            plan.append({"issue": number, "action": "skip", "reason": "no project item for this issue"})
-            continue
-        if item.get("repo") != EXPECTED_REPO:
-            plan.append({"issue": number, "action": "skip", "reason": "project item belongs to another repo"})
+        problem, item = project_membership(snapshot, number)
+        if problem is not None:
+            plan.append({"issue": number, "action": "skip", "reason": problem})
             continue
         try:
             stage, reason = classify(assignment)

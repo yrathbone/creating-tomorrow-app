@@ -470,6 +470,7 @@ class LifecycleFixtureTests(unittest.TestCase):
         self.assertNotIn("founder_decision", json.dumps(plan))
 
     def test_active_view_buckets_representative_rows_and_fails_closed(self):
+        members = {str(n): item(f"PVTI_{n}") for n in range(21, 28)}
         rows = sync.active_view(snapshot([
             assignment(21),
             assignment(22, labels=["claude-ready"]),
@@ -479,7 +480,7 @@ class LifecycleFixtureTests(unittest.TestCase):
                        linked=pr(HEAD, state="open")),
             assignment(26, [comment(1, FOUNDER, self.T1, COMPLETED)], linked=pr(HEAD, state="merged")),
             assignment(27, [comment(1, FOUNDER, self.T1, COMPLETED)], labels=["claude-ready"]),
-        ]))
+        ], items=members))
         by_issue = {r["issue"]: (r["stage"], r["bucket"]) for r in rows}
         self.assertEqual(by_issue, {
             21: ("QUEUED", "queued"),
@@ -490,6 +491,54 @@ class LifecycleFixtureTests(unittest.TestCase):
             26: ("ENGINEERING COMPLETE", "done"),
             27: (None, "unknown"),
         })
+
+    def test_active_view_excludes_assignment_with_no_project_item(self):
+        # Same evidence that would be active (WORKING) must not appear as Project work without a Project item.
+        a = assignment(41, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"])
+        rows = sync.active_view(snapshot([a], items={}))
+        self.assertEqual(rows[0]["bucket"], "excluded")
+        self.assertIsNone(rows[0]["stage"])
+        self.assertIn("no project item", rows[0]["reason"])
+
+    def test_active_view_excludes_assignment_whose_project_item_is_another_repo(self):
+        a = assignment(42, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"])
+        rows = sync.active_view(snapshot([a], items={"42": item("PVTI_42", repo="other/repo")}))
+        self.assertEqual(rows[0]["bucket"], "excluded")
+        self.assertIn("another repo", rows[0]["reason"])
+
+    def test_active_view_and_plan_agree_on_which_assignments_are_excluded(self):
+        # Issue 51 has no Project item; issue 52 is in another repo; issue 53 is a valid member.
+        snap = snapshot([
+            assignment(51, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"]),
+            assignment(52, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"]),
+            assignment(53, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"]),
+        ], items={"52": item("PVTI_52", repo="other/repo"), "53": item("PVTI_53")})
+        view = {r["issue"]: r["bucket"] for r in sync.active_view(snap)}
+        plan = {p["issue"]: p["action"] for p in sync.build_plan(snap)["plan"]}
+        self.assertEqual(view, {51: "excluded", 52: "excluded", 53: "in-flight"})
+        self.assertEqual(plan, {51: "skip", 52: "skip", 53: "update"})
+
+    def test_unhashable_pr_state_is_row_level_ambiguity_not_a_crash(self):
+        # Malformed PR state values (list, dict) must not raise TypeError from set membership.
+        for bad_state in (["open"], {"state": "open"}, None, 7):
+            with self.subTest(state=bad_state):
+                a = assignment(61, [comment(1, FOUNDER, self.T1, COMPLETED)],
+                               linked={"number": 300, "head_sha": HEAD, "state": bad_state, "comments": []})
+                with self.assertRaises(sync.Ambiguous):
+                    sync.classify(a)
+
+    def test_malformed_pr_state_does_not_hide_later_valid_rows_in_view_or_plan(self):
+        bad = assignment(62, [comment(1, FOUNDER, self.T1, COMPLETED)],
+                         linked={"number": 300, "head_sha": HEAD, "state": ["open"], "comments": []})
+        good = assignment(63, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"])
+        snap = snapshot([bad, good], items={"62": item("PVTI_62"), "63": item("PVTI_63")})
+        view = {r["issue"]: (r["stage"], r["bucket"]) for r in sync.active_view(snap)}
+        self.assertEqual(view[62], (None, "unknown"))
+        self.assertEqual(view[63], ("WORKING", "in-flight"))
+        plan = {p["issue"]: p for p in sync.build_plan(snap)["plan"]}
+        self.assertEqual(plan[62]["action"], "skip")
+        self.assertIn("ambiguous evidence", plan[62]["reason"])
+        self.assertEqual((plan[63]["action"], plan[63]["stage"]), ("update", "WORKING"))
 
     def test_active_view_and_plan_never_write_or_read_other_fields(self):
         snap = snapshot([assignment(31, labels=["claude-ready"])], items={"31": item("PVTI_31")})
