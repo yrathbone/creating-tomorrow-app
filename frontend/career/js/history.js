@@ -359,6 +359,19 @@ async function downloadResumeVersion(entry, name, template, role) {
   }
 }
 
+// A refused resume delete is written on that resume's card (no pop-up), and the card stays on screen.
+function showResumeCardError(card, text) {
+  if (!card) return;
+  let line = card.querySelector(".resume-delete-error");
+  if (!line) {
+    line = document.createElement("p");
+    line.className = "error resume-delete-error";
+    line.setAttribute("role", "alert");
+    card.appendChild(line);
+  }
+  line.textContent = text;
+}
+
 function renderResumeCards() {
   const container = document.getElementById("resume-version-list");
   if (!container) return;
@@ -422,8 +435,21 @@ function renderResumeCards() {
       actions: [
         visualButton("Download again", "btn-secondary vcard-btn", () => downloadResumeVersion(entry, (entry.resume_data || {}).name, layout.value, info.role)),
         makeDefault,
-        visualButton("Delete", "entry-remove-btn", async () => {
-          await authedFetch("/api/career/resume-versions/" + entry.id, { method: "DELETE" });
+        visualButton("Delete", "entry-remove-btn", async (event) => {
+          const card = event.currentTarget.closest(".vcard");
+          const refuse = (text) => showResumeCardError(card, text);
+          try {
+            const res = await authedFetch("/api/career/resume-versions/" + entry.id, { method: "DELETE" });
+            if (!res.ok) {
+              // the server refused (for example an approved or recorded resume): keep the card and say why, on the card itself
+              const body = await res.json().catch(() => ({}));
+              refuse(formatErrorDetail(body.detail, "Couldn’t delete that resume. Please try again."));
+              return;
+            }
+          } catch (err) {
+            refuse("Couldn’t delete that resume. Please try again.");
+            return;
+          }
           await loadResumeVersions();
           focusHistoryHeading("panel-resumes-heading");
         }),

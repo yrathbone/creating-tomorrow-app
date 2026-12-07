@@ -455,7 +455,8 @@ async def set_approval(opportunity_id: int, req: ApprovalIn, current_user: User 
             o.approved_resume_version_id, o.approved_resume_hash = None, None
             _drop_approved_documents(db, [o.id])
         else:
-            v = db.query(ResumeVersion).filter_by(id=req.approved_resume_version_id, career_profile_id=profile.id).one_or_none()
+            # locked like delete_resume_version: a version cannot be removed while it is being approved, nor approved while it is being removed
+            v = db.query(ResumeVersion).filter_by(id=req.approved_resume_version_id, career_profile_id=profile.id).with_for_update().one_or_none()
             if v is None:
                 raise _bad("That résumé no longer exists.")
             o.approved_resume_version_id, o.approved_resume_hash = v.id, _output_fingerprint(db, v)

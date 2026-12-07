@@ -1626,6 +1626,24 @@ def _application_recorded_from_job(db: Session, entry: Application) -> bool:
     return db.query(Opportunity.id).filter(Opportunity.application_id == entry.id).first() is not None
 
 
+APPROVED_VERSION_LOCKED = ("This resume is approved for a saved job, so it can’t be deleted yet. "
+                           "Remove the approval for that job, then delete this resume.")
+
+
+def _version_approved_for_saved_job(db: Session, profile: CareerProfile, resume_version_id: int) -> bool:
+    """True when a saved job's approved résumé, or the approved document kept for it, refers to this version (C-52 F07)."""
+    approved = db.query(Opportunity.id).filter(
+        Opportunity.career_profile_id == profile.id,
+        Opportunity.approved_resume_version_id == resume_version_id,
+    ).first() is not None
+    if approved:
+        return True
+    return db.query(OpportunityDocument.id).filter(
+        OpportunityDocument.career_profile_id == profile.id,
+        OpportunityDocument.resume_version_id == resume_version_id,
+    ).first() is not None
+
+
 @router.delete("/resume-versions/{resume_version_id}")
 async def delete_resume_version(
     resume_version_id: int,
@@ -1633,10 +1651,13 @@ async def delete_resume_version(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    entry = _get_resume_version_or_404(db, profile, resume_version_id, lock=True)
+    entry = _get_resume_version_or_404(db, profile, resume_version_id, lock=True)   # the version row lock also serialises with set_approval
     if _version_used_by_recorded_application(db, profile, resume_version_id):
         db.rollback()
         raise HTTPException(status_code=409, detail=RECORDED_VERSION_LOCKED)
+    if _version_approved_for_saved_job(db, profile, resume_version_id):
+        db.rollback()
+        raise HTTPException(status_code=409, detail=APPROVED_VERSION_LOCKED)
     db.delete(entry)
     db.commit()
     return {"deleted": True}
