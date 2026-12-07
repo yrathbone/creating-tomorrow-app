@@ -1,5 +1,5 @@
 """C-52 closeout regression tests (offline, SQLite, synthetic data). Covers the authorised fixes:
-F01 recorded application résumé reference locked; F02 layout in the approval fingerprint; F03 URL identity and validation.
+F01 recorded application resume reference locked; F02 layout in the approval fingerprint; F03 URL identity and validation.
 
 The harness (database, users, client, feature switch set inside the tests) is borrowed from tests/test_opportunities.py.
 Concurrency behaviour needs PostgreSQL: here it is checked by recording the row locks the code requests (see LockSpy).
@@ -16,10 +16,10 @@ from tests import test_opportunities as base
 
 GOOD = base.GOOD_URL
 from career.routes import RECORDED_REFERENCE_LOCKED as LOCK_409
-VERSION_409 = "A job application recorded from a saved job uses this résumé version"
-APPROVAL_409 = "cannot change. The application keeps the résumé it was recorded with."
+VERSION_409 = "A job application recorded from a saved job uses this resume version"
+APPROVAL_409 = "cannot change. The application keeps the resume it was recorded with."
 APPROVED_409 = ("This resume is approved for a saved job, so it can’t be deleted yet. "
-                "Remove the approval for that job, then delete this resume.")
+                "Its approval can’t be removed from here yet, so this resume stays saved.")
 
 
 class LockSpy:
@@ -193,6 +193,9 @@ class CloseoutTests(unittest.TestCase):
         r = self.client.delete(f"/api/career/resume-versions/{self.my_resume_id}")
         self.assertEqual(r.status_code, 409, r.text)
         self.assertEqual(r.json()["detail"], APPROVED_409)
+        # the refusal must not send the member to an action the frontend does not offer (Codex P2 on #305)
+        self.assertNotIn("Remove", r.json()["detail"])
+        self.assertNotIn("résumé", r.json()["detail"])
         db = self._db()
         self.assertIsNotNone(db.get(ResumeVersion, self.my_resume_id))
         self.assertEqual(dict(db.get(ResumeVersion, self.my_resume_id).resume_data), before_data)

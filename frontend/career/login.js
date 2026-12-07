@@ -959,7 +959,7 @@ function signInProblem(err) {
   if (code === "NotAuthorizedException" && /expired/i.test(message)) {
     return "Your invitation’s temporary password has expired. Email us and we’ll send you a new invitation.";
   }
-  return message || "Login failed.";
+  return message || "We couldn’t sign you in. Please try again.";
 }
 
 loginForm.addEventListener("submit", async (e) => {

@@ -144,7 +144,7 @@ def restructure_resume(resume_text: str) -> dict:
             )
         except anthropic.APIError as e:
             _diagnose("provider_error " + describe_provider_error(e))
-            raise ResumeIngestionError("We couldn't process that resume right now. Please try again.") from e
+            raise ResumeIngestionError("We couldn’t process that resume right now. Please try again.") from e
 
         log_usage("resume_ingestion", response)
         try:
@@ -152,4 +152,4 @@ def restructure_resume(resume_text: str) -> dict:
         except ValueError as e:
             _diagnose(str(e))
 
-    raise ResumeIngestionError("We couldn't process that resume right now. Please try again.")
+    raise ResumeIngestionError("We couldn’t process that resume right now. Please try again.")

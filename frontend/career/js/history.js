@@ -182,7 +182,7 @@ function renderScanFilter() {
 
 // "Did you apply?" on a job comparison that is not in the tracker yet. Pressing it opens a short form: job title, company and date applied,
 // filled from the scan so only a correction is usually needed. Saving adds the job to the application tracker, linked to this comparison
-// and to the résumé built from it. The button closes the form again.
+// and to the resume built from it. The button closes the form again.
 let applyScanOpen = null;
 
 function canOfferApply(entry) {
@@ -240,7 +240,7 @@ function buildApplyForm(entry) {
       error.hidden = false;
       return;
     }
-    // The résumé built from this comparison, when there is one, is linked to the application too.
+    // The resume built from this comparison, when there is one, is linked to the application too.
     const resume = (Array.isArray(allResumeVersions) ? allResumeVersions : []).find((v) => v.scan_history_id === entry.id);
     submit.disabled = true;
     try {

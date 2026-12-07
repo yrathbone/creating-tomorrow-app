@@ -369,7 +369,7 @@ document.getElementById("generate-btn").addEventListener("click", async () => {
     URL.revokeObjectURL(url);
 
     const generateSuccess = document.getElementById("generate-success");
-    generateSuccess.textContent = "Your elevated resume is downloading. Need another version (like switching ATS mode)? Download again above. Otherwise, you're all set.";
+    generateSuccess.textContent = "Your elevated resume is downloading. Need another version (like switching ATS mode)? Download again above. Otherwise, you’re all set.";
     generateSuccess.hidden = false;
     document.getElementById("finish-btn").hidden = false;
   } catch (err) {

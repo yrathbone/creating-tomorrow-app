@@ -423,7 +423,7 @@ def _call_with_retry(label: str, system_prompt: str, user_prompt: str, tool: dic
             )
         except anthropic.APIError as e:
             _diagnose("provider_error " + describe_provider_error(e))
-            raise JobMatchError("We couldn't complete this comparison right now. Please try again.") from e
+            raise JobMatchError("We couldn’t complete this comparison right now. Please try again.") from e
 
         log_usage(label, response)
         try:
@@ -431,7 +431,7 @@ def _call_with_retry(label: str, system_prompt: str, user_prompt: str, tool: dic
         except ValueError as e:
             _diagnose(str(e))
 
-    raise JobMatchError("We couldn't complete this comparison right now. Please try again.")
+    raise JobMatchError("We couldn’t complete this comparison right now. Please try again.")
 
 
 def compare_to_job(profile_text: str, job_description: str) -> dict:

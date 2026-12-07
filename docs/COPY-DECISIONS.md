@@ -16,6 +16,7 @@ These are the rules as they stand on main. Where a rule was agreed in more than 
 | Badges and short phrases | Sentence case, no mid-phrase capitals. "No cost. No barriers." | Review, 3 Nov 2026 |
 | Punctuation | Curly apostrophes (’). One full stop at the end of a sentence, never "?." or "!." | Review, 3 Nov 2026 |
 | Spelling | American style. "resume" with no accent. Oxford comma. | Review, 3 Nov 2026 |
+| Server and script messages | The same rules apply to messages the server or scripts show: curly apostrophes, "resume", no API paths. Checked by backend/tests/test_member_message_copy.py and backend/tests/frontend/copy_pass.test.js. | Proposed 5 Dec 2026, pending review |
 | Dashboard hero | "See Your Value. Build Your Tomorrow." is the approved brand line. Title Case. | 0ebcda9, 3 Nov 2026 |
 
 ## Log
@@ -24,6 +25,7 @@ Newest first. Commit hashes are on main unless marked as pending.
 
 | Date | Change | Where | Source and approval |
 |---|---|---|---|
+| 5 Dec 2026 (pending review) | Copy pass 1, no behavior change: "resume" without accents in saved-job and application messages; curly apostrophes in about 35 server messages and 2 download messages; Oxford comma in 9 lists and the file-type hint "(.docx, .pdf, or .txt)"; em dash for 2 spaced hyphens on Spotlight; "Login failed." became "We couldn’t sign you in. Please try again."; the no-profile message no longer shows an API path; "interview prep" error became "interview questions". Privacy and Terms pages not touched. | Server messages, dashboard, Spotlight, Learn, Accessibility, About | Review branch claude/project-thread-ujm12m, release-readiness pivot (ops PR #26 comment 7441564442). Not approved or merged. |
 | 30 Nov 2026 | Hero copy and buttons changed to "Free career tools that help you create resumes…", "Start Free Tools", "Learn Career Skills", "Free to use". | Homepage hero | PR #215 (74efd3e), from the task set 2 PDF |
 | 30 Nov 2026 | Hero copy reverted to "Career tools to build your tomorrow.", "Career Tools", "Learn", "No cost. No barriers.", and the lock line. | Homepage hero | PR #216 (e0b9c87), founder's request. Founder chose to keep the homepage subline in sentence case. |
 | 30 Nov 2026 | Dashboard "My User ID" card added. Name, email and user ID shown. | Dashboard, bottom | PR #214 (89c72b6), from the task set 2 PDF. Not copy-reviewed; check the card wording. |

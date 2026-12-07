@@ -46,7 +46,7 @@ DEFAULT_MAX_CONCURRENT_AI = 8
 DEFAULT_MAX_JSON_BYTES = 2 * 1024 * 1024            # 2 MB: JSON bodies here are small
 DEFAULT_MAX_UPLOAD_BYTES = 60 * 1024 * 1024         # 60 MB: the largest legitimate form (screenshots + PDF + resume)
 
-RATE_MESSAGE = "You've used the free tools a lot in a short time. Please wait a few minutes and try again."
+RATE_MESSAGE = "You’ve used the free tools a lot in a short time. Please wait a few minutes and try again."
 BUSY_MESSAGE = "Our tools are busy right now. Please try again in a minute."
 TOO_LARGE_MESSAGE = "That upload is too large."
 

@@ -114,7 +114,7 @@ def extract_text(filename: str, content: bytes) -> str:
         # needing a broader except clause repeated at each of the 6 call
         # sites across main.py.
         raise ValueError(
-            f"Could not read that .{suffix} file - it may be corrupted, empty, or not a valid .{suffix} file."
+            f"Could not read that .{suffix} file. It may be corrupted, empty, or not a valid .{suffix} file."
         ) from e
 
     # Some PDF generators embed dashes/curly quotes as UTF-8 bytes run through
@@ -136,7 +136,7 @@ def _worker_env() -> dict:
 
 def _friendly_unreadable(filename: str) -> ValueError:
     suffix = filename.rsplit(".", 1)[-1].lower() if "." in filename else "file"
-    return ValueError(f"Could not read that .{suffix} file - it may be corrupted, empty, or not a valid .{suffix} file.")
+    return ValueError(f"Could not read that .{suffix} file. It may be corrupted, empty, or not a valid .{suffix} file.")
 
 
 def _get_slots() -> asyncio.Semaphore:

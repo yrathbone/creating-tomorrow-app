@@ -1,4 +1,4 @@
-"""My Opportunities (C-52 MVP-0): job links the member saves, compared with their own profile, with a résumé approved for that job
+"""My Opportunities (C-52 MVP-0): job links the member saves, compared with their own profile, with a resume approved for that job
 and an application recorded in the existing tracker.
 
 Specification: C-52 revision 2 (MVP0-SPEC-REV2_2026-11-09). Implementation note: docs/C52-IMPLEMENTATION-NOTE.md.
@@ -62,7 +62,7 @@ MAX_PAY = 10_000_000
 # the posting, so removing them could merge two distinct jobs (C-52 correction F03).
 TRACKING = re.compile(r"^(utm_.*|fbclid|gclid|trk.*|trackingid)$", re.IGNORECASE)
 UNSUPPORTED_ADDRESS = "This web address isn’t supported yet. Please enter a standard HTTPS job link."
-# Bumped by hand whenever backend/resume_builder.py changes how a résumé is drawn. The approval fingerprint includes it, so a
+# Bumped by hand whenever backend/resume_builder.py changes how a resume is drawn. The approval fingerprint includes it, so a
 # renderer change cannot leave an old approval reading "current". Not automatic: maintainers must bump it with such a change.
 RENDER_FINGERPRINT = "resume-builder-2026-11-11"
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -112,11 +112,11 @@ def normalize_job_url(raw: object) -> tuple[str, str]:
         raise _bad(UNSUPPORTED_ADDRESS)
     # A trailing dot ("localhost.", "127.0.0.1.") or an empty label is refused outright, never silently trimmed.
     if host.endswith(".") or ".." in host or host.startswith("."):
-        raise _bad("That address is not a public website. Paste the employer's or site's public link.")
+        raise _bad("That address is not a public website. Paste the employer’s or site’s public link.")
     # A last label that is decimal, octal or hex (0x7f, 0X1, 0177) makes the whole host an IPv4 address in some other
     # notation, which browsers normalise (0x7f.0x0.0x0.0x1 is 127.0.0.1). Refuse those hosts.
     if "." not in host or host == "localhost" or host.endswith(BLOCKED_SUFFIXES) or _is_ip(host.strip("[]")) or NUMERIC_LABEL.match(host.rsplit(".", 1)[-1]):
-        raise _bad("That address is not a public website. Paste the employer's or site's public link.")
+        raise _bad("That address is not a public website. Paste the employer’s or site’s public link.")
     if port not in (None, 443):
         raise _bad("Only standard secure (https) links can be saved.")
     path = parts.path or "/"
@@ -301,7 +301,7 @@ def _to_dict(db: Session, o: Opportunity) -> dict:
         "created_at": o.created_at.isoformat() if o.created_at else None,
         "updated_at": o.updated_at.isoformat() if o.updated_at else None,
         "safety_notice": ("Creating Tomorrow does not endorse employers or guarantee the authenticity of listings. "
-                          "Verify opportunities through the employer's official website before sharing sensitive information. "
+                          "Verify opportunities through the employer’s official website before sharing sensitive information. "
                           "Never pay to apply for a job or receive a job offer."),
     }
 
@@ -336,7 +336,7 @@ def _apply_fields(db: Session, profile: CareerProfile, o: Opportunity, req: Oppo
     if req.follow_up_on is not None and not _real_date(req.follow_up_on):
         raise _bad("Enter the follow-up date as a valid date.")
     o.last_verified_on, o.follow_up_on = req.last_verified_on, req.follow_up_on
-    # The résumé approval is NOT set here. It changes only through PUT /opportunities/{id}/approval, so a details edit (with or
+    # The resume approval is NOT set here. It changes only through PUT /opportunities/{id}/approval, so a details edit (with or
     # without the approval field) can never clear or replace an approval, and cannot be refused because of one.
     # state: only saved or dismissed can be set here
     if req.state is not None:
@@ -414,7 +414,7 @@ def _freeze_approved_document(db: Session, profile: CareerProfile, o: Opportunit
     try:
         docx = build_resume_bytes(v.resume_data or {}, ats_mode=False, template=layout)
     except Exception:
-        raise _bad("The résumé could not be prepared for approval. Please try again, or build the résumé again.")
+        raise _bad("The resume could not be prepared for approval. Please try again, or build the resume again.")
     db.query(OpportunityDocument).filter_by(opportunity_id=o.id).delete(synchronize_session=False)
     db.add(OpportunityDocument(
         opportunity_id=o.id, career_profile_id=profile.id, resume_version_id=v.id,
@@ -435,7 +435,7 @@ class ApprovalIn(BaseModel):
 
 @router.put("/opportunities/{opportunity_id}/approval")
 async def set_approval(opportunity_id: int, req: ApprovalIn, current_user: User = Depends(get_current_user), db: Session = Depends(get_db_session)):
-    """Changes only the approved résumé version of one saved link. Every other field is left exactly as stored, so a
+    """Changes only the approved resume version of one saved link. Every other field is left exactly as stored, so a
     client holding an old copy of the link cannot overwrite newer details. Refused once an application is recorded."""
     profile = get_career_profile_or_404(db, current_user)
     try:
@@ -450,7 +450,7 @@ async def set_approval(opportunity_id: int, req: ApprovalIn, current_user: User 
                 return _to_dict(db, o)
             # same version, but the approval is stale (content or layout changed): approving again refreshes it
         if _application_still_linked(db, profile, o):
-            raise HTTPException(status_code=409, detail="An application is already recorded for this job, so its résumé approval cannot change. The application keeps the résumé it was recorded with.")
+            raise HTTPException(status_code=409, detail="An application is already recorded for this job, so its resume approval cannot change. The application keeps the resume it was recorded with.")
         if req.approved_resume_version_id is None:
             o.approved_resume_version_id, o.approved_resume_hash = None, None
             _drop_approved_documents(db, [o.id])
@@ -458,7 +458,7 @@ async def set_approval(opportunity_id: int, req: ApprovalIn, current_user: User 
             # locked like delete_resume_version: a version cannot be removed while it is being approved, nor approved while it is being removed
             v = db.query(ResumeVersion).filter_by(id=req.approved_resume_version_id, career_profile_id=profile.id).with_for_update().one_or_none()
             if v is None:
-                raise _bad("That résumé no longer exists.")
+                raise _bad("That resume no longer exists.")
             o.approved_resume_version_id, o.approved_resume_hash = v.id, _output_fingerprint(db, v)
             _freeze_approved_document(db, profile, o, v)
         db.commit()
@@ -506,20 +506,20 @@ async def record_application(opportunity_id: int, req: RecordIn, current_user: U
             raise _bad("Enter the date you applied as a valid date.")
         if o.state == "dismissed":
             raise HTTPException(status_code=409, detail="Restore this job before recording an application.")
-        # A résumé must be approved for this job, and the approval must still be current, before an application is recorded.
+        # A resume must be approved for this job, and the approval must still be current, before an application is recorded.
         if o.approved_resume_version_id is None:
-            raise HTTPException(status_code=409, detail="Approve a résumé for this saved job before recording the application.")
+            raise HTTPException(status_code=409, detail="Approve a resume for this saved job before recording the application.")
         # Lock the approved version before reading its fingerprint: an edit, suggestion or deletion on this version waits
         # for this transaction, and cannot change the content between the approval check and the application record.
         db.query(ResumeVersion).filter_by(id=o.approved_resume_version_id).with_for_update().first()
         approval = _approval(db, o)
         if approval["status"] == "version_removed":
-            raise HTTPException(status_code=409, detail="The résumé you approved for this job was removed. Approve a résumé, then record the application.")
+            raise HTTPException(status_code=409, detail="The resume you approved for this job was removed. Approve a resume, then record the application.")
         if approval["status"] != "current":
-            raise HTTPException(status_code=409, detail="The résumé you approved for this job has changed since you approved it. Approve it again, then record the application.")
+            raise HTTPException(status_code=409, detail="The resume you approved for this job has changed since you approved it. Approve it again, then record the application.")
         resume_id = approval["version_id"]
         if db.query(OpportunityDocument.id).filter_by(opportunity_id=o.id).first() is None:
-            raise HTTPException(status_code=409, detail="The approved document for this job is not saved. Approve the résumé again, then record the application.")
+            raise HTTPException(status_code=409, detail="The approved document for this job is not saved. Approve the resume again, then record the application.")
         fields = _validated_application_fields(db, profile, ApplicationIn(
             job_title=o.title, company=o.employer, applied_on=req.applied_on, status="applied", resume_version_id=resume_id))
         app = Application(career_profile_id=profile.id, **fields)

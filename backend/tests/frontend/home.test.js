@@ -271,7 +271,7 @@ test("accessibility: every tool card has a full spoken name, and the two popup b
 });
 
 test("Home, Learn, and the articles share the four guide images in order", () => {
-  const files = ["guide-ats-code.webp", "guide-resume-photo.jpg", "guide-linkedin-profile.webp", "guide-interview-photo.jpg"];
+  const files = ["guide-ats-code.webp", "guide-resume-photo.webp", "guide-linkedin-profile.webp", "guide-interview-photo.webp"];
   for (const page of [html, read("learn.html")]) {
     const used = [...page.matchAll(/<img src="img\/home\/(guide-[\w-]+\.(?:png|webp|jpg))" alt=""/g)].map((m) => m[1]);
     assert.deepStrictEqual(used, files);
@@ -286,7 +286,7 @@ test("the five tool cards carry their own drawings (page being started, match me
   const used = [...html.matchAll(/<img src="img\/home\/((?:career-)?tool-[a-z]+(?:-result|-3d)?)\.(?:svg|webp|png)" alt="" width="\d+" height="\d+" \/>/g)].map((m) => m[1]);
   assert.deepStrictEqual(used, files, "each tool card shows its own drawing, in order, with empty alt text (decorative)");
   for (const f of files) {
-    const ext = /-(result|3d)$/.test(f) ? "png" : "webp";
+    const ext = /-result$/.test(f) ? "png" : "webp";
     assert.ok(fs.existsSync(path.join(FRONTEND, "img", "home", `${f}.${ext}`)), `${f}.${ext} exists`);
   }
   assert.ok(!/class="h7-img[^"]*" aria-hidden="true"><\/span>/.test(html), "no empty placeholder box is left on the homepage");

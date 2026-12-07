@@ -22,7 +22,7 @@ MAX_TOKEN_LENGTH = 2048          # Cloudflare's documented maximum
 VERIFY_TIMEOUT_SECONDS = 5
 DEFAULT_HOSTNAMES = "creatingtomorrow.net,www.creatingtomorrow.net"
 
-FAILED_MESSAGE = ("We couldn't confirm that you're a person. Please reload the page and try again. "
+FAILED_MESSAGE = ("We couldn’t confirm that you’re a person. Please reload the page and try again. "
                   "If you use a privacy or ad blocker, please allow challenges.cloudflare.com for this site.")
 UNAVAILABLE_MESSAGE = "The check that keeps bots out is not answering right now. Please try again in a minute."
 
