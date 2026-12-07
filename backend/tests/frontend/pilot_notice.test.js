@@ -59,7 +59,8 @@ test("account-deletion instructions use the approved live-database wording, not 
   assert.ok(!/permanently erases/i.test(privacy), "Privacy does not say 'permanently erases'");
   assert.ok(!/permanently erases/i.test(panel), "the delete panel does not say 'permanently erases'");
   assert.match(privacy, /then removes from our live database your saved Career Profile/);
-  assert.match(panel, /This removes these from our live database, and then your sign-in account:/);
+  assert.match(panel, /We remove the following from our live database, then delete your sign-in account\./);
+  assert.ok(!/This removes these from our live database/.test(panel), "the delete panel no longer uses the superseded lead-in");
 });
 
 test("Privacy and the consent screen use one deletion description and make no backup claim without evidence", () => {
