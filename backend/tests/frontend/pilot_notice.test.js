@@ -21,7 +21,8 @@ test("the consent screen has a pilot notice with the age line, the read-every-li
   assert.match(notice, /tell us through the Contact page/);
   assert.match(notice, /sent to our AI provider \(Anthropic\)/);
   assert.match(notice, /ID numbers, bank details, or other people’s private information/);
-  assert.match(notice, /Our hosting provider does not keep backup copies of your information\./);
+  assert.match(notice, /remove your saved information from our live database straight away, and then your sign-in account\./);
+  assert.ok(!/backup/i.test(notice), "the consent notice makes no backup claim without verified evidence");
 });
 
 test("the notice is above the consent button, so it is read before the person agrees", () => {
@@ -39,7 +40,8 @@ test("Privacy and Terms carry the same adults-only rule and the deletion/backup 
   const terms = read("terms.html");
   assert.match(privacy, /you must be 18 or older to create one/);
   assert.match(privacy, /<strong>If you delete your account\.<\/strong>/);
-  assert.match(privacy, /Our hosting provider does not keep backup copies of your information\./);
+  assert.match(privacy, /removed from our live database straight away, and then we remove your sign-in account/);
+  assert.ok(!/does not keep backup copies/.test(privacy), "no contradictory no-backup claim");
   assert.match(terms, /optional and is for people 18 or older/);
   assert.match(privacy, /Last updated November 11, 2026/);
   assert.match(terms, /Last updated November 4, 2026/);
@@ -49,4 +51,25 @@ test("the existing feedback card and deletion sentence are still there", () => {
   const html = read("career", "login.html");
   assert.ok(!html.includes('id="feedback-card"'), "the feedback card is gone");
   assert.match(html, /You can delete your data and account yourself at any time, from Your Data on your dashboard/);
+});
+
+test("account-deletion instructions use the approved live-database wording, not 'permanently erases'", () => {
+  const privacy = read("privacy.html");
+  const panel = read("career", "login.html");
+  assert.ok(!/permanently erases/i.test(privacy), "Privacy does not say 'permanently erases'");
+  assert.ok(!/permanently erases/i.test(panel), "the delete panel does not say 'permanently erases'");
+  assert.match(privacy, /then removes from our live database your saved Career Profile/);
+  assert.match(panel, /We remove the following from our live database, then delete your sign-in account\./);
+  assert.ok(!/This removes these from our live database/.test(panel), "the delete panel no longer uses the superseded lead-in");
+});
+
+test("Privacy and the consent screen use one deletion description and make no backup claim without evidence", () => {
+  const privacy = read("privacy.html");
+  const consentText = consent();
+  for (const text of [privacy, consentText]) {
+    assert.ok(!/(backups?|backup copies)[^.<]*(days?|months?|years?|weeks?)/i.test(text), "no backup retention period");
+    assert.ok(!/(copies|information)[^.<]*\bbackups? (of|kept|keeps?|held)/i.test(text), "no claim about backups held by the provider");
+  }
+  assert.match(privacy, /Copies you have downloaded or shared yourself are not removed by deleting your account\./);
+  assert.match(privacy, /and their interviews, and drafts/);
 });
