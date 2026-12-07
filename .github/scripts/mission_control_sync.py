@@ -358,13 +358,21 @@ def project_membership(snapshot, number):
     """Return (problem, item). Shared by build_plan and active_view so both apply the same Project checks.
 
     problem is None only when the assignment has a Project item in the expected repository.
+    A malformed items container or item record raises Ambiguous, so the caller marks only that row unknown or
+    skipped (fail closed) and keeps reporting its valid neighbors.
     """
     items = (snapshot.get("project") or {}).get("items") or {}
+    if not isinstance(items, dict):
+        raise Ambiguous("malformed Project items container")
     item = items.get(str(number))
     if item is None:
         return "no project item for this issue", None
+    if not isinstance(item, dict):
+        raise Ambiguous("malformed Project item record")
     if item.get("repo") != EXPECTED_REPO:
         return "project item belongs to another repo", None
+    if not isinstance(item.get("item_id"), str) or not item["item_id"]:
+        raise Ambiguous("Project item has no usable item_id")
     return None, item
 
 
@@ -377,7 +385,11 @@ def active_view(snapshot):
     rows = []
     for assignment in snapshot.get("assignments", []):
         number = assignment["number"]
-        problem, _ = project_membership(snapshot, number)
+        try:
+            problem, _ = project_membership(snapshot, number)
+        except Ambiguous as exc:
+            rows.append({"issue": number, "stage": None, "bucket": "unknown", "reason": f"ambiguous evidence: {exc}"})
+            continue
         if problem is not None:
             rows.append({"issue": number, "stage": None, "bucket": "excluded", "reason": problem})
             continue
@@ -441,7 +453,11 @@ def build_plan(snapshot):
     plan = []
     for assignment in snapshot.get("assignments", []):
         number = assignment["number"]
-        problem, item = project_membership(snapshot, number)
+        try:
+            problem, item = project_membership(snapshot, number)
+        except Ambiguous as exc:
+            plan.append({"issue": number, "action": "skip", "reason": f"ambiguous evidence: {exc}"})
+            continue
         if problem is not None:
             plan.append({"issue": number, "action": "skip", "reason": problem})
             continue

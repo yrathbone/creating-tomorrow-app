@@ -567,6 +567,30 @@ class MalformedEvidenceRowTests(unittest.TestCase):
         self.assertEqual(view[good["number"]]["bucket"], "in-flight")
         self.assertEqual((plan[good["number"]]["action"], plan[good["number"]]["stage"]), ("update", "WORKING"))
 
+    def test_malformed_project_item_records_are_isolated_per_row(self):
+        # A list, string, or item with no usable item_id must mark only its own row, never abort the report.
+        for bad_record in (["PVTI_bad"], "PVTI_bad", {"item_id": "", "repo": REPO, "agent_stage": None},
+                           {"repo": REPO, "agent_stage": None}):
+            with self.subTest(record=bad_record):
+                bad = assignment(81, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"])
+                good = assignment(82, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"])
+                snap = snapshot([bad, good], items={"81": bad_record, "82": item("PVTI_good", stage="Queued")})
+                view = {r["issue"]: r for r in sync.active_view(snap)}
+                plan = {p["issue"]: p for p in sync.build_plan(snap)["plan"]}
+                self.assertEqual(view[81]["bucket"], "unknown")
+                self.assertEqual(plan[81]["action"], "skip")
+                self.assertIn("ambiguous evidence", plan[81]["reason"])
+                self.assertEqual(view[82]["bucket"], "in-flight")
+                self.assertEqual((plan[82]["action"], plan[82]["stage"]), ("update", "WORKING"))
+                self.assertEqual(sync.build_plan(snap)["writes_performed"], 0)
+
+    def test_malformed_project_items_container_skips_rows_without_crashing(self):
+        snap = snapshot([assignment(83, labels=["claude-ready"])], items=["PVTI_83"])
+        view = sync.active_view(snap)
+        plan = sync.build_plan(snap)["plan"]
+        self.assertEqual((view[0]["issue"], view[0]["bucket"]), (83, "unknown"))
+        self.assertEqual((plan[0]["issue"], plan[0]["action"]), (83, "skip"))
+
     def test_malformed_labels_are_row_level_ambiguity_for_both_entry_points(self):
         for bad_labels in ([{"name": "claude-ready"}], [["claude-ready"]], [None], "claude-ready", None):
             with self.subTest(labels=bad_labels):
