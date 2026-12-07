@@ -159,9 +159,9 @@ class ConfigAndHealthTests(unittest.TestCase):
 
     def test_the_health_page_says_on_or_off_and_shows_no_key(self):
         with mock.patch.object(main, "check_ai_key", lambda: "ok"):
-            with mock.patch.dict(os.environ, KEYS):
+            with mock.patch.dict(os.environ, {**KEYS, "CT_HEALTH_DETAIL": "1"}):
                 on = self.client.get("/api/health")
-            with mock.patch.dict(os.environ, {"TURNSTILE_SITE_KEY": "", "TURNSTILE_SECRET_KEY": ""}):
+            with mock.patch.dict(os.environ, {"TURNSTILE_SITE_KEY": "", "TURNSTILE_SECRET_KEY": "", "CT_HEALTH_DETAIL": "1"}):
                 off = self.client.get("/api/health")
         self.assertEqual(on.json()["bot_check"], "on")
         self.assertEqual(off.json()["bot_check"], "off")
