@@ -103,7 +103,7 @@ const SAFE_EXPR = [
 // First-party static data written unescaped today (article catalog and video list in the repository). Not user, AI or uploaded text. Listed explicitly
 // so that any NEW unescaped interpolation fails this test; remove an entry here when its sink is fixed (N-01 follow-up).
 const FIRST_PARTY_ALLOWLIST = {
-  "article.html": [/^meta\.video_youtube_id$/, /^meta\.title$/, /^err\.message$/],
+  "article.html": [/^meta\.video_youtube_id$/, /^meta\.title$/],
   "videos.html": [/^v\.title$/, /^v\.summary$/, /^v\.youtube_id$/, /^v\.duration$/],
 };
 
@@ -184,4 +184,13 @@ test("markdown renderer: a link cannot carry a javascript: URL or break out of i
   assert.ok(!/href="javascript:/i.test(html), html);
   const html2 = render(`[x](https://a.example" onmouseover="alert(1))`);
   assert.ok(!/ onmouseover=/i.test(html2), html2);
+});
+
+// article.html's load-failure path shows err.message, which the scanner cannot prove static. It must be written as text.
+test("article.html load-failure path writes err.message with textContent, not innerHTML", () => {
+  const text = read("article.html");
+  const m = text.match(/\.catch\(\(err\) => \{([\s\S]*?)\n\s*\}\);/);
+  assert.ok(m, "article.html catch block not found");
+  assert.match(m[1], /textContent\s*=\s*`Couldn’t load this article\. \$\{err\.message\}`/);
+  assert.doesNotMatch(m[1], /innerHTML|insertAdjacentHTML|outerHTML/);
 });
