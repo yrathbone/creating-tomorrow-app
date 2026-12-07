@@ -540,7 +540,10 @@
           bodyEl.innerHTML = renderMarkdown(md);
         })
         .catch((err) => {
-          bodyEl.innerHTML = `<p>Couldn’t load this article. ${err.message}</p>`;
+          // Text, not HTML: err.message is not guaranteed to be first-party static text.
+          const msg = document.createElement("p");
+          msg.textContent = `Couldn’t load this article. ${err.message}`;
+          bodyEl.replaceChildren(msg);
         });
     }
   </script>
