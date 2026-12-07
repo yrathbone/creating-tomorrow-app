@@ -58,8 +58,8 @@ def codex_receipt(cid, sha, when, body=None):
     return comment(cid, CODEX, when, text)
 
 
-def pr(head, *comments):
-    return {"number": 300, "head_sha": head, "comments": list(comments)}
+def pr(head, *comments, state="open"):
+    return {"number": 300, "head_sha": head, "state": state, "comments": list(comments)}
 
 
 def assignment(number, comments=(), labels=(), linked=None):
@@ -398,6 +398,108 @@ class CliTests(unittest.TestCase):
         report = json.loads(buffer.getvalue())
         self.assertEqual(report["mode"], "dry-run")
         self.assertEqual(report["writes_performed"], 0)
+
+
+class LifecycleFixtureTests(unittest.TestCase):
+    """Representative assignment rows: queued, triggered, working, blocked, completed, re-triggered. Synthetic only."""
+
+    T1, T2, T3, T4 = "2026-12-06T10:00:00Z", "2026-12-06T11:00:00Z", "2026-12-06T12:00:00Z", "2026-12-06T13:00:00Z"
+
+    def test_queued_row_has_no_label_and_no_markers(self):
+        self.assertEqual(sync.classify(assignment(1))[0], "QUEUED")
+
+    def test_triggered_row_has_label_but_no_pickup_marker(self):
+        self.assertEqual(sync.classify(assignment(2, labels=["claude-ready"]))[0], "TRIGGERED")
+
+    def test_working_row_has_label_and_trusted_started(self):
+        a = assignment(3, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"])
+        self.assertEqual(sync.classify(a)[0], "WORKING")
+
+    def test_blocked_row_is_blocked_after_started(self):
+        a = assignment(4, [comment(1, FOUNDER, self.T1, STARTED), comment(2, FOUNDER, self.T2, BLOCKED)])
+        self.assertEqual(sync.classify(a)[0], "BLOCKED")
+
+    def test_completed_row_with_open_pr_and_no_receipt_is_awaiting_codex(self):
+        a = assignment(5, [comment(1, FOUNDER, self.T1, STARTED), comment(2, FOUNDER, self.T2, COMPLETED)],
+                       linked=pr(HEAD, state="open"))
+        self.assertEqual(sync.classify(a)[0], "AWAITING CODEX")
+
+    def test_merged_pr_exits_queue_even_with_completed_marker_and_no_receipt(self):
+        a = assignment(6, [comment(1, FOUNDER, self.T1, COMPLETED)], linked=pr(HEAD, state="merged"))
+        stage, reason = sync.classify(a)
+        self.assertEqual(stage, "ENGINEERING COMPLETE")
+        self.assertIn("linked PR is merged", reason)
+
+    def test_merged_pr_exits_queue_even_with_obsolete_clean_receipt_for_old_head(self):
+        a = assignment(7, [comment(1, FOUNDER, self.T1, COMPLETED)],
+                       linked=pr(HEAD, codex_receipt(10, OLD, self.T2), state="merged"))
+        self.assertEqual(sync.classify(a)[0], "ENGINEERING COMPLETE")
+
+    def test_closed_unmerged_pr_leaves_queue_and_is_not_awaiting_codex(self):
+        a = assignment(8, [comment(1, FOUNDER, self.T1, COMPLETED)], linked=pr(HEAD, state="closed"))
+        self.assertEqual(sync.classify(a)[0], "ENGINEERING COMPLETE")
+
+    def test_missing_pr_state_on_completed_row_fails_closed(self):
+        linked = {"number": 300, "head_sha": HEAD, "comments": []}
+        a = assignment(9, [comment(1, FOUNDER, self.T1, COMPLETED)], linked=linked)
+        with self.assertRaises(sync.Ambiguous):
+            sync.classify(a)
+
+    def test_retriggered_after_completion_with_started_is_working_again(self):
+        a = assignment(10, [comment(1, FOUNDER, self.T1, STARTED),
+                            comment(2, FOUNDER, self.T2, COMPLETED),
+                            comment(3, FOUNDER, self.T3, STARTED)], labels=["claude-ready"])
+        self.assertEqual(sync.classify(a)[0], "WORKING")
+
+    def test_label_reapplied_after_completion_without_new_pickup_fails_closed(self):
+        a = assignment(11, [comment(1, FOUNDER, self.T1, COMPLETED)], labels=["claude-ready"])
+        with self.assertRaises(sync.Ambiguous):
+            sync.classify(a)
+
+    def test_label_still_present_after_block_fails_closed(self):
+        a = assignment(12, [comment(1, FOUNDER, self.T1, BLOCKED)], labels=["claude-ready"])
+        with self.assertRaises(sync.Ambiguous):
+            sync.classify(a)
+
+    def test_founder_decision_approved_is_not_a_dispatch(self):
+        # An approval recorded in the Project's Founder Decision field starts nothing: no label, no marker.
+        snap = snapshot([assignment(13)], items={"13": item("PVTI_13")})
+        snap["assignments"][0]["founder_decision"] = "Approved"
+        plan = sync.build_plan(snap)["plan"]
+        self.assertEqual(plan[0]["stage"], "QUEUED")
+        self.assertNotIn("founder_decision", json.dumps(plan))
+
+    def test_active_view_buckets_representative_rows_and_fails_closed(self):
+        rows = sync.active_view(snapshot([
+            assignment(21),
+            assignment(22, labels=["claude-ready"]),
+            assignment(23, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"]),
+            assignment(24, [comment(1, FOUNDER, self.T1, STARTED), comment(2, FOUNDER, self.T2, BLOCKED)]),
+            assignment(25, [comment(1, FOUNDER, self.T1, STARTED), comment(2, FOUNDER, self.T2, COMPLETED)],
+                       linked=pr(HEAD, state="open")),
+            assignment(26, [comment(1, FOUNDER, self.T1, COMPLETED)], linked=pr(HEAD, state="merged")),
+            assignment(27, [comment(1, FOUNDER, self.T1, COMPLETED)], labels=["claude-ready"]),
+        ]))
+        by_issue = {r["issue"]: (r["stage"], r["bucket"]) for r in rows}
+        self.assertEqual(by_issue, {
+            21: ("QUEUED", "queued"),
+            22: ("TRIGGERED", "in-flight"),
+            23: ("WORKING", "in-flight"),
+            24: ("BLOCKED", "needs-action"),
+            25: ("AWAITING CODEX", "needs-action"),
+            26: ("ENGINEERING COMPLETE", "done"),
+            27: (None, "unknown"),
+        })
+
+    def test_active_view_and_plan_never_write_or_read_other_fields(self):
+        snap = snapshot([assignment(31, labels=["claude-ready"])], items={"31": item("PVTI_31")})
+        snap["assignments"][0]["founder_decision"] = "Approved"
+        view = json.dumps(sync.active_view(snap))
+        plan = sync.build_plan(snap)
+        self.assertEqual(plan["writes_performed"], 0)
+        self.assertEqual({p["action"] for p in plan["plan"]}, {"update"})
+        self.assertEqual({p["field"] for p in plan["plan"]}, {"Agent Stage"})
+        self.assertNotIn("Approved", view)
 
 
 if __name__ == "__main__":

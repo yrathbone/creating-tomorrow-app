@@ -39,6 +39,20 @@ STAGES = (
     "BLOCKED",
 )
 CLAIM_LABEL = "claude-ready"
+# A linked PR's own state is evidence about the PR, not about the assignment. Merged or closed PRs leave the
+# active queue even when an older COMPLETED marker or an obsolete Codex receipt would otherwise show AWAITING CODEX.
+PR_STATES = frozenset({"open", "merged", "closed"})
+TERMINAL_PR_STATES = frozenset({"merged", "closed"})
+# Read-only view buckets for a proposed Project filter. Nothing here writes to the Project.
+VIEW_BUCKETS = {
+    "TRIGGERED": "in-flight",
+    "WORKING": "in-flight",
+    "BLOCKED": "needs-action",
+    "AWAITING CODEX": "needs-action",
+    "QUEUED": "queued",
+    "ENGINEERING COMPLETE": "done",
+    "REVIEW COMPLETE": "done",
+}
 # Exact display labels of the Founder Mission Control Project (https://github.com/users/yrathbone/projects/2).
 # Matching is case-sensitive; the internal enum above is never written to the Project directly.
 DISPLAY_LABELS = {
@@ -164,6 +178,10 @@ def classify(assignment):
     labels = set(assignment.get("labels", []))
     pr = assignment.get("pr")
 
+    if last in ("COMPLETED", "BLOCKED") and CLAIM_LABEL in labels:
+        # The label has no event time in the evidence, so a re-trigger cannot be told apart from a stale label.
+        # Fail closed rather than show a terminal stage or TRIGGERED for work that may have been re-dispatched.
+        raise Ambiguous("claude-ready is present after a terminal marker; label event time is not in the evidence")
     if last == "STARTED":
         return "WORKING", "latest trusted marker is STARTED with no later terminal marker"
     if last == "BLOCKED":
@@ -171,12 +189,34 @@ def classify(assignment):
     if last == "COMPLETED":
         if pr is None:
             return "ENGINEERING COMPLETE", "completed; no linked PR needs independent review"
+        state = pr.get("state")
+        if state not in PR_STATES:
+            raise Ambiguous("linked PR state is missing or unknown")
+        if state in TERMINAL_PR_STATES:
+            return "ENGINEERING COMPLETE", f"linked PR is {state}; assignment leaves the active queue; Codex evidence not consulted"
         if has_current_codex_receipt(pr):
             return "REVIEW COMPLETE", f"native Codex receipt names current head {pr['head_sha'][:10]}"
         return "AWAITING CODEX", f"completed; no Codex receipt for current head {pr['head_sha'][:10]}"
     if CLAIM_LABEL in labels:
         return "TRIGGERED", "claude-ready applied; no trusted pickup marker yet"
     return "QUEUED", "scoped issue exists; not triggered"
+
+
+def active_view(snapshot):
+    """Read-only proposal of a Project view: one row per assignment, bucketed from the same classifier.
+
+    Ambiguous evidence is bucketed as "unknown" (never guessed into a stage). Nothing here is written anywhere.
+    """
+    rows = []
+    for assignment in snapshot.get("assignments", []):
+        number = assignment["number"]
+        try:
+            stage, reason = classify(assignment)
+        except Ambiguous as exc:
+            rows.append({"issue": number, "stage": None, "bucket": "unknown", "reason": f"ambiguous evidence: {exc}"})
+            continue
+        rows.append({"issue": number, "stage": stage, "bucket": VIEW_BUCKETS[stage], "reason": reason})
+    return rows
 
 
 def build_plan(snapshot):

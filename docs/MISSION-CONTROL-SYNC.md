@@ -39,10 +39,35 @@ Stage mapping:
 | Latest trusted marker is STARTED | WORKING |
 | Latest trusted marker is BLOCKED | BLOCKED |
 | Latest is COMPLETED, no linked PR | ENGINEERING COMPLETE |
-| Latest is COMPLETED, linked PR, no receipt for current head | AWAITING CODEX |
-| Latest is COMPLETED, linked PR, receipt for current head | REVIEW COMPLETE |
+| Latest is COMPLETED, linked PR **merged or closed** | ENGINEERING COMPLETE (leaves the active queue; the reason names the PR state) |
+| Latest is COMPLETED, linked PR open, no receipt for current head | AWAITING CODEX |
+| Latest is COMPLETED, linked PR open, receipt for current head | REVIEW COMPLETE |
+| Latest is COMPLETED or BLOCKED **and** `claude-ready` is still present | ambiguous: skipped, never guessed |
+| Linked PR state missing or not `open`/`merged`/`closed` (when needed) | ambiguous: skipped |
 
 REVIEW COMPLETE means only "a Codex receipt exists for this head". It does not mean release approved.
+
+## Lifecycle rules (dry run, #349)
+
+- **Assignment closure and PR state are different facts.** A merged or closed linked PR ends the PR's review wait. An obsolete `[CLAUDE COMPLETED]` or a receipt for an older head cannot keep a row in AWAITING CODEX once the PR is merged or closed. The plan's reason keeps the PR state visible, so the audit trail is preserved.
+- **A merged PR does not, by itself, end a `[CLAUDE STARTED]` run.** If the latest trusted marker is STARTED, the row stays WORKING with its reason. Only a terminal marker ends a run. This is deliberate, so a planner never invents a completion.
+- **`claude-ready` is a trigger, not pickup.** A label with no trusted marker is TRIGGERED. A `[CLAUDE STARTED]` from the founder account is the only pickup evidence the planner accepts. The label has no event time in the snapshot, so a label that sits next to a terminal marker cannot be told apart from a re-trigger or a stale label. It fails closed until label event times are in the evidence.
+- **Founder Decision "Approved" is a decision, not a dispatch.** It is distinct from both the label and verified pickup. The planner never reads Founder Decision, and an approval alone yields QUEUED. Any dispatch still needs the trigger label and a trusted STARTED.
+- **Issue-only label, Codex pickup gap.** Codex does not leave a pickup marker on an assignment issue. An issue-only label therefore shows TRIGGERED with no independent evidence that anyone started. The planner cannot close that gap, and it says so in the reason.
+
+## Read-only active-view proposal
+
+`active_view()` buckets the same classifier output without writing anything. It is a proposal for a Project filter, not a live view.
+
+| Bucket | Stages |
+|---|---|
+| in-flight | TRIGGERED, WORKING |
+| needs-action | BLOCKED, AWAITING CODEX |
+| queued | QUEUED |
+| done | ENGINEERING COMPLETE, REVIEW COMPLETE |
+| unknown | ambiguous evidence (never guessed into a stage) |
+
+Representative rows, as covered by `LifecycleFixtureTests`: queued (no label), triggered (label only), working (label and STARTED), blocked (STARTED then BLOCKED), completed with an open PR awaiting Codex, completed with a merged PR (done), completed with a lingering label (unknown), and re-triggered (STARTED, COMPLETED, STARTED is working again). Re-triggers need a fresh label event time before a board can show them with confidence.
 
 ## Not verified yet
 
