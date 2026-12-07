@@ -12,9 +12,9 @@ Coverage:
 - barrier-started concurrent rounds for approve/delete and unapprove/delete, asserting invariants on each round;
 - cross-member ownership: member B cannot delete or approve member A's resume or saved link.
 
-Deterministic ordering uses threading.Event hooks around one call in the real code path. The hook runs while the request holds its
-row lock, so the competing request is verified to be blocked on that lock (pg_stat_activity wait_event_type = 'Lock') before the hook
-is released. Barrier rounds are timing-dependent: they assert invariants, not a particular order.
+Deterministic ordering uses threading.Event hooks around one call in the real code path. The hook records its own backend pid and runs while the request
+holds its row lock. Before the hook is released, the competing request's backend is verified to be waiting on a lock
+(pg_stat_activity wait_event_type = 'Lock') whose pg_blocking_pids() includes that paused backend. Barrier rounds are timing-dependent: they assert invariants, not a particular order.
 """
 import os
 import sys
@@ -179,15 +179,24 @@ class PostgresResumeDeleteGuard(unittest.TestCase):
     def _doc_count(self, oid):
         return self._count("select count(*) from opportunity_documents where opportunity_id = :o", o=oid)
 
-    def _wait_for_lock_waiter(self, timeout=WAIT_SECONDS):
-        """Blocks until at least one other backend in this database is waiting on a lock, so the competing request is verified blocked."""
+    def _wait_for_blocked_by(self, blocker_pid, timeout=WAIT_SECONDS):
+        """Blocks until a backend is waiting on a lock held by blocker_pid (the paused request's own connection) and returns that waiter's pid.
+
+        Only a session whose pg_blocking_pids() includes the paused backend qualifies, so other concurrent runs in the same
+        database cannot satisfy this check. Connection-local pids identify the two participating sessions.
+        """
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            n = self._count("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()")
-            if n:
-                return n
+            with self.engine.connect() as c:
+                rows = c.execute(sa.text(
+                    "select pid, pg_blocking_pids(pid) from pg_stat_activity "
+                    "where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()"
+                )).all()
+            for waiter_pid, blockers in rows:
+                if blocker_pid in (blockers or []):
+                    return waiter_pid
             time.sleep(0.05)
-        self.fail("the competing request never blocked on a lock")
+        self.fail("the competing request never blocked on the paused request's lock")
 
     def _start(self, fn):
         box = {}
@@ -203,9 +212,14 @@ class PostgresResumeDeleteGuard(unittest.TestCase):
         return t, box
 
     @staticmethod
-    def _pausing(original, paused, release):
-        """Wraps one real helper so the request pauses while it holds its row lock, before it commits."""
+    def _pausing(original, paused, release, pid_box):
+        """Wraps one real helper so the request pauses while it holds its row lock, before it commits.
+
+        The first argument of every hooked helper is the request's own SQLAlchemy session, so the hook records that
+        session's backend pid (the connection that holds the lock) before pausing.
+        """
         def wrapper(*args, **kwargs):
+            pid_box["pid"] = args[0].execute(sa.text("select pg_backend_pid()")).scalar()
             paused.set()
             if not release.wait(WAIT_SECONDS):
                 raise RuntimeError("test hook was never released")
@@ -252,15 +266,18 @@ class PostgresResumeDeleteGuard(unittest.TestCase):
     def test_approve_then_delete_ordering_forces_delete_to_wait_and_be_refused(self):
         vid = self._new_version(self.a_sub, "Approve-first resume")
         oid = self._new_opportunity()
-        paused, release = threading.Event(), threading.Event()
+        paused, release, paused_pid = threading.Event(), threading.Event(), {}
         original = opportunities_module._freeze_approved_document
-        with mock.patch.object(opportunities_module, "_freeze_approved_document", self._pausing(original, paused, release)):
+        with mock.patch.object(opportunities_module, "_freeze_approved_document", self._pausing(original, paused, release, paused_pid)):
             approve_t, approve_box = self._start(lambda c: c.put(f"/api/career/opportunities/{oid}/approval", headers=self.a, json={"approved_resume_version_id": vid}))
             delete_t = delete_box = None
             try:
                 self.assertTrue(paused.wait(WAIT_SECONDS), "approval never reached its lock hook")
                 delete_t, delete_box = self._start(lambda c: c.delete(f"/api/career/resume-versions/{vid}", headers=self.a))
-                self._wait_for_lock_waiter()
+                # The delete's own backend must be the one blocked by the paused approval's backend.
+                self.assertNotEqual(paused_pid["pid"], None)
+                waiter_pid = self._wait_for_blocked_by(paused_pid["pid"])
+                self.assertNotEqual(waiter_pid, paused_pid["pid"])
                 release.set()
             finally:
                 release.set()
@@ -278,15 +295,18 @@ class PostgresResumeDeleteGuard(unittest.TestCase):
     def test_delete_then_approve_ordering_forces_approve_to_wait_and_find_no_resume(self):
         vid = self._new_version(self.a_sub, "Delete-first resume")
         oid = self._new_opportunity()
-        paused, release = threading.Event(), threading.Event()
+        paused, release, paused_pid = threading.Event(), threading.Event(), {}
         original = routes_module._version_approved_for_saved_job
-        with mock.patch.object(routes_module, "_version_approved_for_saved_job", self._pausing(original, paused, release)):
+        with mock.patch.object(routes_module, "_version_approved_for_saved_job", self._pausing(original, paused, release, paused_pid)):
             delete_t, delete_box = self._start(lambda c: c.delete(f"/api/career/resume-versions/{vid}", headers=self.a))
             approve_t = approve_box = None
             try:
                 self.assertTrue(paused.wait(WAIT_SECONDS), "delete never reached its guard hook")
                 approve_t, approve_box = self._start(lambda c: c.put(f"/api/career/opportunities/{oid}/approval", headers=self.a, json={"approved_resume_version_id": vid}))
-                self._wait_for_lock_waiter()
+                # The approval's backend must be the one blocked by the paused delete's backend.
+                self.assertNotEqual(paused_pid["pid"], None)
+                waiter_pid = self._wait_for_blocked_by(paused_pid["pid"])
+                self.assertNotEqual(waiter_pid, paused_pid["pid"])
                 release.set()
             finally:
                 release.set()
