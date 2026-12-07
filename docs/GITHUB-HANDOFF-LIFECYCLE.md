@@ -33,7 +33,7 @@ Precedent: issue #275 was triggered by a separate label application, and its own
 |---|---|
 | A `[CLAUDE STARTED]` already names this assignment ID, and no terminal comment follows | **Duplicate.** Post no new STARTED comment. At most, add one short note linking the existing one. Stop. |
 | A terminal comment (`COMPLETED` / `BLOCKED`) follows the latest STARTED, and the current body fingerprint equals the one recorded at that pickup | **Closed.** Do not repeat the work. Report that the assignment is closed and link the terminal comment. A re-application of the label does not reopen it. |
-| The current body fingerprint differs from the fingerprint recorded at the latest pickup (changed scope) | **New assignment.** Post a new `[CLAUDE STARTED]` that names the new assignment ID and new scope, and links the previous STARTED and terminal comments. |
+| The current body fingerprint differs from the fingerprint recorded at the latest pickup (changed scope) | **New assignment, only with fresh founder authorization.** First look in the thread for a comment from the founder account (`yrathbone`), posted after the latest body edit, that explicitly approves the revised scope. If it exists, post a new `[CLAUDE STARTED]` that names the new assignment ID, the new scope, and that authorization comment, and links the previous STARTED and terminal comments. If it does not exist, post no STARTED comment, change nothing, and report the assignment as `AWAITING_FOUNDER_APPROVAL` (changed scope). A label event, a body edit, a Data or Codex comment, or approval of the old scope does not count as authorization. |
 | No `[CLAUDE STARTED]` for this assignment ID | **Pickup needed.** Continue to the pickup check below. |
 
 A trigger that produces no `[CLAUDE STARTED]` is `TRIGGERED`, not `PICKED_UP`. Report it as unverified and investigate. Do not re-apply the label repeatedly.
@@ -66,7 +66,7 @@ A label, a webhook delivery, or a scheduled run by itself is not evidence of exe
 
 ## 5. Rules
 
-1. Post `[CLAUDE STARTED]` once per assignment ID, after the pickup check. A new assignment (new ID, or changed scope) gets its own STARTED comment and links the earlier ones.
+1. Post `[CLAUDE STARTED]` once per assignment ID, after the pickup check. A new assignment ID gets its own STARTED comment and links the earlier ones. A changed scope gets one only after fresh founder authorization of the revised scope is recorded in the thread (section 2, changed-scope row). Until then, report `AWAITING_FOUNDER_APPROVAL`.
 2. Post exactly one terminal comment (`COMPLETED`, `BLOCKED`, or `FAILED`) per pickup. If the status changes later, post a new comment and link the earlier one.
 3. Use full commit SHAs. Do not invent run IDs. If the runtime exposes no ID, write "none exposed".
 4. Keep sensitive detail (credentials, personal data, internal hostnames) out of public threads. Put it in the private operations repository and link to it by name only.
@@ -160,8 +160,12 @@ GitHub handoff protocol (Creating Tomorrow):
 - Closed: if a terminal comment follows the latest STARTED and the issue body is unchanged,
   do not repeat the work; link the terminal comment.
 - Changed scope: if the issue body changed since the latest STARTED (scope fingerprint differs),
-  post a new STARTED for the new scope that names the new assignment ID and links the previous
-  STARTED and terminal comments.
+  do not post STARTED yet. Require explicit founder authorization of the revised scope recorded in
+  the thread: a comment from the founder account (yrathbone) posted after the latest body edit that
+  approves it. Only then post a new STARTED for the new scope that names the new assignment ID, the
+  authorization comment, and links the previous STARTED and terminal comments. Without that
+  authorization, post nothing and report AWAITING_FOUNDER_APPROVAL. A label event or body edit
+  alone never authorizes pickup.
 - Claude must post [CLAUDE STARTED] (UTC, scope, branch, scope fingerprint) once per assignment,
   and exactly one terminal comment per pickup, with full commit SHAs, exact test commands and
   results, CI status, and the next authorized action.
