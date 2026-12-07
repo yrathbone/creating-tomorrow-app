@@ -53,6 +53,9 @@ VIEW_BUCKETS = {
     "ENGINEERING COMPLETE": "done",
     "REVIEW COMPLETE": "done",
 }
+# Stages that a verifiably merged linked PR moves out of the active queue into "history" (view only; the stage
+# value is still written as the last outcome). TRIGGERED is deliberately absent: a newer dispatch stays visible.
+MERGED_LEAVES_QUEUE_STAGES = frozenset({"WORKING", "BLOCKED"})
 # Exact display labels of the Founder Mission Control Project (https://github.com/users/yrathbone/projects/2).
 # Matching is case-sensitive; the internal enum above is never written to the Project directly.
 DISPLAY_LABELS = {
@@ -387,8 +390,26 @@ def active_view(snapshot):
             # Finished linked PR with no completion marker: out of the active view, with no stage claimed.
             rows.append({"issue": number, "stage": None, "bucket": "closed", "reason": reason})
             continue
-        rows.append({"issue": number, "stage": stage, "bucket": VIEW_BUCKETS[stage], "reason": reason})
+        bucket, note = VIEW_BUCKETS[stage], ""
+        if stage in MERGED_LEAVES_QUEUE_STAGES and _linked_pr_merged(assignment):
+            # Founder queue rule (#355): merged linked work leaves the active queue, and its last outcome (for
+            # example #345's BLOCKED) stays in history as the stage value. TRIGGERED is never moved here, so a
+            # newer, separately verified dispatch stays visible.
+            bucket = "history"
+            note = "; linked PR merged, so it left the active queue; last outcome kept as history"
+        rows.append({"issue": number, "stage": stage, "bucket": bucket, "reason": reason + note})
     return rows
+
+
+def _linked_pr_merged(assignment):
+    """True only when the linked PR is verifiably merged. Anything unreadable stays visible (fail closed)."""
+    pr = assignment.get("pr")
+    if not isinstance(pr, dict):
+        return False
+    try:
+        return pr_state(pr) == "merged"
+    except Ambiguous:
+        return False
 
 
 def build_plan(snapshot):

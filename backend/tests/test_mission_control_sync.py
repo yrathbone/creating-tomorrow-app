@@ -973,5 +973,57 @@ class Codex353FindingTests(unittest.TestCase):
         self.assertEqual([plan[n]["stage"] for n in (410, 411, 412)], ["QUEUED", "TRIGGERED", "WORKING"])
 
 
+class MergedQueueHistoryTests(unittest.TestCase):
+    """Founder queue rule (#355): merged linked work leaves the active queue; its last outcome stays as history.
+
+    The stage value is still written (the last outcome), so the Project keeps the history. A newer, verified
+    dispatch is never moved out of the queue.
+    """
+
+    def test_blocked_row_with_merged_pr_leaves_queue_and_keeps_blocked_history(self):
+        # Shaped like #345: BLOCKED marker, linked PR merged later, no claude-ready label.
+        a = assignment(345, [comment(1, FOUNDER, T1, BLOCKED)], linked=merged_pr(339, merged_at=T2))
+        snap = snapshot([a], items={"345": item("PVTI_345")})
+        view = sync.active_view(snap)[0]
+        self.assertEqual((view["stage"], view["bucket"]), ("BLOCKED", "history"))
+        self.assertIn("left the active queue", view["reason"])
+        plan = sync.build_plan(snap)["plan"][0]
+        self.assertEqual((plan["action"], plan["stage"], plan["to"]), ("update", "BLOCKED", "Blocked"))
+
+    def test_working_row_with_merged_pr_leaves_queue_but_keeps_stage(self):
+        a = assignment(346, [comment(1, FOUNDER, T1, STARTED)], linked=merged_pr(340, merged_at=T2))
+        view = sync.active_view(snapshot([a], items={"346": item("PVTI_346")}))[0]
+        self.assertEqual((view["stage"], view["bucket"]), ("WORKING", "history"))
+
+    def test_newer_dispatch_after_merge_stays_in_flight(self):
+        # BLOCKED, then the PR merges, then claude-ready is applied again: a new dispatch must stay visible.
+        a = with_events(
+            assignment(347, [comment(1, FOUNDER, T1, BLOCKED)], labels=["claude-ready"], linked=merged_pr(341, merged_at=T2)),
+            [ready_event(1, "applied", T0), ready_event(2, "applied", T3)],
+        )
+        view = sync.active_view(snapshot([a], items={"347": item("PVTI_347")}))[0]
+        self.assertEqual((view["stage"], view["bucket"]), ("TRIGGERED", "in-flight"))
+
+    def test_closed_without_merge_is_not_moved_to_history(self):
+        # Narrow rule: only a verifiably merged PR is in scope of Jo's rule. A PR closed without merge stays visible.
+        a = assignment(348, [comment(1, FOUNDER, T1, BLOCKED)], linked=closed_pr(342))
+        view = sync.active_view(snapshot([a], items={"348": item("PVTI_348")}))[0]
+        self.assertEqual((view["stage"], view["bucket"]), ("BLOCKED", "needs-action"))
+
+    def test_open_pr_keeps_blocked_in_needs_action(self):
+        a = assignment(349, [comment(1, FOUNDER, T1, BLOCKED)], linked=pr(HEAD))
+        view = sync.active_view(snapshot([a], items={"349": item("PVTI_349")}))[0]
+        self.assertEqual((view["stage"], view["bucket"]), ("BLOCKED", "needs-action"))
+
+    def test_unreadable_pr_state_stays_visible_and_does_not_hide_neighbors(self):
+        bad = assignment(350, [comment(1, FOUNDER, T1, BLOCKED)],
+                         linked={"number": 343, "head_sha": HEAD, "state": ["merged"], "merged_at": T2, "comments": []})
+        good = assignment(351, [comment(1, FOUNDER, T1, STARTED)], labels=["claude-ready"])
+        snap = snapshot([bad, good], items={"350": item("PVTI_350"), "351": item("PVTI_351")})
+        view = {r["issue"]: (r["stage"], r["bucket"]) for r in sync.active_view(snap)}
+        self.assertEqual(view[350], ("BLOCKED", "needs-action"))
+        self.assertEqual(view[351], ("WORKING", "in-flight"))
+
+
 if __name__ == "__main__":
     unittest.main()
