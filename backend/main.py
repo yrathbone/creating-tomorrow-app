@@ -81,7 +81,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from extractor import extract_text_async
@@ -337,7 +337,7 @@ class ElevateDiscoverRequest(BaseModel):
     categories: BoundedList = []
     history: BoundedList = []
     force_finish: bool = False
-    round_number: int = 1
+    round_number: int = Field(1, ge=1, le=50)  # Q2: stays inside the database integer; real interviews use a few rounds
 
 
 @app.post("/api/elevate-discover")

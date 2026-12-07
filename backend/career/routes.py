@@ -685,7 +685,7 @@ class ResumeDiscoverRequest(BaseModel):
     categories: BoundedList = []
     history: BoundedList = []
     force_finish: bool = False
-    round_number: int = 1
+    round_number: int = Field(1, ge=1, le=50)  # Q2: stays inside the database integer; real interviews use a few rounds
 
 
 @router.post("/resume-discover", dependencies=AI_ROUTE_GUARDS)
@@ -1109,7 +1109,7 @@ class JobDiscoverRequest(BaseModel):
     categories: BoundedList = []
     history: BoundedList = []
     force_finish: bool = False
-    round_number: int = 1
+    round_number: int = Field(1, ge=1, le=50)  # Q2: stays inside the database integer; real interviews use a few rounds
 
 
 @router.post("/job-discover", dependencies=AI_ROUTE_GUARDS)
