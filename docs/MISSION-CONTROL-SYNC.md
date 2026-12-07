@@ -42,16 +42,24 @@ Stage mapping:
 | Latest is COMPLETED, linked PR **merged or closed** | ENGINEERING COMPLETE (leaves the active queue; the reason names the PR state) |
 | Latest is COMPLETED, linked PR open, no receipt for current head | AWAITING CODEX |
 | Latest is COMPLETED, linked PR open, receipt for current head | REVIEW COMPLETE |
-| Latest is COMPLETED or BLOCKED **and** `claude-ready` is still present | ambiguous: skipped, never guessed |
-| Linked PR state missing or not `open`/`merged`/`closed` (when needed) | ambiguous: skipped |
+| Latest is COMPLETED or BLOCKED, `claude-ready` present, and a verified label application is **after** that marker | TRIGGERED (new dispatch pending pickup) |
+| Latest is COMPLETED or BLOCKED, `claude-ready` present, and the verified application is **before** that marker | the stage the marker gives; the label hides nothing |
+| Latest is COMPLETED or BLOCKED, `claude-ready` present, no verified label history (or order unknown) | ambiguous: skipped, never guessed |
+| No trusted marker, linked PR **merged or closed**, no `claude-ready` (or a verified label applied before the PR ended) | no stage: leaves the active view (bucket `closed`); the plan skips it and writes nothing |
+| No trusted marker, linked PR ended, `claude-ready` applied after the PR ended (verified) | TRIGGERED |
+| No trusted marker, linked PR ended, `claude-ready` present without verified times | ambiguous: skipped |
+| Linked PR state missing, unknown, or contradictory (for example open with a merge time) | ambiguous: skipped |
 
 REVIEW COMPLETE means only "a Codex receipt exists for this head". It does not mean release approved.
+"ENGINEERING COMPLETE" for a merged PR is the existing rule for a row that also has a COMPLETED marker. A merged or closed PR with **no** completion marker is never shown as completed; it gets no stage.
 
 ## Lifecycle rules (dry run, #349)
 
 - **Assignment closure and PR state are different facts.** A merged or closed linked PR ends the PR's review wait. An obsolete `[CLAUDE COMPLETED]` or a receipt for an older head cannot keep a row in AWAITING CODEX once the PR is merged or closed. The plan's reason keeps the PR state visible, so the audit trail is preserved.
 - **A merged PR does not, by itself, end a `[CLAUDE STARTED]` run.** If the latest trusted marker is STARTED, the row stays WORKING with its reason. Only a terminal marker ends a run. This is deliberate, so a planner never invents a completion.
-- **`claude-ready` is a trigger, not pickup.** A label with no trusted marker is TRIGGERED. A `[CLAUDE STARTED]` from the founder account is the only pickup evidence the planner accepts. The label has no event time in the snapshot, so a label that sits next to a terminal marker cannot be told apart from a re-trigger or a stale label. It fails closed until label event times are in the evidence.
+- **`claude-ready` is a trigger, not pickup.** A label with no trusted marker is TRIGGERED. A `[CLAUDE STARTED]` from the founder account is the only pickup evidence the planner accepts. A label that sits next to a terminal marker is decided only by verified `label_events` (see the evidence contract below). Without them it still fails closed.
+- **Merged or closed PR with no marker leaves the active view (#352).** The authoritative PR state, not a missing or stale marker, ends that row. The reason says "merged" or "closed without merge", so the two cases stay distinct. A `claude-ready` applied after the PR ended is a new dispatch and is not overridden.
+- **Open decision, not decided here:** a row whose latest trusted marker is STARTED stays WORKING even when its linked PR is merged, per the rule above. A BLOCKED row also keeps its stage when its PR ends. Whether a merged or closed PR should also end those rows is a founder/Data decision.
 - **Founder Decision "Approved" is a decision, not a dispatch.** It is distinct from both the label and verified pickup. The planner never reads Founder Decision, and an approval alone yields QUEUED. Any dispatch still needs the trigger label and a trusted STARTED.
 - **Issue-only label, Codex pickup gap.** Codex does not leave a pickup marker on an assignment issue. An issue-only label therefore shows TRIGGERED with no independent evidence that anyone started. The planner cannot close that gap, and it says so in the reason.
 
@@ -65,6 +73,29 @@ REVIEW COMPLETE means only "a Codex receipt exists for this head". It does not m
 | needs-action | BLOCKED, AWAITING CODEX |
 | queued | QUEUED |
 | done | ENGINEERING COMPLETE, REVIEW COMPLETE |
+| closed | no stage: merged or closed PR with no trusted completion marker (out of the active view) |
+
+## Evidence contract for a read-only snapshot (#352)
+
+The planner reads only what a snapshot supplies. It never calls GitHub. A snapshot builder, which is a separate step and not in this change, must collect the fields below with **read-only** access. No new credential, permission, or workflow is part of this contract.
+
+| Field | Source (read-only REST) | Verified here |
+|---|---|---|
+| `comments[].created_at`, `comments[].id`, `comments[].author`, `comments[].body` | `GET repos/{repo}/issues/{n}/comments` | Yes: `created_at` is returned on issue #352's comments, server-set and not the body text. |
+| `labels` (current names) | `GET repos/{repo}/issues/{n}` | Yes (names only). |
+| `label_events[]` = `{id, label, action, created_at}` | `GET repos/{repo}/issues/{n}/events`, filtered to `labeled` (`applied`) and `unlabeled` (`removed`) | Yes: `labeled` events with `id`, `created_at`, and label name returned for issue #296 with existing read access. Paginate (`per_page=100`, `page=N`) and collect every page before classifying. |
+| `pr.state`, `pr.merged_at`, `pr.closed_at` | `GET repos/{repo}/pulls/{n}` | Yes: PR #344 returns `state: "closed"` with `merged_at` set. **GitHub never returns `state: "merged"`**, so "merged" is derived from `merged_at`. |
+| `pr.head_sha`, `pr.comments` | `GET` on the PR and its comments | As in the Codex section above. |
+
+Rules the contract enforces in code:
+
+- **Body-reported times are never used.** Order comes from `created_at` and `label_events[].created_at`. A time printed inside a comment body is ignored.
+- **Order is never invented.** A label event without a time, two claude-ready events at one time, a label event that shares a time with a terminal marker or a PR end, or a label history that disagrees with the current `labels` list: all ambiguous, so the row is skipped or shown as unknown.
+- **A label alone is not evidence of order.** Without `label_events` (or with malformed ones), a label next to a terminal marker stays ambiguous.
+- **Naive timestamps (no `Z` or offset) are ambiguous**, because they cannot be ordered against UTC times.
+- **Link provenance is outside the planner.** The planner trusts the `pr` object it is given. The snapshot builder must link a PR by an authoritative field (for example, the PR's own record), not by reading a number from comment text. The #347 case links to #344 through the issue body; that link is a builder decision to verify, not something this contract proves.
+
+Evidence gaps, not verified here: whether the events feed is complete for issues older than the page limit, and whether any event type is retained for a limited period. A snapshot builder must report a gap rather than assume a full history.
 | unknown | ambiguous evidence (never guessed into a stage) |
 
 Representative rows, as covered by `LifecycleFixtureTests`: queued (no label), triggered (label only), working (label and STARTED), blocked (STARTED then BLOCKED), completed with an open PR awaiting Codex, completed with a merged PR (done), completed with a lingering label (unknown), and re-triggered (STARTED, COMPLETED, STARTED is working again). Re-triggers need a fresh label event time before a board can show them with confidence.

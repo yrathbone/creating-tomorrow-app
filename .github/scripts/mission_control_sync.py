@@ -88,9 +88,83 @@ def parse_time(value):
     if not isinstance(value, str):
         raise Ambiguous("comment timestamp is not a string")
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
         raise Ambiguous(f"unparseable timestamp {value!r}") from exc
+    if parsed.tzinfo is None:
+        # A naive time cannot be ordered against a UTC one; comparing them would raise TypeError, not Ambiguous.
+        raise Ambiguous(f"timestamp {value!r} has no timezone")
+    return parsed
+
+
+def pr_state(pr):
+    """Return "open", "merged" or "closed" from the linked PR's authoritative fields. Anything else is Ambiguous.
+
+    GitHub reports a merged PR as state "closed" with merged_at set, so "merged" is derived from merged_at.
+    A PR that is open but carries a merge time is contradictory and fails closed.
+    """
+    state = pr.get("state")
+    if not isinstance(state, str) or state not in ("open", "merged", "closed"):
+        raise Ambiguous("linked PR state is missing or unknown")
+    merged_at = pr.get("merged_at")
+    if merged_at is not None and (not isinstance(merged_at, str) or not merged_at):
+        raise Ambiguous("linked PR merged_at is malformed")
+    if state == "open":
+        if merged_at is not None:
+            raise Ambiguous("linked PR is open but has a merge time")
+        return "open"
+    if state == "merged" or merged_at:
+        return "merged"
+    return "closed"
+
+
+def pr_terminal_time(pr):
+    """The time a merged or closed PR reached its terminal state, from its own fields. Missing time is Ambiguous."""
+    value = pr.get("merged_at") or pr.get("closed_at")
+    if not value:
+        raise Ambiguous("linked PR has no merge or close time")
+    return parse_time(value)
+
+
+def claude_ready_applied_at(assignment, labels):
+    """Verify the claude-ready label history and return the time it was last applied, or None if no events.
+
+    Evidence shape: assignment["label_events"] = [{"id", "label", "action": "applied"|"removed", "created_at"}].
+    Events for other labels are ignored. Raises Ambiguous when an event is malformed, has no usable time or id,
+    shares a timestamp with another claude-ready event, or disagrees with the current label list.
+    The label's history is never inferred from the label list alone.
+    """
+    events = assignment.get("label_events")
+    if events is None:
+        return None
+    if not isinstance(events, list):
+        raise Ambiguous("label events are not a list")
+    parsed = []
+    seen_ids = set()
+    for event in events:
+        if not isinstance(event, dict):
+            raise Ambiguous("label event is not an object")
+        if event.get("label") != CLAIM_LABEL:
+            continue
+        action = event.get("action")
+        if not isinstance(action, str) or action not in ("applied", "removed"):
+            raise Ambiguous("claude-ready event has an unknown action")
+        event_id = event.get("id")
+        if isinstance(event_id, bool) or not isinstance(event_id, (int, str)):
+            raise Ambiguous("claude-ready event has no usable id")
+        if event_id in seen_ids:
+            continue  # duplicate delivery of the same event
+        seen_ids.add(event_id)
+        parsed.append((parse_time(event.get("created_at")), action))
+    parsed.sort(key=lambda entry: entry[0])
+    for earlier, later in zip(parsed, parsed[1:]):
+        if earlier[0] == later[0]:
+            raise Ambiguous("two claude-ready events share one timestamp; their order is unknown")
+    present = bool(parsed) and parsed[-1][1] == "applied"
+    if present != (CLAIM_LABEL in labels):
+        raise Ambiguous("claude-ready label events disagree with the current labels")
+    applied = [time for time, action in parsed if action == "applied"]
+    return applied[-1] if applied else None
 
 
 def claude_markers(comments):
@@ -203,11 +277,21 @@ def classify(assignment):
         raise Ambiguous("labels are missing or malformed")
     labels = set(raw_labels)
     pr = assignment.get("pr")
+    # Verified label history, or None when the evidence carries no label events. Malformed events raise Ambiguous here.
+    applied_at = claude_ready_applied_at(assignment, labels)
+    label_present = CLAIM_LABEL in labels
 
-    if last in ("COMPLETED", "BLOCKED") and CLAIM_LABEL in labels:
-        # The label has no event time in the evidence, so a re-trigger cannot be told apart from a stale label.
-        # Fail closed rather than show a terminal stage or TRIGGERED for work that may have been re-dispatched.
-        raise Ambiguous("claude-ready is present after a terminal marker; label event time is not in the evidence")
+    if last in ("COMPLETED", "BLOCKED") and label_present:
+        if applied_at is None:
+            # No event time, so a re-trigger cannot be told apart from a stale label. Fail closed.
+            raise Ambiguous("claude-ready is present after a terminal marker; label event time is not in the evidence")
+        marker_time = markers[-1][0]
+        if applied_at == marker_time:
+            raise Ambiguous("claude-ready application and the terminal marker share a timestamp")
+        if applied_at > marker_time:
+            return "TRIGGERED", "claude-ready re-applied after the last terminal marker; new dispatch pending pickup"
+        # Applied before the terminal marker: the label belongs to the run that marker closed, so it hides nothing.
+        label_present = False
     if last == "STARTED":
         return "WORKING", "latest trusted marker is STARTED with no later terminal marker"
     if last == "BLOCKED":
@@ -215,18 +299,36 @@ def classify(assignment):
     if last == "COMPLETED":
         if pr is None:
             return "ENGINEERING COMPLETE", "completed; no linked PR needs independent review"
-        state = pr.get("state")
-        # Type-check before set membership: an unhashable value (list, dict) would raise TypeError, not Ambiguous.
-        if not isinstance(state, str) or state not in PR_STATES:
-            raise Ambiguous("linked PR state is missing or unknown")
-        if state in TERMINAL_PR_STATES:
-            return "ENGINEERING COMPLETE", f"linked PR is {state}; assignment leaves the active queue; Codex evidence not consulted"
+        pr_st = pr_state(pr)
+        if pr_st in TERMINAL_PR_STATES:
+            return "ENGINEERING COMPLETE", f"linked PR is {_pr_phrase(pr_st)}; assignment leaves the active queue; Codex evidence not consulted"
         if has_current_codex_receipt(pr):
             return "REVIEW COMPLETE", f"native Codex receipt names current head {pr['head_sha'][:10]}"
         return "AWAITING CODEX", f"completed; no Codex receipt for current head {pr['head_sha'][:10]}"
-    if CLAIM_LABEL in labels:
+
+    # No trusted marker. The authoritative PR state still decides whether the assignment is in the active queue.
+    pr_st = pr_state(pr) if pr is not None else None
+    if pr_st in TERMINAL_PR_STATES:
+        if label_present:
+            if applied_at is None:
+                raise Ambiguous("claude-ready is present and the linked PR is closed; label event time is not in the evidence")
+            terminal_time = pr_terminal_time(pr)
+            if applied_at == terminal_time:
+                raise Ambiguous("claude-ready application and the linked PR's end share a timestamp")
+            if applied_at > terminal_time:
+                return "TRIGGERED", "claude-ready applied after the linked PR ended; new dispatch pending pickup"
+            # Applied before the PR ended: a stale label on finished work. It does not keep the row active.
+        number = pr.get("number")
+        ref = f"#{number}" if isinstance(number, int) and not isinstance(number, bool) else "(number not given)"
+        # No Agent Stage value: the planner has no honest stage for finished work with no completion marker.
+        return None, f"linked PR {ref} is {_pr_phrase(pr_st)}; no trusted Claude marker; assignment leaves the active queue; no Agent Stage written"
+    if label_present:
         return "TRIGGERED", "claude-ready applied; no trusted pickup marker yet"
     return "QUEUED", "scoped issue exists; not triggered"
+
+
+def _pr_phrase(pr_st):
+    return "merged" if pr_st == "merged" else "closed without merge"
 
 
 def project_membership(snapshot, number):
@@ -260,6 +362,10 @@ def active_view(snapshot):
             stage, reason = classify(assignment)
         except Ambiguous as exc:
             rows.append({"issue": number, "stage": None, "bucket": "unknown", "reason": f"ambiguous evidence: {exc}"})
+            continue
+        if stage is None:
+            # Finished linked PR with no completion marker: out of the active view, with no stage claimed.
+            rows.append({"issue": number, "stage": None, "bucket": "closed", "reason": reason})
             continue
         rows.append({"issue": number, "stage": stage, "bucket": VIEW_BUCKETS[stage], "reason": reason})
     return rows
@@ -302,6 +408,9 @@ def build_plan(snapshot):
             stage, reason = classify(assignment)
         except Ambiguous as exc:
             plan.append({"issue": number, "action": "skip", "reason": f"ambiguous evidence: {exc}"})
+            continue
+        if stage is None:
+            plan.append({"issue": number, "action": "skip", "reason": reason})
             continue
         label = DISPLAY_LABELS[stage]
         if label not in options:
