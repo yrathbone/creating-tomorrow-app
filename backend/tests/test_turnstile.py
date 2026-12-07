@@ -64,6 +64,12 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(self.verify_with({"success": True, "hostname": "someone-elses-site.example"}), (False, "invalid"))
         self.assertEqual(self.verify_with(["not", "a", "dict"]), (False, "invalid"))
 
+    def test_a_success_with_no_hostname_is_refused(self):
+        # Without a hostname the answer does not prove the token came from our pages (regression: #238 / #338).
+        self.assertEqual(self.verify_with({"success": True}), (False, "invalid"))
+        self.assertEqual(self.verify_with({"success": True, "hostname": ""}), (False, "invalid"))
+        self.assertEqual(self.verify_with({"success": True, "hostname": None}), (False, "invalid"))
+
     def test_an_unreachable_cloudflare_never_opens_the_door(self):
         self.assertEqual(self.verify_with(error=OSError("network down")), (False, "unreachable"))
 
