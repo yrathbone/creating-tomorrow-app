@@ -68,7 +68,25 @@ function inlineMarkdown(text) {
 
   escaped = escaped.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   escaped = escaped.replace(/\*(.+?)\*/g, "<em>$1</em>");
-  escaped = escaped.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  // Links: only http, https, mailto and ordinary relative links are kept. Anything else (javascript:, data:, vbscript:, file:, protocol-relative
+  // //host, or a URL with spaces or control characters) is shown as its plain label. Quotes are escaped so a URL can never leave its attribute.
+  escaped = escaped.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, url) => {
+    const href = safeHref(url);
+    return href === null ? label : `<a href="${href}" target="_blank" rel="noopener">${label}</a>`;
+  });
 
   return escaped;
+}
+
+function safeHref(raw) {
+  const url = raw.trim();
+  if (/[\u0000-\u0020\u007f-\u009f]/.test(url)) return null; // spaces and control characters anywhere
+  if (/&amp;#|&#/i.test(url)) return null; // numeric character references are a classic filter-bypass trick; articles never need them in URLs
+  // Browsers treat "\" as "/" in URLs, so "/\host" and "\\host" are protocol-relative too: reject any leading pair of slashes or backslashes.
+  if (/^[\/\\]{2}/.test(url)) return null;
+  if (/^[^\/?#]*:/.test(url)) {
+    // anything that looks like "something:" before the first / ? # is treated as a scheme; only these are allowed
+    if (!/^(https?|mailto):/i.test(url)) return null;
+  }
+  return url.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
