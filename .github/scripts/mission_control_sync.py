@@ -85,6 +85,8 @@ class Ambiguous(Exception):
 def parse_time(value):
     if not value:
         raise Ambiguous("comment has no timestamp")
+    if not isinstance(value, str):
+        raise Ambiguous("comment timestamp is not a string")
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
@@ -97,18 +99,29 @@ def claude_markers(comments):
     Order comes from created_at, never from list position, so out-of-order delivery is harmless.
     Two different markers with the same timestamp are ambiguous and raise Ambiguous.
     """
+    if not isinstance(comments, list):
+        raise Ambiguous("comments are not a list")
     seen_ids = set()
     markers = []
     for comment in comments:
+        if not isinstance(comment, dict):
+            raise Ambiguous("comment is not an object")
         comment_id = comment.get("id")
         if comment_id is None:
             raise Ambiguous("comment has no id")
+        if not isinstance(comment_id, (int, str)):
+            raise Ambiguous("comment id is not a scalar")  # checked before it is used as a set member
         if comment_id in seen_ids:
             continue  # duplicate delivery of the same comment
         seen_ids.add(comment_id)
-        if comment.get("author") not in TRUSTED_CLAUDE_AUTHORS:
+        author = comment.get("author")
+        # Type-check before set membership: a list or dict author is untrusted, not a TypeError.
+        if not isinstance(author, str) or author not in TRUSTED_CLAUDE_AUTHORS:
             continue  # untrusted author: ignored, not an error
-        match = MARKER_RE.search(comment.get("body") or "")
+        body = comment.get("body")
+        if body is not None and not isinstance(body, str):
+            raise Ambiguous("trusted comment body is not a string")
+        match = MARKER_RE.search(body or "")
         if not match:
             continue
         markers.append((parse_time(comment.get("created_at")), comment_id, match.group(1)))
@@ -126,13 +139,22 @@ def codex_verdicts_for_head(pr):
     Malformed metadata from a trusted author raises Ambiguous rather than being guessed.
     """
     head = pr.get("head_sha") or ""
-    if not FULL_SHA_RE.fullmatch(head):
+    if not isinstance(head, str) or not FULL_SHA_RE.fullmatch(head):
         raise Ambiguous("PR head SHA is missing or malformed")
+    comments = pr.get("comments", [])
+    if not isinstance(comments, list):
+        raise Ambiguous("PR comments are not a list")
     verdicts = []
-    for comment in pr.get("comments", []):
-        if comment.get("author") not in TRUSTED_CODEX_AUTHORS:
+    for comment in comments:
+        if not isinstance(comment, dict):
+            raise Ambiguous("PR comment is not an object")
+        author = comment.get("author")
+        # Type-check before set membership: a non-string author is untrusted, not a TypeError.
+        if not isinstance(author, str) or author not in TRUSTED_CODEX_AUTHORS:
             continue
         body = comment.get("body") or ""
+        if not isinstance(body, str):
+            raise Ambiguous("trusted Codex comment body is not a string")
         if RECEIPT_MARKER in body:
             match = RECEIPT_COMMIT_RE.search(body)
             if not match:
@@ -175,7 +197,11 @@ def classify(assignment):
     """Map one assignment issue (and its linked PR, if any) to a stage plus a human-readable reason."""
     markers = claude_markers(assignment.get("comments", []))
     last = markers[-1][2] if markers else None
-    labels = set(assignment.get("labels", []))
+    raw_labels = assignment.get("labels", [])
+    # Validate before set conversion: an unhashable label (dict, list) would raise TypeError, not Ambiguous.
+    if not isinstance(raw_labels, list) or not all(isinstance(label, str) for label in raw_labels):
+        raise Ambiguous("labels are missing or malformed")
+    labels = set(raw_labels)
     pr = assignment.get("pr")
 
     if last in ("COMPLETED", "BLOCKED") and CLAIM_LABEL in labels:

@@ -551,5 +551,75 @@ class LifecycleFixtureTests(unittest.TestCase):
         self.assertNotIn("Approved", view)
 
 
+class MalformedEvidenceRowTests(unittest.TestCase):
+    """Malformed shapes must become row-level ambiguity (skip/unknown), never a TypeError that hides later rows."""
+
+    T1 = "2026-12-06T10:00:00Z"
+
+    def assert_pair_isolated(self, bad, good=None):
+        good = good or assignment(72, [comment(1, FOUNDER, self.T1, STARTED)], labels=["claude-ready"])
+        snap = snapshot([bad, good], items={str(bad["number"]): item("PVTI_bad"),
+                                             str(good["number"]): item("PVTI_good")})
+        view = {r["issue"]: r for r in sync.active_view(snap)}
+        plan = {p["issue"]: p for p in sync.build_plan(snap)["plan"]}
+        self.assertEqual(view[bad["number"]]["bucket"], "unknown")
+        self.assertEqual(plan[bad["number"]]["action"], "skip")
+        self.assertEqual(view[good["number"]]["bucket"], "in-flight")
+        self.assertEqual((plan[good["number"]]["action"], plan[good["number"]]["stage"]), ("update", "WORKING"))
+
+    def test_malformed_labels_are_row_level_ambiguity_for_both_entry_points(self):
+        for bad_labels in ([{"name": "claude-ready"}], [["claude-ready"]], [None], "claude-ready", None):
+            with self.subTest(labels=bad_labels):
+                bad = {"number": 70, "labels": bad_labels, "comments": [], "pr": None}
+                self.assert_pair_isolated(bad)
+
+    def test_malformed_comment_author_is_untrusted_not_a_crash(self):
+        for bad_author in (["yrathbone"], {"login": "yrathbone"}, None, 7):
+            with self.subTest(author=bad_author):
+                # The STARTED marker is ignored (untrusted author), so the row is QUEUED, not WORKING.
+                a = assignment(71, [{"id": 1, "author": bad_author, "created_at": self.T1, "body": STARTED}])
+                self.assertEqual(sync.classify(a)[0], "QUEUED")
+                snap = snapshot([a, assignment(73, [comment(1, FOUNDER, self.T1, STARTED)],
+                                               labels=["claude-ready"])],
+                                items={"71": item("PVTI_71"), "73": item("PVTI_73")})
+                view = {r["issue"]: r for r in sync.active_view(snap)}
+                plan = {p["issue"]: p for p in sync.build_plan(snap)["plan"]}
+                self.assertEqual(view[71]["bucket"], "queued")
+                self.assertEqual((plan[71]["action"], plan[71]["stage"]), ("update", "QUEUED"))
+                self.assertEqual((view[73]["bucket"], plan[73]["stage"]), ("in-flight", "WORKING"))
+
+    def test_trusted_author_with_non_string_body_is_row_level_ambiguity(self):
+        bad = assignment(74, [{"id": 1, "author": FOUNDER, "created_at": self.T1, "body": ["[CLAUDE STARTED]"]}])
+        self.assert_pair_isolated(bad)
+
+    def test_malformed_comment_container_and_entries_are_row_level_ambiguity(self):
+        bad_rows = [
+            {"number": 75, "labels": [], "comments": "not-a-list", "pr": None},
+            {"number": 76, "labels": [], "comments": ["plain string"], "pr": None},
+            {"number": 77, "labels": [], "comments": [{"id": [1], "author": FOUNDER,
+                                                        "created_at": self.T1, "body": STARTED}], "pr": None},
+            {"number": 78, "labels": [], "comments": [{"id": 2, "author": FOUNDER,
+                                                        "created_at": ["2026"], "body": STARTED}], "pr": None},
+        ]
+        for bad in bad_rows:
+            with self.subTest(issue=bad["number"]):
+                self.assert_pair_isolated(bad)
+
+    def test_malformed_codex_author_and_head_are_ignored_or_ambiguous_not_crashes(self):
+        # Non-string author on a Codex comment is untrusted: the receipt is ignored, so no clean verdict.
+        forged = pr(HEAD, {"id": 1, "author": ["chatgpt-codex-connector[bot]"], "created_at": self.T1,
+                           "body": real_receipt(HEAD)})
+        self.assertFalse(sync.has_current_codex_receipt(forged))
+        # A non-string head SHA is row-level ambiguity, not a TypeError from the regex.
+        for bad_head in (["b" * 40], 12, None):
+            with self.subTest(head=bad_head):
+                with self.assertRaises(sync.Ambiguous):
+                    sync.has_current_codex_receipt({"number": 300, "head_sha": bad_head, "state": "open",
+                                                    "comments": []})
+        bad = assignment(79, [comment(1, FOUNDER, self.T1, COMPLETED)],
+                         linked={"number": 300, "head_sha": ["b" * 40], "state": "open", "comments": []})
+        self.assert_pair_isolated(bad)
+
+
 if __name__ == "__main__":
     unittest.main()
