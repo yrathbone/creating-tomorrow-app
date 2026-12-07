@@ -301,7 +301,7 @@ def _to_dict(db: Session, o: Opportunity) -> dict:
         "created_at": o.created_at.isoformat() if o.created_at else None,
         "updated_at": o.updated_at.isoformat() if o.updated_at else None,
         "safety_notice": ("Creating Tomorrow does not endorse employers or guarantee the authenticity of listings. "
-                          "Verify opportunities through the employer's official website before sharing sensitive information. "
+                          "Verify opportunities through the employer’s official website before sharing sensitive information. "
                           "Never pay to apply for a job or receive a job offer."),
     }
 
