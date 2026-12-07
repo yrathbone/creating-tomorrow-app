@@ -1,17 +1,20 @@
 # Saved-item limits and download/export: design proposal (issue #292)
 
-Status: **Founder policy recorded (2026-12-06). Design only.** No cap enforcement, schema change, migration, or data change
-has been written or authorized. This document records the approved product policy, what the code does today, the schema
-implications, and the questions that remain open. Review-branch material only. Not release approval; nothing here is
-merged, deployed, or migrated.
+Status: **Founder policy and design decisions recorded. Design only.** No cap enforcement, schema change, migration, or data
+change has been written or authorized. This document records the approved product policy, the founder decisions on the
+open design points, what the code does today, the engineering questions that remain, and the synthetic acceptance criteria.
+Review-branch material only. Not release approval; nothing here is merged, deployed, or migrated.
 
-Policy sources (issue #292, GitHub):
-- Comment 7463551006: original blocked report (historical, terminal).
-- Comment 7464723772: founder decisions for the design proposal (LinkedIn category, item definition, skill scans, export),
+Policy sources (issue #292 and draft PR #293, GitHub):
+- #292 comment 7463551006: original blocked report (historical, terminal).
+- #292 comment 7464723772: founder decisions for the design proposal (LinkedIn category, item definition, skill scans, export),
   plus a separate Data recommendation on legacy rows that was not itself a founder decision.
-- Comment 7465146867: founder decision on legacy automatically generated documents (approved).
-- Comment 7467115159: founder decision on approved-record document links (2026-12-06). Blocking deletion or replacement
-  while the link exists; a warning does not override the block. Design rule only.
+- #292 comment 7465146867: founder decision on legacy automatically generated documents (approved).
+- #292 comment 7467115159: founder decision on approved-record document links. Blocking deletion or replacement while the link
+  exists; a warning does not override the block. Design rule only.
+- #292 comment 7467550944: founder approval of this proposal for review. Not implementation, migration, or deletion of member data.
+- PR #293 comment 7467981687: founder decisions on section 9.7 (grouping, versions, saved-document removal, in-place edits,
+  list paging), and a separate narrow authorization for the live Delete gap.
 
 ## 1. Approved policy
 
@@ -24,14 +27,20 @@ Policy sources (issue #292, GitHub):
 | Automatic rows | Existing automatically generated documents are **preserved**. They are not silently deleted, overwritten, or made inaccessible. They do not count toward the limit unless the user explicitly saves them. | 7465146867 |
 | Save direction | Saving is user-initiated only. Automatic writes never create a saved item. | 7464723772, 7465146867 |
 | Export and download | Available **without consuming a saved-item slot**. | 7464723772, 7465146867 |
+| Legacy grouping | Legacy versions stay **ungrouped** in the first release. No grouping is inferred and no backfill is run. | PR #293 7467981687 |
+| Versions per document | **One version per saved document** in the first release. | PR #293 7467981687 |
+| Removing a saved document | Removes the saved item only. Its versions **stay as unsaved rows**, still downloadable. Nothing a member did not ask to remove is deleted. | PR #293 7467981687 |
 | Approved-document links | Deleting or replacing a saved document that is linked to an approved record is **blocked** while the link exists, so the approved record keeps its document. A warning does not override the block. The link is never stripped silently. | 7467115159 |
+| In-place edits to a linked version | **Allowed.** The approved snapshot is preserved, and the approval shows a changed-since-approval indicator. | PR #293 7467981687 |
+| List paging | The list is **paged before** per-document legacy Save and Delete controls ship, so rows beyond 50 stay reachable. | PR #293 7467981687 |
+| Live Delete gap | The current history-screen Delete can sever an approved link. It is handled as a **separate narrow fix** on review branch (PR #305), not as part of the saved-item feature. | PR #293 7467981687 |
 | Retention | Unchanged. The 30-day retention decision remains on **founder HOLD**. Nothing in this document enables cleanup. | Standing hold |
 
-Scope of this approval: **product policy and design only.** It does not authorize a database or schema migration, access to
+Scope of these approvals: **product policy and design only.** They do not authorize a database or schema migration, access to
 or deletion of real member data, implementation, merge, deployment, retention or cron activation, privacy publication, or
 spending. Implementation needs a separate, narrowly scoped assignment after appropriate reviews.
 
-## 2. What the code does today (verified by reading, file:line at commit 1369565)
+## 2. What the code does today (verified by reading; code refs at `33b6e97`, unchanged on `d89497d`)
 
 | Category | Stored object | Written when | Current limit |
 |---|---|---|---|
@@ -47,21 +56,21 @@ Downloads and export already work without any slot:
 
 The requirement "download without using a saved slot" is already met, because no slot is consumed by download.
 
-## 3. Schema implications of the approved policy
+## 3. Schema implications (superseded in part by section 9.5)
 
-1. **Explicit save marker.** Add a nullable `saved_at` (default NULL) to `resume_versions` and `scan_histories`. Only rows with
-   `saved_at` set count toward the limit. Existing rows default to NULL, so they are uncounted and preserved, and every user
-   starts at 0/10 in each category. No backfill and no retroactive counting.
-2. **LinkedIn draft table (new).** A stored category needs a new table, for example `linkedin_drafts`, with an owner, a
-   user-initiated save marker, and the draft content. Nothing is written automatically. This is a new feature and a
-   migration, scheduled separately (Option C below).
-3. **Document grouping for resumes.** Because one item is one document, not each version, `resume_versions` needs a way to
-   group versions under one document (for example a `document_id` or a parent reference). This is **not** in the founder
-   decisions and is an open design question (see section 5). Until it exists, the counter cannot distinguish one document
-   from its versions.
-4. **Count query, not list length.** The list shows at most 50 rows. The "7/10" counter must come from a count query over
-   `saved_at IS NOT NULL` per category, or it will mislead users with more than 50 items.
-5. **Job-scan filter.** The count for job scans must filter `scan_type = 'job_comparison'` and `saved_at IS NOT NULL`.
+1. **Resume save state.** Section 3 of the earlier draft put `saved_at` on `resume_versions`. **That is superseded by section 9.5:**
+   the saved state lives on a new `resume_documents` row, because one item is one document. Nothing is written to `resume_versions`
+   for saving.
+2. **Scan save state.** Add a nullable `saved_at` (default NULL) to `scan_histories`. Only rows with `saved_at` set count. Existing
+   rows default to NULL, so they are uncounted and preserved, and every user starts at 0/10. No backfill, no retroactive counting.
+3. **LinkedIn draft table (new).** A stored category needs a new table, for example `linkedin_drafts`, with an owner, a
+   user-initiated save marker, and the draft content. Nothing is written automatically. This is a new feature and a migration,
+   scheduled separately (Option C below).
+4. **Document grouping for resumes.** Founder decision 7467981687 chooses one version per saved document and ungrouped legacy
+   rows. The `resume_documents` table and `resume_versions.document_id` in section 9.2 implement that choice.
+5. **Count query, not list length.** The list shows at most 50 rows today. The counter must come from a count query over saved
+   rows per category, not from the list.
+6. **Job-scan filter.** The count for job scans must filter `scan_type = 'job_comparison'` and `saved_at IS NOT NULL`.
    `skill_scan` rows never count.
 
 ## 4. Enforcement design (for a later review branch; not implemented)
@@ -70,56 +79,84 @@ The requirement "download without using a saved slot" is already met, because no
   (for example "10/10") and requires the user to delete or replace an item explicitly.
 - **Never auto-delete or auto-overwrite.** No code path removes or replaces a saved item except a user action.
 - **Rows linked to an approved document.** Some rows are referenced by an approved opportunity document
-  (`Opportunity.approved_resume_version_id` and `OpportunityDocument.resume_version_id`, SET NULL in `backend/models.py`).
+  (`Opportunity.approved_resume_version_id` and `OpportunityDocument.resume_version_id`, `ON DELETE SET NULL` in `backend/models.py:315`, `:333`).
   Founder decision 7467115159 settles the rule: a delete or replace of such a row is **blocked** while the link exists.
   A warning does not override the block, and the link is never stripped silently. An implementation must enforce this
   block; it is not a refuse-or-warn choice.
 - **Over-limit data.** Nothing is deleted if a user is already over the limit by a count. The user sees their count and
-  chooses what to keep. A downgrade path (drop `saved_at`) must not delete any data.
+  chooses what to keep. A downgrade path (clearing `saved_at`) must not delete any data.
 - **Legacy-row choice.** The founder-approved policy (7465146867) is preservation and opt-in counting: legacy automatic
-  rows stay available and uncounted unless the user explicitly saves one. Showing users a clear choice to save or delete
-  "when appropriate" is a **Data recommendation** (7464723772), not a founder decision. Its UI and trigger are not
-  specified here and need a separate decision.
+  rows stay available and uncounted unless the user explicitly saves one. The UI for that choice is specified in section 9.4.
 
-## 5. Open questions (not answered by the founder decisions)
+## 5. Questions
 
-1. **Document grouping:** the exact mechanism (`document_id`, parent reference, or other) for grouping resume versions under one
-   document. **Engineering proposal in section 9.2 and 9.3 (#303). Needs Jo's decision on 9.7 items 2 and 3 before a schema change.**
-2. **Legacy-row choice UI:** when and where the save-or-delete choice appears for existing automatically generated rows.
-   **Engineering proposal in section 9.4 (#303). Needs Jo's decision on 9.7 items 1 and 6.**
-3. **Account deletion cascades:** not verified in this run. A separate test must confirm cascades on `resume_versions`,
-   `scan_histories`, `opportunities`, `opportunity_documents`, and the new LinkedIn table before any cap work.
-4. **Retention of unsaved rows:** unsaved automatic rows keep accumulating under this design. The 30-day retention decision
-   remains on **founder HOLD** and is not resolved here.
-5. **Cost and size impact:** not measured in this run. The formula to measure at 100 / 1,000 / 10,000 synthetic users is
-   storage ≈ users × (resume rows × avg `resume_data` JSON bytes + scan rows × avg `result_data` JSON bytes).
+### 5.1 Resolved by founder decision
 
-Resolved: the former open question on approved-document links is settled by founder decision 7467115159 (blocked while
-linked; see section 1 and section 4).
+- Document grouping for legacy rows: ungrouped, no inference, no backfill (PR #293 7467981687).
+- One version per saved document in the first release (PR #293 7467981687).
+- Removing a saved document keeps its versions as unsaved rows (PR #293 7467981687).
+- Approved-record links block delete and replace; warnings do not override (7467115159).
+- In-place edits to linked versions are allowed; the approved snapshot and changed-since-approval indicator apply (PR #293 7467981687).
+- List paging before per-document legacy controls (PR #293 7467981687).
+
+### 5.2 Still open for Jo (product, not engineering)
+
+1. **Dismissed jobs.** Claude reports (PR #305 handoff, not independently reproduced) that a dismissed job that still holds an
+   approval may block deletion of its version. Whether a dismissed job counts as "linked to an approved record" is not covered by
+   7467115159. **Decision needed: Jo.**
+2. **Which action counts as "replace."** In the first release a document has one version and no save-as-new-version flow, so
+   "replace" has no UI path yet. This document treats the block as covering delete of the saved document and any action that would
+   point it at a different version. **Confirm when a save-as-new-version option is considered.** Decision needed: Jo, later.
+3. **Legacy-row page size.** Section 9.6 proposes 20 rows per page for review. **Decision needed: Jo** (or confirm the default).
+
+### 5.3 Engineering unknowns (not founder policy; resolved by tests and reading during implementation)
+
+1. **Account deletion cascades** are not verified. Section 9.5 requires a cascade test for `resume_versions`, `resume_documents`,
+   `scan_histories`, `opportunities`, `opportunity_documents`, and the LinkedIn table if built.
+2. **Count-then-insert race.** Two concurrent Saves could both read 9/10 and both insert, reaching 11/10. The implementation must
+   take a row lock on the member's profile or use a conditional insert. The existing delete route already uses `lock=True`
+   (`routes.py:1636`) as a pattern.
+3. **Delete versus approval race.** A delete and an approval running at the same time may interleave. PostgreSQL row-lock ordering
+   is not verified. The PostgreSQL concurrency suites are skipped without a disposable database (AGENTS section 8), so this is
+   **not verified in CI**.
+4. **Migration on PostgreSQL.** The new table, the nullable columns, and the `RESTRICT` foreign key are not tested on PostgreSQL here.
+   Tests run on SQLite. A migration rehearsal needs a disposable database and a restore check before any production run (AGENTS section 5).
+5. **Save-to-version rule for a removed document.** Section 9.4 needs one rule for a saved document whose only version is deleted:
+   the proposal is to remove the saved document in the same transaction, so the counter falls by one.
+6. **Storage and cost.** Not measured. The formula is in section 5.4.
+7. **Retention.** Unsaved legacy rows keep accumulating. The 30-day retention decision remains on **founder HOLD**.
+
+### 5.4 Cost and size measurement (not run)
+
+Storage ≈ users × (resume rows × average `resume_data` JSON bytes + scan rows × average `result_data` JSON bytes). Measure at
+100 / 1,000 / 10,000 synthetic users. No real member data is read for this measurement.
 
 ## 6. Options
 
 - **Option A (no code change now).** Keep current behavior. Record that the cap is unimplemented.
-- **Option B (recommended for a later review branch, now that the policy is approved).** Add `saved_at` through a new
-  migration, enforce the cap at save time only, and add the document grouping from section 5, item 1. Synthetic tests must
-  cover the 10/10 boundary, refusal of approved rows, skill-scan exclusion, and account-deletion cascades.
+- **Option B (recommended for a later review branch).** Add `resume_documents`, `resume_versions.document_id`, and
+  `scan_histories.saved_at` through a new migration. Enforce the cap at save time only. Add paged list, per-document controls,
+  and the approved-link block. Synthetic tests must cover the 10/10 boundary, refusal of approved rows, skill-scan exclusion,
+  in-place edit preservation, and account-deletion cascades.
 - **Option C (larger scope).** Build the stored LinkedIn-draft table with explicit save. This is a feature and should be
   scheduled separately from Option B.
 
 ## 7. Tests
 
-No code was changed in this run, so no new tests were added or run. Existing backend tests were not re-run here.
+No code was changed in this pass, so no new tests were added or run. The existing backend and frontend suites were not re-run here.
 
 ## 8. Recommended next step
 
-Jo decides the items in section 9.7 (grouping, saved-document delete, in-place edits, list paging). Approved-document links are
-settled by 7467115159. Then a separate, narrowly scoped assignment implements Option B on a review branch with synthetic data.
-Option C is scheduled separately. Nothing here authorizes a migration, live data change, or merge.
+Jo decides the section 5.2 items. Then a separate, narrowly scoped assignment implements Option B on a review branch with
+synthetic data, starting with the migration and the counted Save path. The live approved-link Delete fix remains a separate
+review-branch assignment (PR #305, draft, not merged). Option C is scheduled separately. Nothing here authorizes a migration,
+live data change, or merge.
 
-## 9. Design update: document identity, legacy rows, and per-document controls (issue #303)
+## 9. Design update: document identity, legacy rows, and per-document controls
 
-Status: **design proposal for review only.** Founder approval 7467550944 covers the proposal and review, not implementation,
-migration, deletion of existing member data, merge, or deployment. Facts are from reading `33b6e97`; no code was run against data.
+Status: **design for review only.** Founder approval 7467550944 covers the proposal and review. The decisions in PR #293 comment
+7467981687 are incorporated below. Neither covers implementation, migration, deletion of existing member data, merge, or
+deployment. Facts are from reading `33b6e97` and `d89497d`; no code was run against data.
 
 ### 9.1 Verified current behavior
 
@@ -127,10 +164,10 @@ migration, deletion of existing member data, merge, or deployment. Facts are fro
   `ResumeVersion` (`backend/models.py:216`) has no document field, so no current data shows which versions belong together.
 - Suggestion apply and undo change the row's `resume_data` in place (`routes.py:1694`, `:1711`). A row's identity is its
   primary key, and its content can change after it is built.
-- `DELETE /resume-versions/{id}` (`routes.py:1629`) refuses only when a recorded application uses the version. It does **not**
-  check `Opportunity.approved_resume_version_id` (`models.py:315`) or `OpportunityDocument.resume_version_id` (`models.py:333`).
-  Both are `ON DELETE SET NULL`, so a delete silently severs the approved link. **This does not match founder decision
-  7467115159**, which blocks the delete while the link exists.
+- `DELETE /resume-versions/{id}` (`routes.py:1629`) refuses only when a recorded application uses the version
+  (`_version_used_by_recorded_application`). It does **not** check `Opportunity.approved_resume_version_id` (`models.py:315`) or
+  `OpportunityDocument.resume_version_id` (`models.py:333`). Both are `ON DELETE SET NULL`, so a delete silently severs the approved link.
+  **This does not match founder decision 7467115159.** A fix is on draft PR #305 (review only, not merged). It is not part of this design.
 - The signed-in history screen has a Delete button on every resume row (`frontend/career/js/history.js:426`). The handler sends
   DELETE, reloads the list, and does not check the response status. `authedFetch` (`frontend/career/login.js:81`) returns a
   non-401 response unchanged, so a 409 would show no message and the row would simply remain. A refusal must be surfaced.
@@ -138,10 +175,13 @@ migration, deletion of existing member data, merge, or deployment. Facts are fro
   list. Founder decision 7465146867 says legacy content must not lose access, so paging is required before per-row controls ship.
 - `OpportunityDocument` stores its own DOCX bytes and `resume_snapshot` at approval (`models.py:322`). The approved record keeps
   its document even when the version row is removed. The block therefore protects the link and the version row, not the bytes.
+- Approval staleness already exists. `Opportunity.approved_resume_hash` (`models.py:316`) is compared with the current version's
+  fingerprint (`backend/career/opportunities.py:243-244`), which returns `changed_since_approval`. In-place edits therefore already
+  produce the indicator that decision 7467981687 requires. **To verify in implementation tests.**
 - Account deletion (`routes.py:2457`) removes children before parents. `resume_versions` is removed before `scan_histories`.
   Any new table must be added to that order.
 
-### 9.2 Stable document identity (proposal)
+### 9.2 Stable document identity (proposal, founder-decided where marked)
 
 - New table `resume_documents`: `id`, `career_profile_id` (FK, indexed), `title` (a label the member sees, defaulted from the
   version's name and role), `saved_at` (set only by an explicit Save), `created_at`.
@@ -152,12 +192,12 @@ migration, deletion of existing member data, merge, or deployment. Facts are fro
 - Saving a version whose `document_id` is NULL creates a document and attaches that version as its first version. Legacy rows
   and new rows use the same path.
 - A document's identity (`id`) is never reassigned. Versions are never merged or split automatically.
-- Whether later versions can join a saved document is an open product choice (9.7, item 2). The proposal below assumes **one
-  version per saved document** for the first release, which is the smallest change that matches "one item is one document."
+- **One version per saved document in the first release** (decided, PR #293 7467981687). Later versions join a saved document
+  only if a later decision adds that option.
 
-### 9.3 Legacy rows when grouping cannot be determined
+### 9.3 Legacy rows (ungrouped, decided)
 
-- Legacy rows (`document_id` NULL, not saved) are **not grouped by inference.** The candidate keys were rejected:
+- Legacy rows (`document_id` NULL, not saved) are **not grouped by inference** (decided, PR #293 7467981687). The candidate keys were rejected:
   - `scan_history_id` is NULL for every general resume (`routes.py:1268`), and for tailored resumes it would group every rebuild made from the same scan, which may not be the same document.
   - `created_at` and the title are not identity.
   - `resume_data` is mutable (9.1), so a content hash would change when a member edits a row.
@@ -171,12 +211,15 @@ migration, deletion of existing member data, merge, or deployment. Facts are fro
 | Control | Route (proposed) | Rules |
 |---|---|---|
 | **Download** (every row, saved or not, legacy or new) | `GET /resume-versions/{id}/download`, unchanged | Never checks or changes the saved count. Owner-scoped. |
-| **Save** | `POST /resume-versions/{id}/save` | Owner-scoped. Refused with HTTP 409 and the current count when the category is at 10/10. Idempotent: a second Save returns 200 and changes nothing. Does not change `resume_data`. |
-| **Delete** (a version, saved or not) | `DELETE /resume-versions/{id}`, extended | 409 when a recorded application uses the version (existing rule), **or** when `approved_resume_version_id` or `opportunity_documents.resume_version_id` references it (new rule, decision 7467115159). A 409 returns a message that says what happened and what to do next. |
-| **Delete** a saved document | `DELETE /resume-documents/{id}` (new) | Requires confirmation in the UI. 409 when any of its versions is linked, as above. What happens to its versions is decision 9.7, item 3. |
+| **Save** | `POST /resume-versions/{id}/save` | Owner-scoped. Refused with HTTP 409 and the current count when the category is at 10/10. Idempotent: a second Save returns 200 and changes nothing. Does not change `resume_data`. Counted under a row lock (5.3, item 2). |
+| **Delete** (a version, saved or not) | `DELETE /resume-versions/{id}`, extended | 409 when a recorded application uses the version (existing rule), **or** when `approved_resume_version_id` or `opportunity_documents.resume_version_id` references it (decision 7467115159). If that leaves its saved document with no versions, the document is removed in the same transaction (5.3, item 5). A 409 returns a message that says what happened and what to do next. |
+| **Remove a saved document** (keeps its versions) | `DELETE /resume-documents/{id}` (new) | Requires confirmation in the UI. 409 when any of its versions is linked, as above. Otherwise, in one transaction: set `resume_versions.document_id = NULL` for its versions, then delete the `resume_documents` row. The versions remain as unsaved rows and downloadable (decided, PR #293 7467981687). The route never deletes a version. |
+
+**"Replace"** has no UI path in the first release (one version per document; 5.2, item 2). The block applies to any future
+action that would point a saved document at a different version.
 
 Member-facing messages are proposed copy and need approval under `docs/COPY-DECISIONS.md` before use. Example wording for the
-approved-link refusal: "This résumé is linked to an approved job, so it can’t be deleted yet. Clear the approval on that job first."
+approved-link refusal: "This resume is linked to an approved job, so it can’t be deleted yet. Clear the approval on that job first."
 Any 409 must be shown on screen, not dropped (9.1).
 
 **Counting (one query per category, never a list length):**
@@ -191,24 +234,32 @@ Any 409 must be shown on screen, not dropped (9.1).
 
 - Every route resolves through `get_career_profile_or_404` and the owner-scoped lookup (`routes.py:1602`). Another member's id
   returns **404**, matching the existing convention, not 403. `backend/tests/test_ownership.py` is extended to cover Save, Delete,
-  and Download.
+  Remove, and Download.
 - None of these routes calls an AI service, so no consent check applies. No member text is logged.
+
+**Paging (decided, PR #293 7467981687):** the list is paged before the per-row Save and Delete controls ship. Proposed page size
+is 20 rows, for review (5.2, item 3). Each page is a stable, owner-scoped query ordered newest first.
+
+**In-place edits (decided, PR #293 7467981687):** suggestion apply and undo on a linked version are **allowed**. The approved
+snapshot (`OpportunityDocument` bytes and `resume_snapshot`) is not changed, and the approval reads `changed_since_approval`
+through the existing hash comparison (9.1). The link is not cleared.
 
 ### 9.5 Schema and migration (a later assignment; not authorized now)
 
 - New table `resume_documents`. New nullable column `resume_versions.document_id`. New nullable column `scan_histories.saved_at`.
-- This **replaces** section 3, item 1 for resumes: the saved state lives on `resume_documents.saved_at`, not on `resume_versions`.
+- The saved state for resumes lives on `resume_documents.saved_at`, not on `resume_versions` (this supersedes section 3, item 1).
   The scan side is unchanged.
 - The migration is additive and nullable, with no backfill. Rollback is dropping the new column and table, which is safe because
-  nothing writes them until Save is used. Before any production run, the backup must be restored and shown to work (AGENTS §5).
-- Account deletion order: `resume_versions` first, then `resume_documents`, with a cascade test.
+  nothing writes them until Save is used. Before any production run, the backup must be restored and shown to work (AGENTS section 5).
+- Account deletion order: `resume_versions` first, then `resume_documents`, with a cascade test. Because of the `RESTRICT` key, the
+  document row cannot be removed while a version still points to it.
 
 ### 9.6 Synthetic acceptance criteria
 
 Synthetic profile with 12 legacy rows, one approved-linked row, one row used by a recorded application, two `job_comparison`
 scans, and two `skill_scan` rows. Synthetic data only.
 
-1. The list shows all 12 legacy rows (paged, not capped at 50). Each has Download, Save, and Delete. The resume counter reads 0/10.
+1. The list shows all 12 legacy rows, paged at the proposed 20 per page, not capped at 50. Each has Download, Save, and Delete. The resume counter reads 0/10.
 2. Download any legacy row returns the DOCX. The counter is unchanged, and the row's `resume_data` is byte-identical before and after.
 3. Save a legacy row: the counter reads 1/10, and `resume_data` is unchanged. A second Save leaves the counter at 1/10.
 4. With 10 documents saved, an 11th Save returns 409 with "10/10". No document or version row is created or changed.
@@ -216,27 +267,35 @@ scans, and two `skill_scan` rows. Synthetic data only.
 6. Delete a row referenced by `approved_resume_version_id`: 409. The row exists, the opportunity still points to it, and
    `approved_resume_hash` is unchanged.
 7. Delete a row used by a recorded application: 409 (regression for the existing rule).
-8. Delete a saved document with one linked version: 409.
-9. Saving or deleting a `skill_scan` leaves the job-scan counter unchanged. A `job_comparison` Save raises it by 1.
-10. Member B's Save, Delete, and Download on member A's row each return 404. Both members' counters are unchanged.
-11. Account deletion removes that member's documents, versions, and scans, and leaves another member's rows untouched.
-12. On a database with existing rows, every row has `document_id` NULL, no `resume_documents` rows exist, and both counters read 0.
-13. In the browser, a 409 from Delete shows its message in the history screen at 375 px and 1280 px. **Not checked in a browser in
-   this pass.**
+8. Remove a saved document with one linked version: 409. The document and its version remain.
+9. Remove a saved document with no links: 200. The document row is gone, its version remains as an unsaved row, the version downloads, and the counter falls by 1.
+10. Edit a linked version in place (suggestion apply): 200. The approval reads `changed_since_approval`, the approved snapshot bytes are
+    byte-identical, and the link is still set.
+11. Saving or deleting a `skill_scan` leaves the job-scan counter unchanged. A `job_comparison` Save raises it by 1.
+12. Member B's Save, Delete, Remove, and Download on member A's row each return 404. Both members' counters are unchanged.
+13. Account deletion removes that member's documents, versions, and scans, and leaves another member's rows untouched.
+14. On a database with existing rows, every row has `document_id` NULL, no `resume_documents` rows exist, and both counters read 0.
+15. Two concurrent Saves at 9/10 produce exactly one success and one 409. **Not verified: needs a PostgreSQL disposable database.**
+16. In the browser, a 409 from Delete shows its message in the history screen at 375 px and 1280 px, and the 50-plus list pages at both widths. **Not checked in a browser in this pass.**
 
-Tests 1–12 are synthetic backend and frontend-contract tests. They have not been written or run.
+Tests 1–15 are synthetic backend and frontend-contract tests. They have not been written or run.
 
-### 9.7 Decisions and tradeoffs for Jo
+### 9.7 Decisions (recorded) and open points
 
-1. **Legacy grouping.** Show legacy rows ungrouped: accurate, but a long list. Or add a user-driven "combine these" action, which is new UI not in the founder decisions. **Recommended: ungrouped for the first release.**
-2. **Revisions after the first save.** One version per saved document (simple; each new build needs its own Save), or "Save as a new version of this document" (keeps one identity across revisions, adds a UI step and a rule for which versions join). **Recommended: one version per document first.**
-3. **Deleting a saved document.** Delete the document and its versions after confirmation, or remove only the saved item and keep its versions as unsaved rows. The second removes nothing a member did not explicitly ask to remove. **Recommended: keep the versions.**
-4. **The approved-link block and the stored DOCX.** The approved record keeps its own bytes (9.1), so the block protects the link and the version row, not the document itself. Keeping the block follows 7467115159. The cost is that a member cannot delete a version an approved job uses until they clear that approval. **Decision: confirm the block stays as decided.**
-5. **In-place edits to a linked version.** Suggestion apply and undo (`routes.py:1694`, `:1711`) change a version's content and are not "replace" under 7467115159. Today they are allowed, and the approval then reads "changed since approval." **Decision: allow, or block while linked.**
-6. **List paging.** Size of each page, and whether legacy rows beyond 50 must be reachable before Save and Delete ship. **Recommended: yes, page the list before these controls ship.**
-7. **Live gap, separate from this design.** The current Delete on the history screen can sever an approved link today (9.1). That needs a narrow fix on a review branch: block in the backend and show the 409. It is not a saved-item feature. **Recommended: a separate assignment, sooner than the saved-item work.**
+Founder decisions recorded in PR #293 comment 7467981687, incorporated in this document:
+
+1. **Legacy grouping:** ungrouped for the first release. No inferred grouping. (decided)
+2. **Revisions after the first save:** one version per saved document in the first release. (decided)
+3. **Removing a saved document:** the saved item is removed and its versions stay as unsaved rows. (decided)
+4. **Approved-link block:** stays as decided in 7467115159. A version an approved job uses cannot be deleted until the approval is cleared. (decided)
+5. **In-place edits to a linked version:** allowed; approved snapshot preserved; changed-since-approval indicator. (decided)
+6. **List paging:** paging ships before the per-row controls. (decided; page size in 5.2)
+7. **Live Delete gap:** a separate narrow review-branch fix (PR #305), not a saved-item feature. (decided; authorization separate from this design)
+
+Still open: see section 5.2.
 
 ### 9.8 Not verified in this pass
 
 - No code changed. No test run. No browser check. No data read or changed.
-- Open questions 3, 4, and 5 in section 5 are unchanged.
+- Engineering unknowns in section 5.3 are unchanged: account-deletion cascades, count race, PostgreSQL row-lock ordering and migration, and the storage measurement in 5.4.
+- The retention and unsaved-row accumulation questions remain under founder HOLD.
