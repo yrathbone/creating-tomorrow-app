@@ -627,7 +627,8 @@ function updateDashboardSummary() {
     activityRow.textContent = "";
     // Every saved scan counts, not just the page of them that is loaded (history.js pages the list).
     const scans = typeof scanHistoryTotal !== "undefined" ? scanHistoryTotal : typeof allScanHistory !== "undefined" ? allScanHistory.length : 0;
-    const resumes = typeof allResumeVersions !== "undefined" ? allResumeVersions.length : 0;
+    // Every saved resume counts, not just the page of them that is loaded (history.js pages the list).
+    const resumes = typeof resumeVersionTotal !== "undefined" ? resumeVersionTotal : typeof allResumeVersions !== "undefined" ? allResumeVersions.length : 0;
     const applied = typeof allApplications !== "undefined" ? allApplications.length : 0;
     // Every interview round held across all applications (each application carries its interviews from the server).
     // Only the rounds still to come: a round already past is on record under Previous interviews, not counted here.
