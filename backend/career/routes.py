@@ -85,7 +85,7 @@ def get_career_profile_or_404(db: Session, current_user: User) -> CareerProfile:
     if profile is None:
         raise HTTPException(
             status_code=404,
-            detail="No Career Profile yet - consent (POST /api/career/consent) is required first.",
+            detail="You don’t have a Career Profile yet. To give your consent and create one, sign in and select “I understand — create my Career Profile.”",
         )
     return profile
 
@@ -1608,10 +1608,10 @@ def _get_resume_version_or_404(db: Session, profile: CareerProfile, resume_versi
     return entry
 
 
-RECORDED_VERSION_LOCKED = ("A job application recorded from a saved job uses this résumé version, so it cannot be changed or removed. "
-                           "Create a new version to make changes; the application keeps the résumé it was recorded with.")
-RECORDED_REFERENCE_LOCKED = ("This application was recorded from a saved job, so its résumé cannot be changed. "
-                             "The application keeps the résumé it was recorded with.")
+RECORDED_VERSION_LOCKED = ("A job application recorded from a saved job uses this resume version, so it cannot be changed or removed. "
+                           "Create a new version to make changes; the application keeps the resume it was recorded with.")
+RECORDED_REFERENCE_LOCKED = ("This application was recorded from a saved job, so its resume cannot be changed. "
+                             "The application keeps the resume it was recorded with.")
 
 
 def _version_used_by_recorded_application(db: Session, profile: CareerProfile, resume_version_id: int) -> bool:
@@ -1793,7 +1793,7 @@ def _validated_application_fields(db: Session, profile: CareerProfile, req: Appl
     if not title:
         raise HTTPException(status_code=400, detail="Please enter the job title.")
     if req.status not in APPLICATION_STATUSES:
-        raise HTTPException(status_code=400, detail="That status isn't one of the options.")
+        raise HTTPException(status_code=400, detail="That status isn’t one of the options.")
     applied_on = (req.applied_on or "").strip() or date.today().isoformat()
     if not _ISO_DATE.match(applied_on):
         raise HTTPException(status_code=400, detail="Please enter the date applied as a valid date.")
@@ -1824,12 +1824,12 @@ async def create_application(
     profile = get_career_profile_or_404(db, current_user)
     fields = _validated_application_fields(db, profile, req)
     # C-52: a comparison started from a saved link must record its application through that link, which checks the approved
-    # résumé. Recording it here would bypass that check.
+    # resume. Recording it here would bypass that check.
     if fields.get("scan_history_id") is not None:
         scan_row = db.get(ScanHistory, fields["scan_history_id"])
         linked_id = ((scan_row.result_data or {}) if scan_row is not None else {}).get("opportunity_id")
         if linked_id and db.query(Opportunity.id).filter_by(id=linked_id, career_profile_id=profile.id).first() is not None:
-            raise HTTPException(status_code=409, detail="This job was compared from a saved link. Record the application from that saved job, so the approved résumé is checked.")
+            raise HTTPException(status_code=409, detail="This job was compared from a saved link. Record the application from that saved job, so the approved resume is checked.")
     entry = Application(career_profile_id=profile.id, **fields)
     db.add(entry)
     db.commit()
@@ -1994,7 +1994,7 @@ async def update_application(
     if entry is None:
         raise HTTPException(status_code=404, detail="Application not found.")
     fields = _validated_application_fields(db, profile, req)
-    # C-52: an application recorded from a saved job keeps the résumé it was recorded with. Any change to its reference is refused,
+    # C-52: an application recorded from a saved job keeps the resume it was recorded with. Any change to its reference is refused,
     # including clearing it. Legacy applications (no saved job) are unaffected.
     if _application_recorded_from_job(db, entry) and fields.get("resume_version_id") != entry.resume_version_id:
         db.rollback()
@@ -2409,7 +2409,7 @@ async def export_career_profile_readable(
         docx_bytes = build_profile_copy_bytes(data, name, contact)
     except Exception as e:
         logger.error("Readable profile copy failed: %s", e.__class__.__name__)
-        raise HTTPException(status_code=500, detail="We couldn't build your readable copy. Please try again.")
+        raise HTTPException(status_code=500, detail="We couldn’t build your readable copy. Please try again.")
     filename = f"My_Career_Profile_{datetime.now(timezone.utc).strftime('%Y-%m-%d')}.docx"
     return Response(
         content=docx_bytes,

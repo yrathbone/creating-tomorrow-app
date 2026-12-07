@@ -138,5 +138,5 @@ test("signInProblem: an expired invitation gets a plain next step; other errors 
   assert.match(expired, /email us/i);
   assert.doesNotMatch(expired, /Temporary password has expired and must be reset/, "never show the raw service text");
   assert.equal(ctx.signInProblem({ code: "NotAuthorizedException", message: "Incorrect username or password." }), "Incorrect username or password.");
-  assert.equal(ctx.signInProblem(null), "Login failed.");
+  assert.equal(ctx.signInProblem(null), "We couldn’t sign you in. Please try again.");
 });

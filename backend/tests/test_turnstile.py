@@ -101,7 +101,7 @@ class GateTests(unittest.TestCase):
             for path in PUBLIC_AI:
                 res = self.post(path)
                 self.assertEqual(res.status_code, 403, path)
-                self.assertIn("confirm that you're a person", res.json()["detail"])
+                self.assertIn("confirm that you’re a person", res.json()["detail"])
 
     def test_a_bad_token_is_refused_and_a_good_one_goes_through_to_the_tool(self):
         with mock.patch.dict(os.environ, KEYS):

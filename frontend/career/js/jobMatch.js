@@ -1242,7 +1242,7 @@ document.getElementById("job-applied-save-btn").addEventListener("click", async 
   saveBtn.disabled = true;
   try {
     if (jobState.opportunityId) {
-      // C-52: a comparison started from a saved link is recorded through that link, which checks the approved résumé.
+      // C-52: a comparison started from a saved link is recorded through that link, which checks the approved resume.
       await recordSavedJobApplication(jobState.opportunityId, document.getElementById("job-applied-date").value || null);
       document.getElementById("job-applied-form").hidden = true;
       msg.textContent = "Recorded for this saved job. It is now in your tracker, and you can add a follow-up date on the saved link.";
@@ -1445,7 +1445,7 @@ document.getElementById("job-opportunity-approve-btn").addEventListener("click",
   status.textContent = message;
 });
 
-// Records the application for a saved job through the saved-link route. The server refuses it unless a résumé is approved
+// Records the application for a saved job through the saved-link route. The server refuses it unless a resume is approved
 // for that job and the approval is still current; the check here only gives a clearer message earlier.
 async function recordSavedJobApplication(opportunityId, appliedOn) {
   // Read the link again first, so the check uses the approval as it is now (another tab may have changed it).
@@ -1453,7 +1453,7 @@ async function recordSavedJobApplication(opportunityId, appliedOn) {
   const items = typeof allOpportunities !== "undefined" ? allOpportunities : [];
   const item = items.find((o) => o.id === opportunityId);
   if (item && (!item.approval || item.approval.status !== "current")) {
-    throw new Error("Approve the résumé for this saved job before you record the application.");
+    throw new Error("Approve the resume for this saved job before you record the application.");
   }
   const res = await authedFetch("/api/career/opportunities/" + opportunityId + "/record-application", {
     method: "POST",

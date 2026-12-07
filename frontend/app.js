@@ -311,7 +311,7 @@ generateBtn.addEventListener("click", async () => {
     URL.revokeObjectURL(url);
 
     const generateSuccess = document.getElementById("generate-success");
-    generateSuccess.textContent = "Your resume is downloading. Need another version (like switching ATS mode)? Generate again below. Otherwise, you're all set.";
+    generateSuccess.textContent = "Your resume is downloading. Need another version (like switching ATS mode)? Generate again below. Otherwise, you’re all set.";
     generateSuccess.hidden = false;
     document.getElementById("finish-btn").hidden = false;
   } catch (err) {
