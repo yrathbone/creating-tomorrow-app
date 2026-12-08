@@ -19,9 +19,11 @@ cannot forge it). X-Forwarded-For is ignored on purpose: Render appends to it in
 import hashlib
 import ipaddress
 import os
+import re
 import threading
 import time
 from collections import deque
+from uuid import uuid4
 
 from fastapi import Depends, HTTPException
 from starlette.responses import JSONResponse
@@ -176,25 +178,40 @@ def _ip_key(raw) -> str:
     return str(ip)
 
 
-def client_key(headers: dict, client) -> str:
-    """The visitor's address as a rate-limit key. IPv6 visitors are grouped by their /64 (one household or device owns a whole /64).
-
-    CF-Connecting-IP is trusted on the assumption that every request crossed Cloudflare. Optional hardening (Q1,
-    2026-12-04, review only): with CT_EDGE_SECRET set, the header is trusted only on requests that carry our zone's
-    secret in X-CT-Edge. CT_EDGE_MODE=shadow (default) keeps the old key and logs unverified requests; strict puts every
-    unverified request in one shared bucket, so faked addresses cannot multiply the per-visitor allowance."""
-    raw = None
+def _client_identity(headers: dict, client) -> tuple[str, str]:
+    """Return the limiter key and a fixed label for its selected source."""
     if headers.get("cf-ray") and headers.get("cf-connecting-ip"):
-        raw = headers["cf-connecting-ip"].strip()
+        key = _ip_key(headers["cf-connecting-ip"].strip())
+        source = "cf-connecting-ip"
     elif client:
-        raw = client[0]
-    key = _ip_key(raw)
-    verified = _edge_verified(headers)
-    if verified is False:
+        key = _ip_key(client[0])
+        source = "asgi-client"
+    else:
+        key, source = "unknown", "unknown"
+
+    if _edge_verified(headers) is False:
         print(f"[abuse] request without the edge header visitor={_short(key)}")
         if os.environ.get("CT_EDGE_MODE", "shadow").strip().lower() == "strict":
-            return UNVERIFIED_EDGE_KEY
-    return key
+            return UNVERIFIED_EDGE_KEY, "unverified-edge"
+    return key, source if key != "unknown" else "unknown"
+
+
+def client_key(headers: dict, client) -> str:
+    """Return the visitor limiter key, grouping IPv6 addresses by /64."""
+    return _client_identity(headers, client)[0]
+
+
+def _log_staging_identity(headers: dict, source: str) -> None:
+    # Temporary diagnostic for #239. Remove after collecting staging evidence.
+    if (
+        os.environ.get("CT_STAGING_LIMITER_DIAGNOSTIC") != "1"
+        or os.environ.get("RENDER_SERVICE_ID") != "srv-dbrs86l6e07s738321tg"
+    ):
+        return
+    request_id = headers.get("rndr-id", "")
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}", request_id):
+        request_id = uuid4().hex
+    print(f"[limiter-diagnostic] source={source} request_id={request_id}")
 
 
 def _short(key: str) -> str:
@@ -239,7 +256,8 @@ class AbuseGuardMiddleware:
             if paused:  # the monthly AI allowance is spent: answer at once, without counting the visitor or calling the AI service
                 status, message, extra = paused
                 return await JSONResponse({"detail": message}, status_code=status, headers=extra)(scope, receive, send)
-            key = client_key(headers, scope.get("client"))
+            key, source = _client_identity(headers, scope.get("client"))
+            _log_staging_identity(headers, source)
             allowed, wait = LIMITER.check(f"ip:{key}", rules_from_env("RATE_LIMIT_PUBLIC_IP"))
             if allowed:
                 allowed, wait = LIMITER.check("global:public-ai", rules_from_env("RATE_LIMIT_PUBLIC_GLOBAL"))
