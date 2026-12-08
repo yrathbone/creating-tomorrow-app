@@ -17,6 +17,7 @@ The visitor's address comes from Cloudflare's CF-Connecting-IP header (Render's 
 cannot forge it). X-Forwarded-For is ignored on purpose: Render appends to it instead of replacing it, so it can be forged.
 """
 import hashlib
+import hmac
 import ipaddress
 import os
 import threading
@@ -153,13 +154,20 @@ def reset() -> None:
     IN_FLIGHT.reset()
 
 
-def client_key(headers: dict, client) -> str:
-    """The visitor's address as a rate-limit key. IPv6 visitors are grouped by their /64 (one household or device owns a whole /64)."""
-    raw = None
-    if headers.get("cf-ray") and headers.get("cf-connecting-ip"):
-        raw = headers["cf-connecting-ip"].strip()
-    elif client:
-        raw = client[0]
+EDGE_HEADER = "x-ct-edge"            # set by our own Cloudflare zone (Transform Rule), never by a browser
+UNVERIFIED_EDGE_KEY = "unverified-edge"
+
+
+def _edge_verified(headers: dict) -> bool | None:
+    """None when no edge secret is configured (old behaviour). Otherwise whether the request carries our zone's secret."""
+    secret = os.environ.get("CT_EDGE_SECRET", "")
+    if not secret:
+        return None
+    # compare_digest raises TypeError on non-ASCII str, so compare bytes: any header value is then a plain match or mismatch.
+    return hmac.compare_digest(headers.get(EDGE_HEADER, "").encode("utf-8"), secret.encode("utf-8"))
+
+
+def _ip_key(raw) -> str:
     try:
         ip = ipaddress.ip_address(raw)
     except (ValueError, TypeError):
@@ -167,6 +175,22 @@ def client_key(headers: dict, client) -> str:
     if ip.version == 6:
         return str(ipaddress.ip_network(f"{ip}/64", strict=False))
     return str(ip)
+
+
+def client_key(headers: dict, client) -> str:
+    """The visitor's limiter key, grouping IPv6 addresses by /64. Without a verified edge header, strict mode uses one shared key."""
+    if headers.get("cf-ray") and headers.get("cf-connecting-ip"):
+        key = _ip_key(headers["cf-connecting-ip"].strip())
+    elif client:
+        key = _ip_key(client[0])
+    else:
+        key = "unknown"
+
+    if _edge_verified(headers) is False:
+        print(f"[abuse] request without the edge header visitor={_short(key)}")
+        if os.environ.get("CT_EDGE_MODE", "shadow").strip().lower() == "strict":
+            return UNVERIFIED_EDGE_KEY
+    return key
 
 
 def _short(key: str) -> str:
