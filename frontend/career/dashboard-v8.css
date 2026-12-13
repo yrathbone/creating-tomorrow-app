@@ -429,6 +429,10 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-col
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links,
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 1; grid-row: auto; }
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { margin-left: 0; }
+  /* The preferred layout column drops its desktop offset here, so it stays inside the panel edge at phone widths. */
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { margin-left: 0; justify-self: stretch; }
+  /* The select fills its column instead of the fixed 250px desktop width, so it cannot run past the panel. */
+  body.chrome-v6.dashboard-v4 #profile-basics-form #profile-resume-layout { width: 100%; max-width: 100%; min-width: 0; }
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1; }
 }
 
