@@ -138,11 +138,12 @@ class SlidingWindowLimiter:
         now = time.monotonic() if now is None else now
         longest = max(window for _, window in rules)
         with self._lock:
-            hits = self._hits.setdefault(key, deque())
-            wait = self._trim_and_wait(hits, rules, longest, now)
+            # A check never stores a key: a refused hit leaves no empty entry behind (see admit).
+            hits = self._hits.get(key)
+            wait = self._trim_and_wait(hits if hits is not None else deque(), rules, longest, now)
             if wait:
                 return False, wait
-            hits.append(now)
+            self._hits.setdefault(key, deque()).append(now)
             if len(self._hits) > self.MAX_KEYS:
                 self._prune(now, longest)
             return True, 0
@@ -162,16 +163,22 @@ class SlidingWindowLimiter:
         now = time.monotonic() if now is None else now
         longest = max(max(window for _, window in rules) for _, _, rules in scopes)
         with self._lock:
+            # Checks read existing keys only. A key is stored when it is charged, never when it is merely checked, so a
+            # refused request (by any scope) cannot grow the table; a missing key is treated as an empty window.
             for label, key, rules in scopes:
-                wait = self._trim_and_wait(self._hits.setdefault(key, deque()), rules, max(w for _, w in rules), now)
+                hits = self._hits.get(key)
+                wait = self._trim_and_wait(hits if hits is not None else deque(), rules,
+                                           max(w for _, w in rules), now)
                 if wait:
                     return label, wait
             if slot is not None and not slot.acquire():
                 for key in charge_on_busy:
                     self._hits.setdefault(key, deque()).append(now)
+                if len(self._hits) > self.MAX_KEYS:
+                    self._prune(now, longest)
                 return "busy", 30
             for _, key, _ in scopes:
-                self._hits[key].append(now)
+                self._hits.setdefault(key, deque()).append(now)
             if len(self._hits) > self.MAX_KEYS:
                 self._prune(now, longest)
             return "ok", 0

@@ -361,5 +361,68 @@ class StrictEdgeTests(unittest.TestCase):
         self.assertEqual(edge_config_problems(), [])
 
 
+class _FullSlot:
+    """A concurrency slot that is always busy (synthetic)."""
+    def acquire(self):
+        return False
+
+
+class RefusalStateBoundTests(unittest.TestCase):
+    """Regression for #389: refused and busy admissions must not grow the limiter table with uncharged keys."""
+
+    ACCOUNT_RULES = [(10, 60)]
+    AGGREGATE_RULES = [(1, 60)]
+
+    def test_refused_aggregate_admissions_store_no_account_keys(self):
+        limiter = SlidingWindowLimiter()
+        limiter.pin(AGGREGATE_USER_KEY)
+        self.assertEqual(limiter.admit([("aggregate", AGGREGATE_USER_KEY, self.AGGREGATE_RULES)], now=1000.0), ("ok", 0))
+        for n in range(20010):  # 20010 distinct accounts, all refused by the shared 1/60 aggregate at the same instant
+            outcome, wait = limiter.admit(
+                [("account", f"user:{n}", self.ACCOUNT_RULES), ("aggregate", AGGREGATE_USER_KEY, self.AGGREGATE_RULES)],
+                now=1000.0)
+            self.assertEqual(outcome, "aggregate")
+            self.assertGreaterEqual(wait, 1)
+        self.assertEqual(set(limiter._hits), {AGGREGATE_USER_KEY})  # no uncharged account keys retained
+        self.assertEqual(len(limiter._hits[AGGREGATE_USER_KEY]), 1)  # the aggregate was not charged for any refusal
+
+    def test_refused_single_scope_checks_store_no_extra_keys(self):
+        limiter = SlidingWindowLimiter()
+        self.assertEqual(limiter.check("seed", [(1, 60)], now=0.0), (True, 0))
+        for _ in range(2000):  # every call is refused: the key is already at its limit
+            allowed, wait = limiter.check("seed", [(1, 60)], now=0.0)
+            self.assertFalse(allowed)
+            self.assertGreaterEqual(wait, 1)
+        self.assertEqual(set(limiter._hits), {"seed"})
+        self.assertEqual(len(limiter._hits["seed"]), 1)  # refused hits are not counted
+
+    def test_busy_charges_respect_the_key_cap_and_never_charge_the_aggregate(self):
+        limiter = SlidingWindowLimiter()
+        limiter.pin(AGGREGATE_USER_KEY)
+        for n in range(20010):  # every request finds the concurrency cap full; only its own account is charged
+            outcome, wait = limiter.admit(
+                [("account", f"user:{n}", self.ACCOUNT_RULES), ("aggregate", AGGREGATE_USER_KEY, [(10**6, 60)])],
+                slot=_FullSlot(), charge_on_busy=(f"user:{n}",), now=1000.0)
+            self.assertEqual((outcome, wait), ("busy", 30))
+        self.assertLessEqual(len(limiter._hits), SlidingWindowLimiter.MAX_KEYS + 1)
+        self.assertNotIn(AGGREGATE_USER_KEY, limiter._hits)  # a busy refusal never charges the shared aggregate
+
+    def test_admission_succeeds_again_after_the_window_expires(self):
+        limiter = SlidingWindowLimiter()
+        limiter.pin(AGGREGATE_USER_KEY)
+        self.assertEqual(limiter.admit([("aggregate", AGGREGATE_USER_KEY, self.AGGREGATE_RULES)], now=1000.0), ("ok", 0))
+        self.assertEqual(
+            limiter.admit([("account", "user:x", self.ACCOUNT_RULES), ("aggregate", AGGREGATE_USER_KEY, self.AGGREGATE_RULES)],
+                          now=1030.0)[0],
+            "aggregate")
+        self.assertNotIn("user:x", limiter._hits)  # refused by the aggregate: the account was not stored
+        outcome = limiter.admit(
+            [("account", "user:x", self.ACCOUNT_RULES), ("aggregate", AGGREGATE_USER_KEY, self.AGGREGATE_RULES)],
+            now=1060.5)
+        self.assertEqual(outcome, ("ok", 0))
+        self.assertEqual(len(limiter._hits["user:x"]), 1)
+        self.assertEqual(len(limiter._hits[AGGREGATE_USER_KEY]), 1)  # the 1000.0 hit has expired; only the new one is held
+
+
 if __name__ == "__main__":
     unittest.main()
