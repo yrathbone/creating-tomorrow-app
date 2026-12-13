@@ -378,12 +378,13 @@
           </div>
           <div class="mc-identity-section mc-identity-layout">
             <label class="field"><span>Preferred Resume Layout</span>
-              <select id="profile-resume-layout" data-resume-layout>
-                <option value="classic">Classic: centered, shaded headings</option>
-                <option value="modern">Modern: clean, left-aligned, navy accents</option>
-                <option value="traditional">Traditional: serif, conservative</option>
+              <select id="profile-resume-layout" data-resume-layout aria-describedby="profile-resume-layout-desc">
+                <option value="classic">Classic</option>
+                <option value="modern">Modern</option>
+                <option value="traditional">Traditional</option>
               </select>
             </label>
+            <p class="hint layout-desc" id="profile-resume-layout-desc">Centered layout with shaded section headings.</p>
             <figure class="layout-preview">
               <button type="button" class="layout-preview-page" id="profile-layout-preview" data-layout="classic" aria-label="Enlarge the Classic resume preview"></button>
             </figure>
