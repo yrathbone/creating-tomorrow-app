@@ -16,9 +16,10 @@ own count (so the real limit is a multiple). Every number can be changed with an
 The visitor's address comes from Cloudflare's CF-Connecting-IP header (Render's edge is Cloudflare, so a visitor
 cannot forge it). X-Forwarded-For is ignored on purpose: Render appends to it instead of replacing it, so it can be forged.
 """
-import hashlib
+import hmac
 import ipaddress
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -153,13 +154,36 @@ def reset() -> None:
     IN_FLIGHT.reset()
 
 
-def client_key(headers: dict, client) -> str:
-    """The visitor's address as a rate-limit key. IPv6 visitors are grouped by their /64 (one household or device owns a whole /64)."""
-    raw = None
-    if headers.get("cf-ray") and headers.get("cf-connecting-ip"):
-        raw = headers["cf-connecting-ip"].strip()
-    elif client:
-        raw = client[0]
+EDGE_HEADER = "x-ct-edge"            # set by our own Cloudflare zone (Transform Rule), never by a browser
+UNVERIFIED_EDGE_KEY = "unverified-edge"
+
+
+_PRINTABLE_ASCII_SECRET = re.compile(r"[!-~]+")  # visible ASCII, no spaces: a header value is trimmed of surrounding whitespace
+_invalid_secret_reported = False
+
+
+def _edge_verified(headers: dict) -> bool | None:
+    """None when no edge secret is configured (old behaviour). Otherwise whether the request carries our zone's secret.
+    An invalid configured secret never matches, so every request counts as unverified (fails closed in strict mode)."""
+    global _invalid_secret_reported
+    secret = os.environ.get("CT_EDGE_SECRET", "")
+    if not secret:
+        return None
+    if not _PRINTABLE_ASCII_SECRET.fullmatch(secret):
+        if not _invalid_secret_reported:  # report once; never print the value or its length
+            _invalid_secret_reported = True
+            print("[abuse] CT_EDGE_SECRET is not printable ASCII; every request is treated as unverified")
+        return False
+    # Headers arrive decoded as latin-1, so encoding back recovers the exact bytes on the wire. Compare bytes on both
+    # sides: a non-ASCII header is then a plain mismatch, never a TypeError or a match against a different encoding.
+    try:
+        supplied = headers.get(EDGE_HEADER, "").encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return hmac.compare_digest(supplied, secret.encode("ascii"))
+
+
+def _ip_key(raw) -> str:
     try:
         ip = ipaddress.ip_address(raw)
     except (ValueError, TypeError):
@@ -169,8 +193,19 @@ def client_key(headers: dict, client) -> str:
     return str(ip)
 
 
-def _short(key: str) -> str:
-    return hashlib.sha256(key.encode()).hexdigest()[:8]
+def client_key(headers: dict, client) -> str:
+    """The visitor's limiter key, grouping IPv6 addresses by /64. Without a verified edge header, strict mode uses one shared key."""
+    if headers.get("cf-ray") and headers.get("cf-connecting-ip"):
+        key = _ip_key(headers["cf-connecting-ip"].strip())
+    elif client:
+        key = _ip_key(client[0])
+    else:
+        key = "unknown"
+
+    # No per-request logging here: an unverified request is not reported, so no visitor identifier, address or header value is written per request.
+    if _edge_verified(headers) is False and os.environ.get("CT_EDGE_MODE", "shadow").strip().lower() == "strict":
+        return UNVERIFIED_EDGE_KEY
+    return key
 
 
 def _json(status: int, detail: str, retry_after: int | None = None) -> JSONResponse:
@@ -216,17 +251,17 @@ class AbuseGuardMiddleware:
             if allowed:
                 allowed, wait = LIMITER.check("global:public-ai", rules_from_env("RATE_LIMIT_PUBLIC_GLOBAL"))
             if not allowed:
-                print(f"[abuse] rate limit on {path} visitor={_short(key)} retry_after={wait}s")
+                print(f"[abuse] rate limit on {path} retry_after={wait}s")
                 return await _json(429, RATE_MESSAGE, wait)(scope, receive, send)
             if turnstile.enabled():
                 # the invisible bot check: no genuine token, no AI call (after the cheap rate limit, so floods of bad tokens are capped)
                 token = headers.get(turnstile.TOKEN_HEADER, "")
                 if not token or len(token) > turnstile.MAX_TOKEN_LENGTH:
-                    print(f"[abuse] bot check: no usable token on {path} visitor={_short(key)}")
+                    print(f"[abuse] bot check: no usable token on {path}")
                     return await _json(403, turnstile.FAILED_MESSAGE)(scope, receive, send)
                 ok, reason = await turnstile.verify_async(token)
                 if not ok:
-                    print(f"[abuse] bot check {reason} on {path} visitor={_short(key)}")
+                    print(f"[abuse] bot check {reason} on {path}")
                     if reason == "unreachable":
                         return await _json(503, turnstile.UNAVAILABLE_MESSAGE, 30)(scope, receive, send)
                     return await _json(403, turnstile.FAILED_MESSAGE)(scope, receive, send)
