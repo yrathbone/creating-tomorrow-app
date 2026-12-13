@@ -15,7 +15,7 @@ const GREEN = {
   "elevate.html": ["upload-btn"],
   "tool.html": ["analyze-btn"],
   "prepare.html": ["prepare-btn"],
-  "spotlight.html": ["review-btn", "compare-signin-btn"],
+  "spotlight.html": ["review-btn", "compare-signin-btn", "compare-run-btn"],
 };
 const CRIMSON = {
   "career/login.html": ["build-resume-open-btn", "general-resume-build-btn", "job-build-btn"],

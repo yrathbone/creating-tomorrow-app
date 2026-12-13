@@ -187,6 +187,7 @@ reviewBtn.addEventListener("click", async () => {
     stepLoading.hidden = true;
     renderResults(data);
     stepResults.hidden = false;
+    refreshCompareControls();
   } catch (err) {
     stopProcessingState(stepLoading);
     stepLoading.hidden = true;
@@ -436,6 +437,66 @@ document.getElementById("step-results").addEventListener("click", (e) => {
   copyToClipboard(btn, target.textContent, target);
 });
 
+// --- Signed-in session for the Build and Compare sections ------------------
+// Both sections use the session the sign-in library already keeps for this browser tab (career/js/auth.js), so a person
+// who came here from the dashboard in this tab does not type their password again. Each action checks that session again
+// at the moment of the click. When there is no valid session, the sign-in form is shown instead. Nothing here stores a
+// password or a token: the only thing kept is the account id, so one account's output is never shown for another.
+const SESSION_ENDED_MESSAGE = "Your session has ended. Please sign in again.";
+const SIGN_IN_UNREACHABLE_MESSAGE = "Couldn’t reach the sign-in service. Please try again.";
+const ACCOUNT_CHANGED_MESSAGE = "The signed-in account changed, so this comparison was cleared. Compare again to continue.";
+let activeAccount = null; // id of the account whose private output is on the page
+let privateEpoch = 0; // goes up whenever private output is cleared, so a late response from before that is dropped
+
+function isTransientSignInError(err) {
+  const code = err && err.code;
+  return code === "NetworkError" || code === "TooManyRequestsException" || code === "InternalErrorException" || code === "LimitExceededException";
+}
+
+function sessionError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+// Resolves with the access token and account id of the session in this tab. Rejects with code "SESSION_ENDED" when there is no
+// valid session, or with the sign-in service's own code when the service could not be reached.
+async function currentSpotlightSession() {
+  let session;
+  try {
+    session = await getValidSession();
+  } catch (err) {
+    if (isTransientSignInError(err)) throw sessionError("TRANSIENT", SIGN_IN_UNREACHABLE_MESSAGE);
+    throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
+  }
+  const access = session.getAccessToken();
+  return { token: access.getJwtToken(), sub: access.decodePayload().sub };
+}
+
+// Remembers which account the page's private output belongs to. A different account clears that output first.
+function noteAccount(sub) {
+  if (activeAccount !== null && activeAccount !== sub) clearPrivateOutput();
+  activeAccount = sub;
+}
+
+// Removes everything signed-in on the page: the comparison, the Build draft, and the sign-in fields. Anything still in
+// flight from before this call is dropped when it arrives.
+function clearPrivateOutput() {
+  privateEpoch += 1;
+  activeAccount = null;
+  resetCompare();
+  compareRoles = [];
+  compareAccount = null;
+  buildToken = null;
+  for (const id of ["build-results", "build-error", "compare-error"]) document.getElementById(id).hidden = true;
+  for (const id of ["build-headlines", "build-about", "build-skills", "build-experience", "build-questions"]) {
+    document.getElementById(id).textContent = "";
+  }
+  document.getElementById("build-password").value = "";
+  document.getElementById("compare-password").value = "";
+  document.getElementById("build-resume-input").value = "";
+}
+
 // --- Build my LinkedIn ------------------------------------------------------
 // A second tab on this page. It drafts LinkedIn section wording from the signed-in person's saved Career Profile, and
 // optionally from one resume for this request only. Nothing is saved or posted. The access token is kept in memory only,
@@ -472,11 +533,30 @@ function showSpotlightTab(tab) {
 
   const section = document.getElementById("build-linkedin");
   section.hidden = !building;
-  if (building) section.scrollIntoView({ block: "start" });
+  if (building) {
+    refreshBuildControls();
+    section.scrollIntoView({ block: "start" });
+  }
 }
 
 document.getElementById("tab-review").addEventListener("click", () => showSpotlightTab("review"));
 document.getElementById("tab-build").addEventListener("click", () => showSpotlightTab("build"));
+
+// Shows either the options (a valid session in this tab) or the sign-in form. Checking the session makes no profile or AI call.
+function setBuildSignedIn(signedIn) {
+  document.getElementById("build-signin-block").hidden = signedIn;
+  document.getElementById("build-options").hidden = !signedIn;
+}
+
+async function refreshBuildControls() {
+  try {
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    setBuildSignedIn(true);
+  } catch (err) {
+    setBuildSignedIn(false);
+  }
+}
 
 document.getElementById("build-signin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -485,16 +565,18 @@ document.getElementById("build-signin-form").addEventListener("submit", async (e
   errorEl.hidden = true;
   btn.disabled = true;
   try {
-    const { accessToken } = await signIn(
+    const result = await signIn(
       document.getElementById("build-email").value.trim(),
       document.getElementById("build-password").value
     );
-    buildToken = accessToken;
+    // A first sign-in with an invitation password needs a new password first; this page does not handle that step.
+    if (result.newPasswordRequired) throw sessionError("NEW_PASSWORD", "Couldn’t sign in. Please try again.");
     document.getElementById("build-password").value = "";
-    document.getElementById("build-signin-block").hidden = true;
-    document.getElementById("build-options").hidden = false;
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    setBuildSignedIn(true);
   } catch (err) {
-    showError(errorEl, (err && err.message) || "Couldn’t sign in. Please try again.");
+    showError(errorEl, (err && err.code === "TRANSIENT") ? SIGN_IN_UNREACHABLE_MESSAGE : ((err && err.message) || "Couldn’t sign in. Please try again."));
   } finally {
     btn.disabled = false;
   }
@@ -577,18 +659,28 @@ document.getElementById("build-run-btn").addEventListener("click", async () => {
   runBtn.disabled = true;
   loading.hidden = false;
   try {
+    // The session is checked again at the moment of this click. The request is sent once; it is never retried.
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    buildToken = session.token;
+    const epoch = privateEpoch;
     const res = await fetch("/api/career/linkedin-build", {
       method: "POST",
       headers: { Authorization: "Bearer " + buildToken },
       body,
     });
+    if (epoch !== privateEpoch) return; // the page cleared its private output while this was waiting: drop the reply
     if (!res.ok) {
+      if (res.status === 401) throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
       const err = await res.json().catch(() => ({}));
       throw new Error(typeof err.detail === "string" ? err.detail : `Request failed (${res.status})`);
     }
-    renderBuildDraft(await res.json());
+    const data = await res.json();
+    if (epoch !== privateEpoch) return;
+    renderBuildDraft(data);
   } catch (err) {
-    showError(errorEl, (err && err.message) || "Couldn’t build your draft. Please try again.");
+    if (err && err.code === "SESSION_ENDED") setBuildSignedIn(false);
+    showError(errorEl, (err && err.code === "TRANSIENT") ? SIGN_IN_UNREACHABLE_MESSAGE : ((err && err.message) || "Couldn’t build your draft. Please try again."));
   } finally {
     loading.hidden = true;
     runBtn.disabled = false;
@@ -604,13 +696,11 @@ document.getElementById("build-linkedin").addEventListener("click", (e) => {
 });
 
 // --- Compare with the signed-in person's Career Profile skills -------------
-// The public review can't know who is looking, so this section asks for a sign-in.
-// This page uses the access token from that sign-in from memory only (compareToken),
-// but the sign-in library also keeps the session in this browser tab's sessionStorage,
-// not localStorage, until the tab closes (see career/js/auth.js). Nothing is added to the
-// profile unless the person leaves it ticked and presses the button.
-let compareToken = null;
+// The public review can't know who is looking, so this section needs a signed-in session in this tab. It uses the session
+// the sign-in library keeps for this tab (career/js/auth.js); when there is none, the sign-in form is shown. Nothing is added
+// to the profile unless the person leaves it ticked and presses the button.
 let compareRoles = [];
+let compareAccount = null; // account the comparison on the page belongs to; additions must come from that account
 
 function resetCompare() {
   document.getElementById("compare-results").hidden = true;
@@ -621,17 +711,38 @@ function resetCompare() {
   document.getElementById("compare-roles-msg").hidden = true;
 }
 
-async function runCompare() {
+// Shows the Compare action when a valid session is in this tab, and the sign-in form otherwise.
+function setCompareSignedIn(signedIn) {
+  document.getElementById("compare-run-btn").hidden = !signedIn;
+  document.getElementById("compare-signin-form").hidden = signedIn;
+}
+
+async function refreshCompareControls() {
+  try {
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    setCompareSignedIn(true);
+  } catch (err) {
+    setCompareSignedIn(false);
+  }
+}
+
+// Sends the review to the comparison endpoint once, with the token of the session checked for this request.
+async function runCompare(token, sub) {
+  const epoch = privateEpoch;
   const res = await fetch("/api/career/linkedin-skill-compare", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + compareToken },
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
     body: JSON.stringify({ review: lastReviewData }),
   });
   if (!res.ok) {
+    if (res.status === 401) throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `Request failed (${res.status})`);
   }
   const data = await res.json();
+  if (epoch !== privateEpoch) return; // the page cleared its private output while this was waiting: drop the reply
+  compareAccount = sub;
 
   const linkedinList = document.getElementById("compare-linkedin-list");
   const copyBtn = document.getElementById("compare-copy-btn");
@@ -687,6 +798,45 @@ async function runCompare() {
   document.getElementById("compare-results").hidden = false;
 }
 
+// Runs the comparison with the session in this tab, checked at the moment of the click. The person pressed Compare; nothing runs
+// on its own. The session is kept only in the sign-in library's tab storage; this page keeps no token of its own.
+async function compareWithSessionInTab() {
+  const errorEl = document.getElementById("compare-error");
+  const btn = document.getElementById("compare-run-btn");
+  errorEl.hidden = true;
+  if (!lastReviewData) return;
+  btn.disabled = true;
+  try {
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    await runCompare(session.token, session.sub);
+  } catch (err) {
+    handleCompareError(err, errorEl);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Shows the right message for a failed comparison or addition, and brings the sign-in form back when the session has ended.
+function handleCompareError(err, errorEl) {
+  if (err && err.code === "ACCOUNT_CHANGED") {
+    clearPrivateOutput();
+    showError(errorEl, ACCOUNT_CHANGED_MESSAGE);
+    return;
+  }
+  if (err && err.code === "SESSION_ENDED") setCompareSignedIn(false);
+  showError(errorEl, (err && err.code === "TRANSIENT") ? SIGN_IN_UNREACHABLE_MESSAGE : ((err && err.message) || "Couldn’t compare. Please try again."));
+}
+
+// The additions below must come from the same account the comparison belongs to. A different account clears the page instead.
+async function sessionForAddition() {
+  const session = await currentSpotlightSession();
+  if (session.sub !== compareAccount) throw sessionError("ACCOUNT_CHANGED", ACCOUNT_CHANGED_MESSAGE);
+  return session;
+}
+
+document.getElementById("compare-run-btn").addEventListener("click", compareWithSessionInTab);
+
 document.getElementById("compare-signin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = document.getElementById("compare-signin-btn");
@@ -695,15 +845,19 @@ document.getElementById("compare-signin-form").addEventListener("submit", async 
   if (!lastReviewData) return;
   btn.disabled = true;
   try {
-    const { accessToken } = await signIn(
+    const result = await signIn(
       document.getElementById("compare-email").value.trim(),
       document.getElementById("compare-password").value
     );
-    compareToken = accessToken;
+    // A first sign-in with an invitation password needs a new password first; this page does not handle that step.
+    if (result.newPasswordRequired) throw sessionError("NEW_PASSWORD", "Couldn’t sign in or compare. Please try again.");
     document.getElementById("compare-password").value = "";
-    await runCompare();
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    setCompareSignedIn(true);
+    await runCompare(session.token, session.sub);
   } catch (err) {
-    showError(errorEl, (err && err.message) || "Couldn’t sign in or compare. Please try again.");
+    handleCompareError(err, errorEl);
   } finally {
     btn.disabled = false;
   }
@@ -715,13 +869,16 @@ document.getElementById("compare-roles-add-btn").addEventListener("click", async
   btn.disabled = true;
   let added = 0;
   let failed = 0;
+  const epoch = privateEpoch;
   try {
+    const session = await sessionForAddition();
     for (const box of document.querySelectorAll("#compare-roles-list input[type=checkbox]")) {
       if (!box.checked) continue;
+      if (epoch !== privateEpoch) break;
       const role = compareRoles[Number(box.dataset.roleIndex)];
       const res = await fetch("/api/career/experiences", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + compareToken },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
         body: JSON.stringify({
           title: role.title,
           organization: role.organization || "Not stated",
@@ -731,6 +888,7 @@ document.getElementById("compare-roles-add-btn").addEventListener("click", async
           description: role.description || null,
         }),
       });
+      if (res.status === 401) throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
       if (res.ok) {
         added += 1;
         box.closest("li").remove(); // added roles leave the list
@@ -738,11 +896,14 @@ document.getElementById("compare-roles-add-btn").addEventListener("click", async
         failed += 1;
       }
     }
+    if (epoch !== privateEpoch) return;
     const remaining = document.querySelectorAll("#compare-roles-list input[type=checkbox]").length;
     if (added && remaining === 0) btn.hidden = true;
     msg.textContent = added
       ? added + (added === 1 ? " role" : " roles") + " added to your Career Profile. Open " + (added === 1 ? "it" : "them") + " on your dashboard (Roles tile) and add the dates."
       : failed ? "Couldn’t add that role. Please try again." : "Nothing was ticked.";
+  } catch (err) {
+    handleCompareError(err, document.getElementById("compare-error"));
   } finally {
     msg.hidden = false;
     btn.disabled = false;
@@ -754,20 +915,25 @@ document.getElementById("compare-add-btn").addEventListener("click", async () =>
   const btn = document.getElementById("compare-add-btn");
   btn.disabled = true;
   let added = 0;
+  const epoch = privateEpoch;
   try {
+    const session = await sessionForAddition();
     for (const box of document.querySelectorAll("#compare-profile-list input[type=checkbox]")) {
       if (!box.checked) continue;
+      if (epoch !== privateEpoch) break;
       const res = await fetch("/api/career/skills", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + compareToken },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
         body: JSON.stringify({ name: box.dataset.skill, source_text: null, experience_id: null }),
       });
+      if (res.status === 401) throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
       if (res.ok) {
         added += 1;
         // Added skills leave the list so nothing looks unfinished or broken.
         box.closest("li").remove();
       }
     }
+    if (epoch !== privateEpoch) return;
     const remaining = document.querySelectorAll("#compare-profile-list input[type=checkbox]").length;
     if (added && remaining === 0) {
       btn.hidden = true;
@@ -775,6 +941,8 @@ document.getElementById("compare-add-btn").addEventListener("click", async () =>
     } else {
       msg.textContent = added ? added + (added === 1 ? " skill" : " skills") + " added to your Career Profile. The rest are still waiting for your tick." : "Nothing was ticked.";
     }
+  } catch (err) {
+    handleCompareError(err, document.getElementById("compare-error"));
   } finally {
     msg.hidden = false;
     btn.disabled = false;
@@ -820,4 +988,14 @@ downloadReportBtn.addEventListener("click", async () => {
 document.getElementById("start-over-btn").addEventListener("click", () => {
   stepResults.hidden = true;
   stepInput.hidden = false;
+});
+
+// --- Back and forward ------------------------------------------------------
+// The browser can show this page again from its history with the earlier signed-in output still in memory. Remove that output,
+// then check the session again before any control is offered.
+window.addEventListener("pageshow", (e) => {
+  if (!e.persisted) return;
+  clearPrivateOutput();
+  refreshBuildControls();
+  refreshCompareControls();
 });
