@@ -89,3 +89,82 @@ Stop and roll back at once if any of these occur:
 4. Record the time, the setting, and the observed result in the private operations record. Do not paste values into this repository.
 
 Unset `RATE_LIMIT_UNVERIFIED_EDGE` to return the unverified key to the per-address rule.
+
+---
+
+## 6. Signed-in aggregate ceiling: `RATE_LIMIT_USER_GLOBAL` (assignment #388, prepared, not applied)
+
+| Setting | Values | Effect |
+|---|---|---|
+| `RATE_LIMIT_USER_GLOBAL` | unset or blank (default) | **No aggregate ceiling.** Behaviour is exactly as before: each account has only its own limit (`RATE_LIMIT_USER`) and the shared concurrency cap. |
+| `RATE_LIMIT_USER_GLOBAL` | `limit/seconds` list, e.g. `50/60,400/86400` (same grammar as the other limits) | One ceiling shared by **every** signed-in AI call: all accounts and all signed-in AI routes together. |
+| `RATE_LIMIT_USER_GLOBAL` | any other text | **Refused at startup.** The message names the setting and never its value. |
+
+How it behaves:
+- **Scope.** It applies to the signed-in AI routes only (the shared guard on those routes). Public tools keep `RATE_LIMIT_PUBLIC_IP` and `RATE_LIMIT_PUBLIC_GLOBAL` unchanged, and are not charged against this ceiling, nor are they charged by it.
+- **Atomic admission.** The account limit, the aggregate ceiling and the concurrency slot are checked under one lock. Under contention, the number admitted never exceeds the ceiling.
+- **No wrongful charge.** A refusal by the aggregate charges no account. A refusal by an account's own limit charges no aggregate. A busy refusal (no free slot) charges the account, as before, and never the aggregate.
+- **Answer.** HTTP 429 with a positive `Retry-After` and a member-facing sentence: "Our AI tools have reached their limit for a short time. Please wait a few minutes and try again." **This sentence is new and has not been reviewed under `docs/COPY-DECISIONS.md`.**
+- **Eviction.** The aggregate key is pinned, so churn in visitor or account keys cannot erase its history. The public global ceilings are pinned the same way.
+- **Pause.** The monthly AI pause is still checked first. A paused request is answered without counting anything.
+
+**Scope and limits of the count (state these in any record).**
+- **Per process, in memory.** The count lives in one process. A restart or redeploy resets it to zero. If the site ever runs more than one worker, each keeps its own count, so the real ceiling is a multiple of the setting. The site runs one worker today (`backend/abuse_guard.py` docstring).
+- **Requests, not spend.** It counts admitted calls to the signed-in AI routes. It does not measure tokens, cost or provider billing. One call can cost more than another, so a count limit is not a dollar limit.
+- **No spend enforcement.** This change does not stop provider charges. Provider spend is limited only by the provider's own cap, which is **unverified from this repository**.
+- **Not included.** No fairness across accounts beyond the ceiling, no slot reservation, and no increase in any spend.
+
+**Founder decision (not made here).** Whether to set `RATE_LIMIT_USER_GLOBAL`, and to what value. Inputs the founder needs: the expected signed-in AI requests per hour and per day; the per-call cost measured on staging with synthetic data (not assumed); and the provider cap and alert level as set in the provider's own dashboard. Leaving it unset keeps the current behaviour.
+
+## 7. Offline preflight: `backend/cloudflare_preflight.py` (assignment #388)
+
+Run from the backend folder, with the settings for the environment being checked in the process environment:
+
+```
+python3 cloudflare_preflight.py
+```
+
+- **Offline.** It opens no connection and calls no Cloudflare, Turnstile, Anthropic or other host. It reads only the local environment and runs the application's own logic on synthetic requests (RFC 5737 addresses; RFC 2606 names in tests).
+- **What it checks.** Every explicit edge, rate-limit and aggregate setting parses. Edge mode and secret pairing. Turnstile keys set as a pair, and the hostname allowlist explicitly set and well formed. The ingress contract: custom-domain requests with and without the edge header, platform requests, forged address headers, and direct requests carrying both Cloudflare headers.
+- **Output.** It names settings and states check results. It never prints a setting value, a secret, a hostname, a header value, an address or a visitor key. Hostnames are counted, not named.
+- **Exit status.** `0` when no check failed (warnings allowed). `1` when any check failed. A `fail` means do not start the step that depends on it.
+- **Known warning it reports, not hides.** In shadow mode, a direct request carrying both Cloudflare headers chooses its own visitor key (see section 1 and #387 O1). The preflight reports this as a warning until the platform path is decided.
+
+The preflight is **not** evidence of live behaviour. It proves only what the repository's code does with the given settings.
+
+## 8. Live evidence still required (founder or operator; no agent runs these)
+
+Required before any strict-mode or signed-in-ceiling pilot. Record the results in the private operations record, not here.
+
+1. The live Cloudflare rule on the intended zone adds the edge header only for that zone, and overwrites a forged copy from outside. (Rule identifier stays private.)
+2. The platform hostname: which requests reach it, whether the edge header is present, and the decision to accept, block or redirect it.
+3. Turnstile keys for the staging environment only; hostnames explicitly listed; one genuine token accepted by the staging host, observed by a person.
+4. The preflight run against the staging settings, exiting `0` with no `fail`, and each `warn` either fixed or decided by the founder.
+5. The unverified refusal rate on staging over a normal day, measured against the proposed `RATE_LIMIT_UNVERIFIED_EDGE`.
+6. For the signed-in ceiling: the per-call cost measured on staging with synthetic data, and the provider cap confirmed in the provider's dashboard. No paid calls are made to measure this from an agent.
+7. A log sample from the window showing no address, header value, secret, token, visitor key or account identifier.
+
+## 9. Provider budget decisions (founder)
+
+| Decision | Current state | Owner |
+|---|---|---|
+| `RATE_LIMIT_USER_GLOBAL` value, or leave unset | Unset (no aggregate ceiling) | Founder |
+| `RATE_LIMIT_UNVERIFIED_EDGE` (section 2) | Unset (per-address rule); proposal not applied | Founder |
+| Provider monthly cap and alert threshold | Set in the provider dashboard; **not verified from the repository** | Founder |
+| Whether the platform hostname is accepted as unverified | Undecided (section 3, path 2) | Founder |
+
+## 10. Stop conditions (add to section 3)
+
+Stop and roll back at once if any of these occur:
+- A signed-in member is refused by the aggregate while the measured count is below the agreed value (counter or setting mismatch).
+- Any `429` or `503` from a signed-in AI route arrives without a positive `Retry-After`.
+- Any log line carries an account identifier, a secret, a token, a header value or an address.
+- The preflight reports `fail` for the environment being checked.
+- Provider spend approaches the agreed alert level. This change does not enforce spend. Follow the provider's own controls as the founder decides.
+
+## 11. Rollback for section 6 and 7
+
+1. Unset `RATE_LIMIT_USER_GLOBAL` and restart. The previous behaviour is restored exactly; no code change is needed.
+2. Set `CT_EDGE_MODE` to `shadow` (or unset it), as in section 5.
+3. The preflight is read-only and changes nothing, so it needs no rollback.
+4. Code rollback, if ever needed, is to the parent commit of the change on the draft branch, and only with founder approval. Record the time, the setting and the observed result in the private operations record.

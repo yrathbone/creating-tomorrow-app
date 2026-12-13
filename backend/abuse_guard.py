@@ -81,11 +81,28 @@ def rules_from_env(name: str) -> list[tuple[int, int]]:
 
 
 UNVERIFIED_RULE_NAME = "RATE_LIMIT_UNVERIFIED_EDGE"   # strict mode only: the one allowance shared by all unverified traffic
-RATE_RULE_NAMES = ("RATE_LIMIT_PUBLIC_IP", "RATE_LIMIT_PUBLIC_GLOBAL", "RATE_LIMIT_USER", UNVERIFIED_RULE_NAME)
+AGGREGATE_USER_RULE_NAME = "RATE_LIMIT_USER_GLOBAL"  # one ceiling shared by every signed-in AI call, every account and route
+AGGREGATE_USER_KEY = "global:signed-in-ai"
+PUBLIC_GLOBAL_KEY = "global:public-ai"
+RATE_RULE_NAMES = ("RATE_LIMIT_PUBLIC_IP", "RATE_LIMIT_PUBLIC_GLOBAL", "RATE_LIMIT_USER", UNVERIFIED_RULE_NAME,
+                   AGGREGATE_USER_RULE_NAME)
 
 
 class EdgeConfigRejected(RuntimeError):
     """Deployment validation refused an explicit setting. The message names settings only, never their values."""
+
+
+def aggregate_user_rules() -> list[tuple[int, int]] | None:
+    """The signed-in aggregate ceiling, or None when RATE_LIMIT_USER_GLOBAL is unset or blank (no ceiling: current behaviour).
+    An explicit value that does not parse is refused at startup (edge_config_problems), so a running process never reads one.
+    If one ever did, no ceiling is applied; the per-account limit still applies."""
+    raw = os.environ.get(AGGREGATE_USER_RULE_NAME)
+    if not raw:  # empty means unset, as for the other limits; whitespace is an explicit value and is refused at startup
+        return None
+    try:
+        return parse_rules(raw)
+    except ValueError:
+        return None
 
 
 def unverified_rules() -> list[tuple[int, int]]:
@@ -102,12 +119,19 @@ def unverified_rules() -> list[tuple[int, int]]:
 
 
 class SlidingWindowLimiter:
-    """Counts hits per key inside rolling time windows. A refused hit is not counted, so a blocked visitor is freed as soon as the oldest hit ages out."""
+    """Counts hits per key inside rolling time windows. A refused hit is not counted, so a blocked visitor is freed as soon as the oldest hit ages out.
+    Pinned keys (the global ceilings) are never evicted, so churn in visitor or account keys cannot erase a ceiling's history."""
     MAX_KEYS = 20000
 
     def __init__(self):
         self._hits: dict[str, deque] = {}
+        self._pinned: set[str] = set()
         self._lock = threading.Lock()
+
+    def pin(self, key: str) -> None:
+        """Mark a key as never evicted. Only for a fixed, small set of keys (one per global ceiling), never per visitor."""
+        with self._lock:
+            self._pinned.add(key)
 
     def check(self, key: str, rules: list[tuple[int, int]], now: float | None = None) -> tuple[bool, int]:
         """Records a hit and returns (allowed, retry_after_seconds)."""
@@ -115,13 +139,7 @@ class SlidingWindowLimiter:
         longest = max(window for _, window in rules)
         with self._lock:
             hits = self._hits.setdefault(key, deque())
-            while hits and now - hits[0] >= longest:
-                hits.popleft()
-            wait = 0
-            for limit, window in rules:
-                recent = [t for t in hits if now - t < window]
-                if len(recent) >= limit:
-                    wait = max(wait, int(window - (now - recent[-limit])) + 1)
+            wait = self._trim_and_wait(hits, rules, longest, now)
             if wait:
                 return False, wait
             hits.append(now)
@@ -129,11 +147,52 @@ class SlidingWindowLimiter:
                 self._prune(now, longest)
             return True, 0
 
+    def admit(self, scopes: list[tuple[str, str, list[tuple[int, int]]]], slot=None, charge_on_busy: tuple[str, ...] = (),
+              now: float | None = None) -> tuple[str, int]:
+        """Atomic admission for one request across several scopes, under one lock.
+
+        scopes: (label, key, rules) that must ALL allow the request. Returns (outcome, wait):
+          ('ok', 0)            every scope allowed it and the slot (if given) was taken; every scope is charged once.
+          (label, wait)        a scope refused it (label names the scope); NOTHING is charged, so a refused request
+                               never uses up another scope's allowance.
+          ('busy', 30)        the scopes allowed it but no concurrency slot was free; only the keys in charge_on_busy are
+                               charged (the caller's own per-account allowance, as before), never the other scopes.
+        Lock order is always this limiter, then the slot's own lock, so the two never deadlock.
+        """
+        now = time.monotonic() if now is None else now
+        longest = max(max(window for _, window in rules) for _, _, rules in scopes)
+        with self._lock:
+            for label, key, rules in scopes:
+                wait = self._trim_and_wait(self._hits.setdefault(key, deque()), rules, max(w for _, w in rules), now)
+                if wait:
+                    return label, wait
+            if slot is not None and not slot.acquire():
+                for key in charge_on_busy:
+                    self._hits.setdefault(key, deque()).append(now)
+                return "busy", 30
+            for _, key, _ in scopes:
+                self._hits[key].append(now)
+            if len(self._hits) > self.MAX_KEYS:
+                self._prune(now, longest)
+            return "ok", 0
+
+    def _trim_and_wait(self, hits: deque, rules: list[tuple[int, int]], longest: float, now: float) -> int:
+        """Drops hits older than the longest window and returns how long to wait (0 = allowed). Records nothing."""
+        while hits and now - hits[0] >= longest:
+            hits.popleft()
+        wait = 0
+        for limit, window in rules:
+            recent = [t for t in hits if now - t < window]
+            if len(recent) >= limit:
+                wait = max(wait, int(window - (now - recent[-limit])) + 1)
+        return wait
+
     def _prune(self, now: float, longest: float) -> None:
-        for k in [k for k, h in self._hits.items() if not h or now - h[-1] >= longest]:
+        for k in [k for k, h in self._hits.items() if k not in self._pinned and (not h or now - h[-1] >= longest)]:
             del self._hits[k]
-        if len(self._hits) > self.MAX_KEYS:  # still too many live keys: drop the least recently active tenth
-            oldest = sorted(self._hits, key=lambda k: self._hits[k][-1])[: self.MAX_KEYS // 10]
+        if len(self._hits) > self.MAX_KEYS:  # still too many live keys: drop the least recently active tenth, never a pinned key
+            candidates = [k for k in self._hits if k not in self._pinned]
+            oldest = sorted(candidates, key=lambda k: self._hits[k][-1] if self._hits[k] else 0)[: self.MAX_KEYS // 10]
             for k in oldest:
                 del self._hits[k]
 
@@ -170,6 +229,8 @@ class InFlight:
 
 LIMITER = SlidingWindowLimiter()
 IN_FLIGHT = InFlight()
+LIMITER.pin(PUBLIC_GLOBAL_KEY)       # the AI-bill ceilings: a fixed key each, never evicted by visitor churn
+LIMITER.pin(AGGREGATE_USER_KEY)
 
 
 def reset() -> None:
@@ -270,6 +331,11 @@ class _EdgeCounts:
         with self._lock:
             return dict(self._n)
 
+    def restore(self, saved: dict) -> None:
+        """Put back a snapshot taken earlier, so an offline check leaves the live counts as it found them."""
+        with self._lock:
+            self._n.update(saved)
+
     def reset(self) -> None:
         with self._lock:
             for k in self._n:
@@ -344,7 +410,7 @@ class AbuseGuardMiddleware:
                 ip_rules = rules_from_env("RATE_LIMIT_PUBLIC_IP")
             allowed, wait = LIMITER.check(f"ip:{key}", ip_rules)
             if allowed:
-                allowed, wait = LIMITER.check("global:public-ai", rules_from_env("RATE_LIMIT_PUBLIC_GLOBAL"))
+                allowed, wait = LIMITER.check(PUBLIC_GLOBAL_KEY, rules_from_env("RATE_LIMIT_PUBLIC_GLOBAL"))
             if not allowed:
                 if key == UNVERIFIED_EDGE_KEY:
                     refused = EDGE_COUNTS.add("unverified_refused")
@@ -397,18 +463,32 @@ class AbuseGuardMiddleware:
                 IN_FLIGHT.release()
 
 
+AGGREGATE_RATE_MESSAGE = ("Our AI tools have reached their limit for a short time. "
+                          "Please wait a few minutes and try again.")
+
+
 def user_ai_guard(current_user=Depends(get_current_user)):
-    """FastAPI dependency for the signed-in AI routes: a per-account rate limit and a place in the shared concurrency cap."""
+    """FastAPI dependency for every signed-in AI route. Three checks in one atomic step (see SlidingWindowLimiter.admit):
+    the account's own limit, the optional signed-in aggregate ceiling (RATE_LIMIT_USER_GLOBAL, shared by all accounts and routes),
+    and a place in the shared concurrency cap. A refusal by the account or the aggregate charges nothing; a busy refusal
+    charges only the account, as before. With RATE_LIMIT_USER_GLOBAL unset, this is exactly the previous behaviour."""
     paused = ai_status.pause_response_parts()
     if paused:  # the monthly AI allowance is spent: say so at once instead of calling the AI service again
         status, message, extra = paused
         raise HTTPException(status_code=status, detail=message, headers=extra)
-    key = f"user:{current_user.id}"
-    allowed, wait = LIMITER.check(key, rules_from_env("RATE_LIMIT_USER"))
-    if not allowed:
+    account_key = f"user:{current_user.id}"
+    scopes = [("account", account_key, rules_from_env("RATE_LIMIT_USER"))]
+    aggregate = aggregate_user_rules()
+    if aggregate:
+        scopes.append(("aggregate", AGGREGATE_USER_KEY, aggregate))
+    outcome, wait = LIMITER.admit(scopes, slot=IN_FLIGHT, charge_on_busy=(account_key,))
+    if outcome == "account":
         print(f"[abuse] account rate limit retry_after={wait}s")
         raise HTTPException(status_code=429, detail=RATE_MESSAGE, headers={"Retry-After": str(wait)})
-    if not IN_FLIGHT.acquire():
+    if outcome == "aggregate":
+        print(f"[abuse] signed-in aggregate ceiling retry_after={wait}s")  # no account, no count: a refusal, not a visitor
+        raise HTTPException(status_code=429, detail=AGGREGATE_RATE_MESSAGE, headers={"Retry-After": str(wait)})
+    if outcome == "busy":
         raise HTTPException(status_code=503, detail=BUSY_MESSAGE, headers={"Retry-After": "30"})
     try:
         yield current_user
