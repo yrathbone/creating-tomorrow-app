@@ -16,7 +16,6 @@ own count (so the real limit is a multiple). Every number can be changed with an
 The visitor's address comes from Cloudflare's CF-Connecting-IP header (Render's edge is Cloudflare, so a visitor
 cannot forge it). X-Forwarded-For is ignored on purpose: Render appends to it instead of replacing it, so it can be forged.
 """
-import hashlib
 import hmac
 import ipaddress
 import os
@@ -209,10 +208,6 @@ def client_key(headers: dict, client) -> str:
     return key
 
 
-def _short(key: str) -> str:
-    return hashlib.sha256(key.encode()).hexdigest()[:8]
-
-
 def _json(status: int, detail: str, retry_after: int | None = None) -> JSONResponse:
     headers = {"Retry-After": str(retry_after)} if retry_after else None
     return JSONResponse({"detail": detail}, status_code=status, headers=headers)
@@ -256,17 +251,17 @@ class AbuseGuardMiddleware:
             if allowed:
                 allowed, wait = LIMITER.check("global:public-ai", rules_from_env("RATE_LIMIT_PUBLIC_GLOBAL"))
             if not allowed:
-                print(f"[abuse] rate limit on {path} visitor={_short(key)} retry_after={wait}s")
+                print(f"[abuse] rate limit on {path} retry_after={wait}s")
                 return await _json(429, RATE_MESSAGE, wait)(scope, receive, send)
             if turnstile.enabled():
                 # the invisible bot check: no genuine token, no AI call (after the cheap rate limit, so floods of bad tokens are capped)
                 token = headers.get(turnstile.TOKEN_HEADER, "")
                 if not token or len(token) > turnstile.MAX_TOKEN_LENGTH:
-                    print(f"[abuse] bot check: no usable token on {path} visitor={_short(key)}")
+                    print(f"[abuse] bot check: no usable token on {path}")
                     return await _json(403, turnstile.FAILED_MESSAGE)(scope, receive, send)
                 ok, reason = await turnstile.verify_async(token)
                 if not ok:
-                    print(f"[abuse] bot check {reason} on {path} visitor={_short(key)}")
+                    print(f"[abuse] bot check {reason} on {path}")
                     if reason == "unreachable":
                         return await _json(503, turnstile.UNAVAILABLE_MESSAGE, 30)(scope, receive, send)
                     return await _json(403, turnstile.FAILED_MESSAGE)(scope, receive, send)
