@@ -254,6 +254,7 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
     if (result.ok) {
       renderProfileBasicsForm();
       if (typeof renderProfileStatus === "function") renderProfileStatus(); // the strip shows the saved links and contact
+      if (typeof renderMyUserIdName === "function") renderMyUserIdName(); // My User ID shows the saved name, even if the layout save failed
       if (typeof setProfileEditorOpen === "function") setProfileEditorOpen(false); // the strip above shows the saved values
     }
   });
