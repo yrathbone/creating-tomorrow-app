@@ -28,6 +28,16 @@ function formatErrorDetail(detail, fallback) {
 
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
+
+// The page is titled for the sign-in form. Once signed in, the tab gets a generic title (no name or other personal data);
+// the sign-in title comes back on sign-out and on every change of auth state.
+const SIGNED_OUT_DOCUMENT_TITLE = document.title;
+const SIGNED_IN_DOCUMENT_TITLE = "Career Profile — Creating Tomorrow";
+
+function setDocumentTitleForAuthState(signedIn) {
+  document.title = signedIn ? SIGNED_IN_DOCUMENT_TITLE : SIGNED_OUT_DOCUMENT_TITLE;
+}
+
 const loginBtn = document.getElementById("login-btn");
 
 const consentBtn = document.getElementById("consent-btn");
@@ -740,6 +750,7 @@ document.getElementById("export-profile-btn").addEventListener("click", (e) =>
   ));
 
 function showConsentStep() {
+  setDocumentTitleForAuthState(false);
   document.getElementById("step-login").hidden = true;
   document.getElementById("step-consent").hidden = false;
   document.getElementById("session-check").hidden = true;
@@ -747,6 +758,7 @@ function showConsentStep() {
 }
 
 async function showProfileStep() {
+  setDocumentTitleForAuthState(true);
   document.body.classList.add("dashboard-v4");
   document.getElementById("step-login").hidden = true;
   document.getElementById("session-check").hidden = true;
@@ -850,11 +862,13 @@ document.getElementById("nav-signout").addEventListener("click", async (e) => {
     await signOutCurrentUser();
   } finally {
     currentAccessToken = null;
+    setDocumentTitleForAuthState(false);
     window.location.replace("login.html");
   }
 });
 
 function showLoginForm(message) {
+  setDocumentTitleForAuthState(false);
   document.body.classList.remove("dashboard-v4");
   document.getElementById("session-check").hidden = true;
   document.getElementById("nav-signout").hidden = true;

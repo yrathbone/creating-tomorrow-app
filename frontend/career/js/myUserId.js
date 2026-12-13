@@ -10,13 +10,19 @@ function myUserIdNameText() {
   return name || "Not added yet. Add it under Edit Your Profile.";
 }
 
-async function loadMyUserId() {
+// Shows the saved name. Called after a successful profile save, so it uses the saved value already in profileBasics
+// and makes no request. textContent only: the name is never parsed as HTML.
+function renderMyUserIdName() {
   const nameEl = document.getElementById("my-user-id-name");
+  if (nameEl) nameEl.textContent = myUserIdNameText();
+}
+
+async function loadMyUserId() {
   const emailEl = document.getElementById("my-user-id-email");
   const numberEl = document.getElementById("my-user-id-number");
   const codeBtn = document.getElementById("my-user-id-code-btn");
-  if (!nameEl || !emailEl || !numberEl || !codeBtn) return;
-  nameEl.textContent = myUserIdNameText();
+  if (!document.getElementById("my-user-id-name") || !emailEl || !numberEl || !codeBtn) return;
+  renderMyUserIdName();
   try {
     const res = await authedFetch("/api/career/me");
     if (!res.ok) throw new Error("my user id could not be loaded");
