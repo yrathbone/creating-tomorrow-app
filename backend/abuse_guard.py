@@ -20,6 +20,7 @@ import hashlib
 import hmac
 import ipaddress
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -158,13 +159,29 @@ EDGE_HEADER = "x-ct-edge"            # set by our own Cloudflare zone (Transform
 UNVERIFIED_EDGE_KEY = "unverified-edge"
 
 
+_PRINTABLE_ASCII_SECRET = re.compile(r"[!-~]+")  # visible ASCII, no spaces: a header value is trimmed of surrounding whitespace
+_invalid_secret_reported = False
+
+
 def _edge_verified(headers: dict) -> bool | None:
-    """None when no edge secret is configured (old behaviour). Otherwise whether the request carries our zone's secret."""
+    """None when no edge secret is configured (old behaviour). Otherwise whether the request carries our zone's secret.
+    An invalid configured secret never matches, so every request counts as unverified (fails closed in strict mode)."""
+    global _invalid_secret_reported
     secret = os.environ.get("CT_EDGE_SECRET", "")
     if not secret:
         return None
-    # compare_digest raises TypeError on non-ASCII str, so compare bytes: any header value is then a plain match or mismatch.
-    return hmac.compare_digest(headers.get(EDGE_HEADER, "").encode("utf-8"), secret.encode("utf-8"))
+    if not _PRINTABLE_ASCII_SECRET.fullmatch(secret):
+        if not _invalid_secret_reported:  # report once; never print the value or its length
+            _invalid_secret_reported = True
+            print("[abuse] CT_EDGE_SECRET is not printable ASCII; every request is treated as unverified")
+        return False
+    # Headers arrive decoded as latin-1, so encoding back recovers the exact bytes on the wire. Compare bytes on both
+    # sides: a non-ASCII header is then a plain mismatch, never a TypeError or a match against a different encoding.
+    try:
+        supplied = headers.get(EDGE_HEADER, "").encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return hmac.compare_digest(supplied, secret.encode("ascii"))
 
 
 def _ip_key(raw) -> str:

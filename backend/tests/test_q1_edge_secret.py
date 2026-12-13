@@ -1,9 +1,12 @@
 """Q1 (review only): optional edge secret before CF-Connecting-IP is trusted as the rate-limit key.
 Off by default: with CT_EDGE_SECRET unset, behaviour is identical to main.
 Synthetic in-process requests only; nothing is sent to Cloudflare, Render or any live host."""
+import io
 import os
 import re
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
@@ -79,14 +82,90 @@ class NonAsciiEdgeHeader(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CT_EDGE_SECRET": "s3cret-synthetic", "CT_EDGE_MODE": "strict"}):
             self.assertEqual(client_key({**FAKE_A, "x-ct-edge": self.NON_ASCII}, None), UNVERIFIED_EDGE_KEY)
 
-    def test_a_non_ascii_secret_still_matches_its_exact_value(self):
-        with mock.patch.dict(os.environ, {"CT_EDGE_SECRET": "s3cr\u00e9t-synthetic", "CT_EDGE_MODE": "strict"}):
-            self.assertEqual(client_key({**FAKE_A, "x-ct-edge": "s3cr\u00e9t-synthetic"}, None), "203.0.113.7")
-            self.assertEqual(client_key({**FAKE_A, "x-ct-edge": "s3cret-synthetic"}, None), UNVERIFIED_EDGE_KEY)
-
     def test_unset_secret_ignores_the_header_entirely(self):
         with mock.patch.dict(os.environ, {"CT_EDGE_SECRET": ""}):
             self.assertEqual(client_key({**FAKE_A, "x-ct-edge": self.NON_ASCII}, None), "203.0.113.7")
+
+
+class PrintableAsciiSecretIsRequired(unittest.TestCase):
+    """The secret is compared as ASCII bytes. A configured value that is not printable ASCII is refused, never matched."""
+
+    NON_ASCII = "Ã©"
+
+    def setUp(self):
+        abuse_guard._invalid_secret_reported = False
+
+    def test_non_ascii_secret_never_matches_in_strict_mode(self):
+        # UTF-8 and Latin-1 spellings of the same text used to disagree; now neither can match.
+        for secret in ("s3cr\u00e9t-synthetic", "s3cr\u00c3\u00a9t-synthetic"):
+            with self.subTest(secret=secret), mock.patch.dict(os.environ, {"CT_EDGE_SECRET": secret, "CT_EDGE_MODE": "strict"}):
+                for header in (secret, "s3cret-synthetic", self.NON_ASCII):
+                    self.assertEqual(client_key({**FAKE_A, "x-ct-edge": header}, None), UNVERIFIED_EDGE_KEY)
+
+    def test_secret_with_space_or_control_character_is_refused(self):
+        for secret in ("s3cret synthetic", "s3cret\nsynthetic", "\tsynthetic"):
+            with self.subTest(secret=secret), mock.patch.dict(os.environ, {"CT_EDGE_SECRET": secret, "CT_EDGE_MODE": "strict"}):
+                self.assertEqual(client_key({**FAKE_A, "x-ct-edge": secret}, None), UNVERIFIED_EDGE_KEY)
+
+    def test_invalid_secret_in_shadow_mode_keeps_the_old_key(self):
+        with mock.patch.dict(os.environ, {"CT_EDGE_SECRET": "s3cr\u00e9t-synthetic", "CT_EDGE_MODE": "shadow"}):
+            self.assertEqual(client_key({**FAKE_A, "x-ct-edge": "s3cr\u00e9t-synthetic"}, None), "203.0.113.7")
+
+    def test_invalid_secret_is_reported_once_without_the_value(self):
+        secret = "s3cr\u00e9t-synthetic"
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"CT_EDGE_SECRET": secret, "CT_EDGE_MODE": "shadow"}), redirect_stdout(out):
+            client_key(FAKE_A, None)
+            client_key(FAKE_B, None)
+        reports = [line for line in out.getvalue().splitlines() if "CT_EDGE_SECRET" in line]
+        self.assertEqual(len(reports), 1)
+        self.assertNotIn("s3cr", out.getvalue())
+        self.assertNotIn("synthetic", out.getvalue())
+
+    def test_valid_printable_ascii_secret_with_punctuation_matches(self):
+        secret = "Zq!9~ab#$%&'()*+,-./:;<=>?@[]^_`{|}"
+        with mock.patch.dict(os.environ, {"CT_EDGE_SECRET": secret, "CT_EDGE_MODE": "strict"}):
+            self.assertEqual(client_key({**FAKE_A, "x-ct-edge": secret}, None), "203.0.113.7")
+            self.assertEqual(client_key({**FAKE_A, "x-ct-edge": secret + "x"}, None), UNVERIFIED_EDGE_KEY)
+
+
+class ValidSecretThroughTheMiddleware(unittest.TestCase):
+    """Positive path end to end: a matching ASCII header is verified by the middleware and gets its own limiter bucket."""
+
+    def setUp(self):
+        abuse_guard.reset()
+        self.client = TestClient(main.app)
+
+    def test_matching_secret_gives_each_address_its_own_bucket(self):
+        env = {"RATE_LIMIT_PUBLIC_IP": "2/60", "RATE_LIMIT_PUBLIC_GLOBAL": "1000/60",
+               "CT_EDGE_SECRET": "s3cret-synthetic", "CT_EDGE_MODE": "strict"}
+        with mock.patch.dict(os.environ, env):
+            abuse_guard.reset()
+            got = [self.client.post("/api/analyze", headers={"cf-ray": "x", "cf-connecting-ip": f"203.0.113.{i}",
+                                                             "x-ct-edge": "s3cret-synthetic"}).status_code
+                   for i in range(1, 7)]
+        self.assertNotIn(429, got)
+
+    def test_matching_secret_still_limits_one_real_address(self):
+        env = {"RATE_LIMIT_PUBLIC_IP": "2/60", "RATE_LIMIT_PUBLIC_GLOBAL": "1000/60",
+               "CT_EDGE_SECRET": "s3cret-synthetic", "CT_EDGE_MODE": "strict"}
+        with mock.patch.dict(os.environ, env):
+            abuse_guard.reset()
+            got = [self.client.post("/api/analyze", headers={"cf-ray": "x", "cf-connecting-ip": "203.0.113.50",
+                                                             "x-ct-edge": "s3cret-synthetic"}).status_code
+                   for i in range(4)]
+        self.assertEqual(got[2:], [429] * 2)
+
+    def test_invalid_configured_secret_does_not_crash_the_middleware(self):
+        env = {"RATE_LIMIT_PUBLIC_IP": "2/60", "RATE_LIMIT_PUBLIC_GLOBAL": "1000/60",
+               "CT_EDGE_SECRET": "s3cr\u00e9t-synthetic", "CT_EDGE_MODE": "strict"}
+        with mock.patch.dict(os.environ, env):
+            abuse_guard.reset()
+            got = [self.client.post("/api/analyze", headers={"cf-ray": "x", "cf-connecting-ip": f"203.0.113.{i}",
+                                                             "x-ct-edge": b"s3cr\xc3\xa9t-synthetic"}).status_code
+                   for i in range(1, 7)]
+        self.assertNotIn(500, got)
+        self.assertEqual(got[2:], [429] * 4)
 
 
 class NonAsciiEdgeHeaderThroughTheMiddleware(unittest.TestCase):
@@ -116,7 +195,7 @@ class DiagnosticIsRemoved(unittest.TestCase):
         self.assertFalse(hasattr(abuse_guard, "_log_staging_identity"))
 
     def test_active_source_has_no_staging_identifier_or_diagnostic_switch(self):
-        source = open(abuse_guard.__file__, encoding="utf-8").read()
+        source = Path(abuse_guard.__file__).read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"srv-[0-9a-z]{10,}", source))
         for needle in ("CT_STAGING_LIMITER_DIAGNOSTIC", "limiter-diagnostic", "rndr-id"):
             self.assertNotIn(needle, source)
