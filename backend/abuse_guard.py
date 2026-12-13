@@ -60,21 +60,45 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
+def parse_rules(text: str) -> list[tuple[int, int]]:
+    """'6/60,40/3600' -> [(6, 60), (40, 3600)]. Raises ValueError on any bad part (used by deployment validation)."""
+    out = []
+    for part in text.split(","):
+        limit, window = part.strip().split("/")
+        limit, window = int(limit), int(window)
+        if limit < 1 or window < 1:
+            raise ValueError
+        out.append((limit, window))
+    return out
+
+
 def rules_from_env(name: str) -> list[tuple[int, int]]:
     """'6/60,40/3600' -> [(6, 60), (40, 3600)] meaning at most 6 per 60 seconds and 40 per 3600. Bad text falls back to the default."""
-    def parse(text):
-        out = []
-        for part in text.split(","):
-            limit, window = part.strip().split("/")
-            limit, window = int(limit), int(window)
-            if limit < 1 or window < 1:
-                raise ValueError
-            out.append((limit, window))
-        return out
     try:
-        return parse(os.environ.get(name) or DEFAULTS[name])
+        return parse_rules(os.environ.get(name) or DEFAULTS[name])
     except (ValueError, AttributeError):
-        return parse(DEFAULTS[name])
+        return parse_rules(DEFAULTS[name])
+
+
+UNVERIFIED_RULE_NAME = "RATE_LIMIT_UNVERIFIED_EDGE"   # strict mode only: the one allowance shared by all unverified traffic
+RATE_RULE_NAMES = ("RATE_LIMIT_PUBLIC_IP", "RATE_LIMIT_PUBLIC_GLOBAL", "RATE_LIMIT_USER", UNVERIFIED_RULE_NAME)
+
+
+class EdgeConfigRejected(RuntimeError):
+    """Deployment validation refused an explicit setting. The message names settings only, never their values."""
+
+
+def unverified_rules() -> list[tuple[int, int]]:
+    """Strict mode: the allowance for ALL unverified traffic together. Unset, it equals the per-address rule (the behaviour
+    before this change). Setting RATE_LIMIT_UNVERIFIED_EDGE gives it its own bounded allowance. The global ceiling still applies on top.
+    An invalid value is refused at deployment validation; if one ever reaches a request, the tighter per-address rule is used."""
+    raw = os.environ.get(UNVERIFIED_RULE_NAME)
+    if raw:
+        try:
+            return parse_rules(raw)
+        except ValueError:
+            pass
+    return rules_from_env("RATE_LIMIT_PUBLIC_IP")
 
 
 class SlidingWindowLimiter:
@@ -152,6 +176,7 @@ def reset() -> None:
     """For tests."""
     LIMITER.reset()
     IN_FLIGHT.reset()
+    EDGE_COUNTS.reset()
 
 
 EDGE_HEADER = "x-ct-edge"            # set by our own Cloudflare zone (Transform Rule), never by a browser
@@ -193,6 +218,67 @@ def _ip_key(raw) -> str:
     return str(ip)
 
 
+def edge_mode() -> str:
+    """'strict' only when CT_EDGE_MODE says so (case and spaces ignored). Unset, blank or 'shadow' is shadow, the default.
+    Any other text is refused at deployment validation (see edge_config_problems), so a typo can never be served silently."""
+    return "strict" if os.environ.get("CT_EDGE_MODE", "shadow").strip().lower() == "strict" else "shadow"
+
+
+def edge_config_problems() -> list[str]:
+    """Plain reasons the edge and rate-limit settings are invalid. An empty list means valid.
+    Intentionally disabled verification (CT_EDGE_SECRET empty or unset) is valid; an explicit value that cannot work is not."""
+    problems = []
+    secret = os.environ.get("CT_EDGE_SECRET", "")
+    mode = os.environ.get("CT_EDGE_MODE", "").strip().lower()
+    if mode not in ("", "shadow", "strict"):
+        problems.append("CT_EDGE_MODE must be shadow or strict, or left unset")
+    if secret and not _PRINTABLE_ASCII_SECRET.fullmatch(secret):
+        problems.append("CT_EDGE_SECRET must be visible ASCII with no spaces, or left empty to turn edge verification off")
+    if mode == "strict" and not secret:
+        problems.append("CT_EDGE_MODE is strict but CT_EDGE_SECRET is empty, so strict mode cannot be enforced")
+    for name in RATE_RULE_NAMES:
+        raw = os.environ.get(name)
+        if raw:
+            try:
+                parse_rules(raw)
+            except ValueError:
+                problems.append(f"{name} must be a list such as 10/60,100/3600: whole numbers of at least 1 (limit/seconds)")
+    return problems
+
+
+def validate_edge_config() -> None:
+    """Deployment validation, run at startup: refuse to serve with an invalid explicit setting. Names settings, never values."""
+    problems = edge_config_problems()
+    if problems:
+        raise EdgeConfigRejected("Edge configuration rejected at startup: " + "; ".join(problems) + ".")
+
+
+class _EdgeCounts:
+    """Aggregate counts for the public AI tools only. Keeps no address, header value, secret or visitor key."""
+    SUMMARY_EVERY = 100
+
+    def __init__(self):
+        self._n = {"verified": 0, "unverified": 0, "unverified_refused": 0}
+        self._lock = threading.Lock()
+
+    def add(self, name: str) -> int:
+        with self._lock:
+            self._n[name] += 1
+            return self._n[name]
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return dict(self._n)
+
+    def reset(self) -> None:
+        with self._lock:
+            for k in self._n:
+                self._n[k] = 0
+
+
+EDGE_COUNTS = _EdgeCounts()
+
+
 def client_key(headers: dict, client) -> str:
     """The visitor's limiter key, grouping IPv6 addresses by /64. Without a verified edge header, strict mode uses one shared key."""
     if headers.get("cf-ray") and headers.get("cf-connecting-ip"):
@@ -203,8 +289,13 @@ def client_key(headers: dict, client) -> str:
         key = "unknown"
 
     # No per-request logging here: an unverified request is not reported, so no visitor identifier, address or header value is written per request.
-    if _edge_verified(headers) is False and os.environ.get("CT_EDGE_MODE", "shadow").strip().lower() == "strict":
-        return UNVERIFIED_EDGE_KEY
+    verified = _edge_verified(headers)
+    if verified is True:
+        EDGE_COUNTS.add("verified")
+    elif verified is False:
+        EDGE_COUNTS.add("unverified")
+        if edge_mode() == "strict":
+            return UNVERIFIED_EDGE_KEY
     return key
 
 
@@ -247,10 +338,18 @@ class AbuseGuardMiddleware:
                 status, message, extra = paused
                 return await JSONResponse({"detail": message}, status_code=status, headers=extra)(scope, receive, send)
             key = client_key(headers, scope.get("client"))
-            allowed, wait = LIMITER.check(f"ip:{key}", rules_from_env("RATE_LIMIT_PUBLIC_IP"))
+            if key == UNVERIFIED_EDGE_KEY:
+                ip_rules = unverified_rules()     # strict mode: the separate, shared allowance for unverified traffic
+            else:
+                ip_rules = rules_from_env("RATE_LIMIT_PUBLIC_IP")
+            allowed, wait = LIMITER.check(f"ip:{key}", ip_rules)
             if allowed:
                 allowed, wait = LIMITER.check("global:public-ai", rules_from_env("RATE_LIMIT_PUBLIC_GLOBAL"))
             if not allowed:
+                if key == UNVERIFIED_EDGE_KEY:
+                    refused = EDGE_COUNTS.add("unverified_refused")
+                    if refused % _EdgeCounts.SUMMARY_EVERY == 0:  # an aggregate heartbeat for monitoring: a count, never a visitor
+                        print(f"[abuse] unverified public-AI requests refused so far: {refused} (aggregate count)")
                 print(f"[abuse] rate limit on {path} retry_after={wait}s")
                 return await _json(429, RATE_MESSAGE, wait)(scope, receive, send)
             if turnstile.enabled():

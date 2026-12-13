@@ -97,7 +97,7 @@ from errors import internal_error
 import ai_status
 from ai_status import ai_failure
 import turnstile
-from abuse_guard import AbuseGuardMiddleware
+from abuse_guard import AbuseGuardMiddleware, validate_edge_config
 from ai_health import check_ai_key, log_at_startup
 from download_names import attachment_headers
 from db import check_connection
@@ -106,6 +106,7 @@ from career.opportunities import router as opportunities_router
 
 @asynccontextmanager
 async def lifespan(_app):
+    validate_edge_config()  # deployment validation: refuse to start on an invalid edge or rate-limit setting (names settings, never values)
     log_at_startup()  # one line in the log after every deploy: is the AI key accepted?
     yield
 
