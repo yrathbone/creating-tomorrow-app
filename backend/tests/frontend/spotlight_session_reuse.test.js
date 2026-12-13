@@ -48,7 +48,8 @@ test("the comparison runs only on an explicit click or a sign-in submit, never f
 
 test("the session is re-checked at the moment of each action, and the token is taken from that check", () => {
   assert.match(fnBody("compareWithSessionInTab"), /const session = await currentSpotlightSession\(\);/);
-  assert.match(js, /document\.getElementById\("build-run-btn"\)\.addEventListener\("click", async \(\) => \{[\s\S]*?const session = await currentSpotlightSession\(\);[\s\S]*?buildToken = session\.token;/);
+  assert.match(js, /document\.getElementById\("build-run-btn"\)\.addEventListener\("click", async \(\) => \{[\s\S]*?const session = await currentSpotlightSession\(\);[\s\S]*?Authorization: "Bearer " \+ session\.token/);
+  assert.ok(!/buildToken/.test(js), "no page-level build token is kept");
   assert.match(fnBody("sessionForAddition"), /const session = await currentSpotlightSession\(\);/);
 });
 
@@ -70,12 +71,13 @@ test("no write is retried automatically: a 401 on an action ends the session in 
 
 test("late responses from before the page cleared its private output are dropped, not shown", () => {
   assert.match(fnBody("runCompare"), /const epoch = privateEpoch;[\s\S]*?if \(epoch !== privateEpoch\) return;[\s\S]*?compareAccount = sub;/);
-  assert.match(js, /const epoch = privateEpoch;\s*const res = await fetch\("\/api\/career\/linkedin-build"/);
+  assert.match(js, /epoch = privateEpoch;[\s\S]*?const res = await fetch\("\/api\/career\/linkedin-build"/);
   assert.match(js, /if \(epoch !== privateEpoch\) return; \/\/ the page cleared its private output while this was waiting: drop the reply/);
 });
 
 test("a different account clears the previous account's output, and additions must come from the account that was compared", () => {
-  assert.match(fnBody("noteAccount"), /if \(activeAccount !== null && activeAccount !== sub\) clearPrivateOutput\(\);/);
+  assert.match(fnBody("noteAccount"), /if \(knownAccount !== null && knownAccount !== sub\) resetForAccountChange\(\);/);
+  assert.ok(!/activeAccount/.test(js), "the old activeAccount name is gone");
   assert.match(fnBody("sessionForAddition"), /if \(session\.sub !== compareAccount\) throw sessionError\("ACCOUNT_CHANGED", ACCOUNT_CHANGED_MESSAGE\);/);
   const clear = fnBody("clearPrivateOutput");
   for (const id of ["compare-password", "build-password", "build-resume-input", "build-results"]) {

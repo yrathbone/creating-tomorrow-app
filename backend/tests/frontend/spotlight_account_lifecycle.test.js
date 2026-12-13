@@ -1,0 +1,525 @@
+// Refine My LinkedIn (frontend/spotlight.js): what happens to the page's review, Build draft, Compare results and typed or chosen
+// input when the signed-in account changes, a session ends, a reply arrives late, or the page is restored from history.
+// It runs the real spotlight.js in a bare VM with a small fake DOM, a stub sign-in library, and a stub fetch. Every user is
+// fictional and every request is recorded here; nothing leaves the test.
+// Run:  node --test backend/tests/frontend/*.test.js
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const FRONTEND = path.join(__dirname, "..", "..", "..", "frontend");
+const source = fs.readFileSync(path.join(FRONTEND, "spotlight.js"), "utf8");
+
+const USER_A = { sub: "fictional-member-a", token: "token-a" };
+const USER_B = { sub: "fictional-member-b", token: "token-b" };
+const SIGNED_OUT_CODE = "NotAuthorizedException";
+const SESSION_ENDED = "Your session has ended. Please sign in again.";
+const ACCOUNT_CHANGED_PREFIX = "The signed-in account changed";
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+async function settle() {
+  for (let i = 0; i < 6; i++) await tick();
+}
+
+function makeHarness() {
+  const byId = new Map();
+  const windowListeners = {};
+  const calls = [];
+  const auth = { session: null, signInAs: null, signInCalls: 0 };
+
+  function makeEl(id, tag) {
+    const el = {
+      id: id || "", tagName: (tag || "div").toUpperCase(), parent: null, children: [], listeners: {},
+      hidden: false, disabled: false, checked: false, type: "", name: "", dataset: {}, files: [], className: "",
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+      appendChild(child) { child.parent = this; this.children.push(child); return child; },
+      append(...nodes) { nodes.forEach((n) => this.appendChild(n)); },
+      remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); },
+      closest(sel) { let n = this; while (n) { if (n.tagName === sel.toUpperCase()) return n; n = n.parent; } return null; },
+      querySelector() { return null; },
+      setAttribute() {}, focus() {}, scrollIntoView() {}, select() {},
+    };
+    let value = "";
+    Object.defineProperty(el, "value", {
+      get() { return value; },
+      set(v) { value = String(v); if (value === "") el.files = []; }, // like a real file input, clearing the value clears the files
+    });
+    let text = "";
+    Object.defineProperty(el, "textContent", {
+      get() { return text; },
+      set(v) { text = String(v); if (text === "") el.children = []; },
+    });
+    Object.defineProperty(el, "innerHTML", {
+      get() { return ""; },
+      set(v) { if (String(v) === "") el.children = []; },
+    });
+    return el;
+  }
+
+  function el(id) {
+    if (!byId.has(id)) byId.set(id, makeEl(id));
+    return byId.get(id);
+  }
+
+  const radios = [];
+  for (const [value, checked] of [["profile", true], ["resume", false]]) {
+    const radio = makeEl(null, "input");
+    radio.type = "radio";
+    radio.name = "build-source";
+    radio.value = value;
+    radio.checked = checked;
+    radios.push(radio);
+  }
+
+  function descendants(node, out = []) {
+    for (const c of node.children) { out.push(c); descendants(c, out); }
+    return out;
+  }
+
+  const document = {
+    body: makeEl("body"),
+    getElementById: el,
+    createElement: (tag) => makeEl(null, tag),
+    createTextNode: (text) => { const n = makeEl(null, "#text"); n.textContent = text; return n; },
+    createRange: () => ({ selectNodeContents() {} }),
+    querySelector(sel) {
+      if (sel === 'input[name="build-source"]:checked') return radios.find((r) => r.checked) || null;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === 'input[name="build-source"]') return radios;
+      const m = /^#([\w-]+) input\[type=checkbox\]$/.exec(sel);
+      if (m) return descendants(el(m[1])).filter((n) => n.tagName === "INPUT" && n.type === "checkbox");
+      return [];
+    },
+  };
+
+  const windowObj = {
+    addEventListener(type, fn) { (windowListeners[type] = windowListeners[type] || []).push(fn); },
+    getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
+  };
+
+  function fetch(url, opts = {}) {
+    let done;
+    let fail;
+    const promise = new Promise((resolve, reject) => { done = resolve; fail = reject; });
+    const record = {
+      url,
+      method: opts.method || "GET",
+      headers: opts.headers || {},
+      body: opts.body,
+      settle(status, data) { done({ ok: status < 400, status, json: async () => data }); },
+      fail(err) { fail(err); },
+    };
+    calls.push(record);
+    return promise;
+  }
+
+  class FormData {
+    constructor() { this.entries = []; }
+    append(key, value) { this.entries.push([key, value]); }
+  }
+
+  const context = {
+    document,
+    window: windowObj,
+    navigator: { clipboard: { writeText: () => Promise.resolve() } },
+    URL: { createObjectURL: () => "blob:fictional", revokeObjectURL() {} },
+    FormData,
+    fetch,
+    getValidSession() {
+      if (!auth.session) return Promise.reject(Object.assign(new Error("no session"), { code: SIGNED_OUT_CODE }));
+      const user = auth.session;
+      return Promise.resolve({
+        getAccessToken: () => ({ getJwtToken: () => user.token, decodePayload: () => ({ sub: user.sub }) }),
+      });
+    },
+    signIn() {
+      auth.signInCalls += 1;
+      auth.session = auth.signInAs;
+      return Promise.resolve({ newPasswordRequired: false });
+    },
+    startProcessingState() {},
+    stopProcessingState() {},
+    setTimeout: () => 0,
+    clearTimeout() {},
+    setInterval: () => 0,
+    clearInterval() {},
+    console,
+    Promise,
+    Error,
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+
+  function fire(id, type = "click", event = {}) {
+    let last;
+    for (const fn of el(id).listeners[type] || []) last = fn({ preventDefault() {}, ...event });
+    return last;
+  }
+  function fireWindow(type, event) {
+    let last;
+    for (const fn of windowListeners[type] || []) last = fn(event);
+    return last;
+  }
+  function callsTo(url) { return calls.filter((c) => c.url === url); }
+
+  // Fictional review and results used by the tests.
+  async function runReview() {
+    el("paste-about").value = "Fictional about text";
+    el("review-btn").disabled = false;
+    const p = fire("review-btn");
+    await tick();
+    const call = callsTo("/api/profile-review").at(-1);
+    call.settle(200, { insufficient_information: true, insufficient_information_message: "Fictional message." });
+    await p;
+    await settle();
+    return call;
+  }
+  const COMPARE_DATA = {
+    in_profile_not_on_linkedin: ["Fictional skill one"],
+    roles_not_in_profile: [{ title: "Fictional role", organization: "Fictional org", description: null }],
+    on_review_not_in_profile: ["Fictional skill two"],
+  };
+  const BUILD_DATA = {
+    headline_options: ["Fictional headline"], about: "Fictional about", skills: ["Fictional skill"],
+    experience: [], questions: ["Fictional question?"],
+  };
+
+  return { el, fire, fireWindow, calls, callsTo, auth, radios, runReview, COMPARE_DATA, BUILD_DATA, windowListeners };
+}
+
+// Helpers that read the page the way a person would see it.
+const visible = (h, id) => h.el(id).hidden === false;
+const signInMessage = (h) => h.el("compare-error").textContent || h.el("build-error").textContent || h.el("input-error").textContent;
+
+test("no session on load: nothing is sent, and the sign-in forms are the ones offered", async () => {
+  const h = makeHarness();
+  await settle();
+  assert.equal(h.calls.length, 0, "loading the page sends nothing");
+  h.fire("tab-build");
+  await settle();
+  assert.equal(h.calls.length, 0, "opening Build without a session sends nothing");
+  assert.ok(visible(h, "build-signin-block") && !visible(h, "build-options"), "Build offers sign-in");
+});
+
+test("same-tab reuse: a valid session shows the controls with no sign-in and no profile call", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  assert.ok(visible(h, "build-options") && !visible(h, "build-signin-block"), "Build shows its options");
+  assert.equal(h.auth.signInCalls, 0, "no password is asked for again");
+  assert.equal(h.calls.length, 0, "opening Build makes no profile or AI call");
+});
+
+test("the review works signed out: it is sent once and shows its results without any sign-in", async () => {
+  const h = makeHarness();
+  await h.runReview();
+  assert.equal(h.callsTo("/api/profile-review").length, 1);
+  assert.equal(h.auth.signInCalls, 0);
+  assert.ok(visible(h, "step-results"));
+});
+
+test("Compare sends nothing until the person presses it, then sends this page's review with the session's token", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "reviewing does not compare");
+  assert.ok(visible(h, "compare-run-btn") && !visible(h, "compare-signin-form"));
+  h.fire("compare-run-btn");
+  await settle();
+  const [call] = h.callsTo("/api/career/linkedin-skill-compare");
+  assert.ok(call, "one comparison request after the press");
+  assert.equal(call.headers.Authorization, "Bearer token-a");
+  assert.deepStrictEqual(JSON.parse(call.body).review.insufficient_information, true);
+});
+
+test("the Compare hint matches the state: the sign-in prompt when signed out, the Compare note when signed in", async () => {
+  const h = makeHarness();
+  await h.runReview();
+  assert.ok(visible(h, "compare-hint-out") && !visible(h, "compare-hint-in"), "signed out");
+  h.auth.session = USER_A;
+  h.fire("tab-review");
+  await settle();
+  assert.ok(!visible(h, "compare-hint-out") && visible(h, "compare-hint-in"), "signed in: no sign-in prompt");
+});
+
+test("two users: switching from A to B clears A's review, comparison, draft, typed fields, and file choices", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("compare-run-btn");
+  await settle();
+  h.callsTo("/api/career/linkedin-skill-compare")[0].settle(200, h.COMPARE_DATA);
+  await settle();
+  assert.ok(visible(h, "compare-results"), "A's comparison is on the page");
+  assert.ok(h.el("compare-profile-list").children.length > 0);
+
+  h.el("compare-email").value = "fictional-a@example.com";
+  h.el("build-email").value = "fictional-a@example.com";
+  h.el("paste-about").value = "Fictional about text";
+  h.el("build-resume-input").files = [{ name: "fictional-a.pdf" }];
+
+  h.auth.session = USER_B;
+  h.fire("tab-build");
+  await settle();
+
+  assert.ok(!visible(h, "compare-results"), "A's comparison is gone");
+  assert.equal(h.el("compare-profile-list").children.length, 0, "A's skills are gone");
+  assert.equal(h.el("compare-email").value, "");
+  assert.equal(h.el("build-email").value, "");
+  assert.equal(h.el("paste-about").value, "", "typed review text is gone");
+  assert.equal(h.el("build-resume-input").files.length, 0, "A's file is gone");
+  assert.ok(visible(h, "build-options"), "B sees Build for B's account");
+
+  h.fire("tab-review");
+  await settle();
+  assert.ok(visible(h, "step-input"), "B is asked to review again");
+  assert.ok(h.el("input-error").textContent.startsWith(ACCOUNT_CHANGED_PREFIX), "the page says why");
+
+  const before = h.calls.length;
+  h.fire("compare-run-btn");
+  await settle();
+  assert.equal(h.calls.length, before, "Compare cannot use A's review: nothing is sent");
+});
+
+test("a review reply that arrives after an account switch is dropped", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.el("paste-about").value = "Fictional about text";
+  h.el("review-btn").disabled = false;
+  const p = h.fire("review-btn");
+  await tick();
+  const reviewCall = h.callsTo("/api/profile-review")[0];
+  h.auth.session = USER_B;
+  h.fire("tab-build");
+  await settle();
+  reviewCall.settle(200, { insufficient_information: true, insufficient_information_message: "Fictional message." });
+  await p;
+  await settle();
+  h.fire("tab-review");
+  await settle();
+  assert.ok(!visible(h, "step-results"), "A's review does not appear for B");
+  assert.ok(visible(h, "step-input"), "B is asked to review");
+  h.fire("compare-run-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0);
+});
+
+test("a Build draft that arrives after an account switch is dropped, and nothing from it is shown", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  h.fire("build-run-btn");
+  await settle();
+  const build = h.callsTo("/api/career/linkedin-build")[0];
+  assert.ok(build, "A's draft was requested");
+  h.auth.session = USER_B;
+  h.fire("tab-build");
+  await settle();
+  build.settle(200, h.BUILD_DATA);
+  await settle();
+  assert.ok(!visible(h, "build-results"), "A's draft is not shown");
+  assert.equal(h.el("build-headlines").children.length, 0);
+  assert.equal(h.el("build-about").textContent, "");
+  assert.equal(h.el("build-run-btn").disabled, false, "B can press Build again");
+  assert.equal(h.el("build-loading").hidden, true, "no loading message is left for A");
+});
+
+test("a comparison that arrives after an account switch is dropped", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("compare-run-btn");
+  await settle();
+  const compare = h.callsTo("/api/career/linkedin-skill-compare")[0];
+  h.auth.session = USER_B;
+  h.fire("tab-build");
+  await settle();
+  compare.settle(200, h.COMPARE_DATA);
+  await settle();
+  assert.ok(!visible(h, "compare-results"));
+  assert.equal(h.el("compare-linkedin-list").textContent, "");
+});
+
+test("a file chosen for A is not sent when B presses Build: the switch clears it and the choice goes back to the Career Profile", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  h.radios[0].checked = false;
+  h.radios[1].checked = true;
+  h.el("build-resume-input").files = [{ name: "fictional-a.pdf" }];
+  h.auth.session = USER_B;
+  h.fire("build-run-btn");
+  await settle();
+  const [build] = h.callsTo("/api/career/linkedin-build");
+  assert.ok(build, "B's draft is requested once");
+  assert.equal(build.headers.Authorization, "Bearer token-b");
+  const names = build.body.entries.map(([k]) => k);
+  assert.ok(!names.includes("resume_file"), "A's file is not in the request");
+  assert.deepStrictEqual(build.body.entries.find(([k]) => k === "use_resume"), ["use_resume", "false"]);
+});
+
+test("B who chooses a resume without a file is asked for one, and nothing is sent", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  h.auth.session = USER_B;
+  h.fire("tab-build");
+  await settle();
+  h.radios[0].checked = false;
+  h.radios[1].checked = true;
+  h.fire("build-run-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-build").length, 0);
+  assert.ok(visible(h, "build-error"), "the page asks for a resume");
+});
+
+test("a 401 on a comparison ends the signed-in output once: the sign-in form returns and nothing is sent again", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("compare-run-btn");
+  await settle();
+  h.callsTo("/api/career/linkedin-skill-compare")[0].settle(401, {});
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 1, "the request is not sent again");
+  assert.ok(visible(h, "compare-signin-form") && !visible(h, "compare-run-btn"), "sign-in is offered");
+  assert.ok(!visible(h, "compare-results"), "A's comparison is removed");
+  assert.equal(h.el("compare-error").textContent, SESSION_ENDED);
+});
+
+test("the session ending at the Build click ends the signed-in output and offers sign-in", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  h.auth.session = null;
+  h.fire("build-run-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-build").length, 0, "no request without a session");
+  assert.ok(visible(h, "build-signin-block") && !visible(h, "build-options"));
+  assert.equal(h.el("build-error").textContent, SESSION_ENDED);
+});
+
+test("a 401 on a Build draft offers sign-in and does not retry", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  h.fire("build-run-btn");
+  await settle();
+  h.callsTo("/api/career/linkedin-build")[0].settle(401, {});
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-build").length, 1);
+  assert.ok(visible(h, "build-signin-block"));
+});
+
+test("the token is read from the session at each click, not kept on the page", async () => {
+  const h = makeHarness();
+  h.auth.session = { sub: USER_A.sub, token: "token-a-1" };
+  h.fire("tab-build");
+  await settle();
+  h.fire("build-run-btn");
+  await settle();
+  h.auth.session = { sub: USER_A.sub, token: "token-a-2" };
+  h.fire("build-run-btn");
+  await settle();
+  const [first, second] = h.callsTo("/api/career/linkedin-build");
+  assert.equal(first.headers.Authorization, "Bearer token-a-1");
+  assert.equal(second.headers.Authorization, "Bearer token-a-2");
+});
+
+test("the same account after a sign-out and sign-in keeps the review and can compare it", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.auth.session = null;
+  h.fire("tab-build");
+  await settle();
+  assert.ok(visible(h, "build-signin-block"));
+  h.auth.session = USER_A;
+  h.fire("tab-review");
+  await settle();
+  h.fire("compare-run-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 1, "A's review is still used by A");
+});
+
+test("signed out, then a different account: the review is cleared, because it changed hands", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.auth.session = null;
+  h.fire("tab-build");
+  await settle();
+  h.auth.session = USER_B;
+  h.fire("tab-review");
+  await settle();
+  assert.ok(visible(h, "step-input") && !visible(h, "step-results"));
+  h.fire("compare-run-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0);
+});
+
+test("an addition that is started by A and finishes after the switch to B changes nothing", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("compare-run-btn");
+  await settle();
+  h.callsTo("/api/career/linkedin-skill-compare")[0].settle(200, h.COMPARE_DATA);
+  await settle();
+  h.fire("compare-add-btn");
+  await settle();
+  const add = h.callsTo("/api/career/skills")[0];
+  assert.ok(add, "A's addition was sent");
+  h.auth.session = USER_B;
+  h.fire("tab-build");
+  await settle();
+  add.settle(200, {});
+  await settle();
+  assert.equal(h.el("compare-add-msg").textContent, "", "no 'added' message for A's skill");
+  assert.ok(!visible(h, "compare-add-msg"));
+});
+
+test("an addition from a page whose comparison belongs to another account is refused, and sends nothing", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("compare-run-btn");
+  await settle();
+  h.callsTo("/api/career/linkedin-skill-compare")[0].settle(200, h.COMPARE_DATA);
+  await settle();
+  h.auth.session = USER_B;
+  h.fire("compare-add-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/skills").length, 0, "nothing is added to B's profile from A's comparison");
+  assert.ok(!visible(h, "compare-results"));
+  assert.ok(h.el("input-error").textContent.startsWith(ACCOUNT_CHANGED_PREFIX));
+});
+
+test("restoring the page from history removes the signed-in output and checks the session again, keeping the review", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("compare-run-btn");
+  await settle();
+  h.callsTo("/api/career/linkedin-skill-compare")[0].settle(200, h.COMPARE_DATA);
+  await settle();
+  assert.ok(visible(h, "compare-results"));
+  h.auth.session = null;
+  h.fireWindow("pageshow", { persisted: true });
+  await settle();
+  assert.ok(!visible(h, "compare-results"), "the comparison is removed on return");
+  assert.ok(visible(h, "compare-signin-form"), "sign-in is offered");
+  assert.ok(visible(h, "step-results"), "the anonymous review stays");
+  assert.equal(h.calls.length, 2, "restoring sends nothing: only the review and the comparison made earlier");
+});
