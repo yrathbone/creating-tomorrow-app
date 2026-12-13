@@ -201,5 +201,123 @@ class DiagnosticIsRemoved(unittest.TestCase):
             self.assertNotIn(needle, source)
 
 
+class RepeatedUnverifiedRequestsWriteNoPerVisitorLog(unittest.TestCase):
+    """Repeated requests without a verified edge header must write no per-request line: no visitor identifier,
+    address, header value or secret. Limits are set high so no rate-limit line is printed either."""
+
+    SECRET = "s3cret-synthetic"
+    FORGED = "forged-synthetic-value"
+    ENV = {"RATE_LIMIT_PUBLIC_IP": "1000/60", "RATE_LIMIT_PUBLIC_GLOBAL": "100000/60"}
+
+    def setUp(self):
+        abuse_guard.reset()
+        abuse_guard._invalid_secret_reported = False
+        self.client = TestClient(main.app)
+
+    def run_requests(self, env, headers_for, count=30):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {**self.ENV, **env}), redirect_stdout(out):
+            abuse_guard.reset()
+            statuses = [self.client.post("/api/analyze", headers=headers_for(i)).status_code for i in range(1, count + 1)]
+        return statuses, out.getvalue()
+
+    def assert_no_identifiers(self, text, forged_value=None):
+        self.assertNotIn("without the edge header", text)
+        self.assertNotIn("[abuse]", text)
+        self.assertNotIn("visitor=", text)
+        self.assertNotIn("203.0.113", text)
+        self.assertNotIn(self.SECRET, text)
+        if forged_value:
+            self.assertNotIn(forged_value, text)
+
+    def test_shadow_mode_forged_header_repeated_writes_nothing_per_visitor(self):
+        statuses, text = self.run_requests({"CT_EDGE_SECRET": self.SECRET, "CT_EDGE_MODE": "shadow"},
+                                           lambda i: {"cf-ray": "x", "cf-connecting-ip": f"203.0.113.{i}", "x-ct-edge": self.FORGED})
+        self.assertNotIn(429, statuses)
+        self.assertTrue(all(s == 422 for s in statuses), "requests reached the route (422: no file sent)")
+        self.assert_no_identifiers(text, self.FORGED)
+
+    def test_strict_mode_forged_header_repeated_writes_nothing_per_visitor(self):
+        statuses, text = self.run_requests({"CT_EDGE_SECRET": self.SECRET, "CT_EDGE_MODE": "strict"},
+                                           lambda i: {"cf-ray": "x", "cf-connecting-ip": f"203.0.113.{i}", "x-ct-edge": self.FORGED})
+        self.assertNotIn(429, statuses)
+        self.assert_no_identifiers(text, self.FORGED)
+
+    def test_missing_header_repeated_writes_nothing_per_visitor(self):
+        statuses, text = self.run_requests({"CT_EDGE_SECRET": self.SECRET, "CT_EDGE_MODE": "shadow"},
+                                           lambda i: {"cf-ray": "x", "cf-connecting-ip": f"203.0.113.{i}"})
+        self.assertNotIn(429, statuses)
+        self.assert_no_identifiers(text)
+
+    def test_non_ascii_header_repeated_writes_nothing_per_visitor(self):
+        statuses, text = self.run_requests({"CT_EDGE_SECRET": self.SECRET, "CT_EDGE_MODE": "strict"},
+                                           lambda i: {"cf-ray": "x", "cf-connecting-ip": f"203.0.113.{i}", "x-ct-edge": b"\xc3\xa9"})
+        self.assertNotIn(429, statuses)
+        self.assert_no_identifiers(text)
+
+    def test_client_key_called_directly_writes_nothing_for_unverified_requests(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"CT_EDGE_SECRET": self.SECRET, "CT_EDGE_MODE": "shadow"}), redirect_stdout(out):
+            for i in range(1, 51):
+                client_key({"cf-ray": "x", "cf-connecting-ip": f"203.0.113.{i}", "x-ct-edge": self.FORGED}, None)
+        self.assertEqual(out.getvalue(), "")
+
+    def test_configuration_warning_is_still_written_once(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"CT_EDGE_SECRET": "s3crét-synthetic", "CT_EDGE_MODE": "strict"}), redirect_stdout(out):
+            for i in range(1, 6):
+                client_key({"cf-ray": "x", "cf-connecting-ip": f"203.0.113.{i}"}, None)
+        reports = [line for line in out.getvalue().splitlines() if "CT_EDGE_SECRET" in line]
+        self.assertEqual(len(reports), 1)
+        self.assertNotIn("s3cr", out.getvalue())
+
+
+class ValidRequestWithMockedDownstream(unittest.TestCase):
+    """A valid multipart request reaches the mocked analysis and returns 200 with its result. A missing file is a 422 and never reaches the analysis."""
+
+    ANALYSIS = {"match_level": "strong", "summary": "synthetic result"}
+    ENV = {"RATE_LIMIT_PUBLIC_IP": "1000/60", "RATE_LIMIT_PUBLIC_GLOBAL": "100000/60",
+           "CT_EDGE_SECRET": "s3cret-synthetic", "CT_EDGE_MODE": "strict"}
+    HEADERS = {"cf-ray": "x", "cf-connecting-ip": "203.0.113.9", "x-ct-edge": "s3cret-synthetic"}
+    JOB = "Synthetic job posting text that is long enough to pass the minimum length check."
+
+    def setUp(self):
+        abuse_guard.reset()
+        self.client = TestClient(main.app)
+
+    def test_valid_request_returns_the_mocked_result_with_200(self):
+        extract = mock.AsyncMock(return_value="Synthetic resume text")
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(main, "extract_text_async", new=extract), \
+                mock.patch.object(main, "analyze", return_value=self.ANALYSIS) as analyze_mock:
+            abuse_guard.reset()
+            res = self.client.post("/api/analyze", headers=self.HEADERS,
+                                   files={"resume_file": ("resume.txt", b"synthetic", "text/plain")},
+                                   data={"job_posting": self.JOB})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json(), self.ANALYSIS)
+        extract.assert_awaited_once()
+        analyze_mock.assert_called_once_with("Synthetic resume text", self.JOB)
+
+    def test_missing_file_is_an_invalid_payload_422_and_never_reaches_the_analysis(self):
+        with mock.patch.dict(os.environ, self.ENV), mock.patch.object(main, "analyze", return_value=self.ANALYSIS) as analyze_mock:
+            abuse_guard.reset()
+            res = self.client.post("/api/analyze", headers=self.HEADERS, data={"job_posting": self.JOB})
+        self.assertEqual(res.status_code, 422)
+        self.assertNotEqual(res.status_code, 200)
+        analyze_mock.assert_not_called()
+
+    def test_valid_request_with_an_empty_posting_is_400_not_success(self):
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(main, "extract_text_async", new=mock.AsyncMock(return_value="Synthetic resume text")), \
+                mock.patch.object(main, "analyze", return_value=self.ANALYSIS) as analyze_mock:
+            abuse_guard.reset()
+            res = self.client.post("/api/analyze", headers=self.HEADERS,
+                                   files={"resume_file": ("resume.txt", b"synthetic", "text/plain")},
+                                   data={"job_posting": "   "})
+        self.assertEqual(res.status_code, 400)
+        analyze_mock.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

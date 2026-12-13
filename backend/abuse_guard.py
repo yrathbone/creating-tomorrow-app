@@ -203,10 +203,9 @@ def client_key(headers: dict, client) -> str:
     else:
         key = "unknown"
 
-    if _edge_verified(headers) is False:
-        print(f"[abuse] request without the edge header visitor={_short(key)}")
-        if os.environ.get("CT_EDGE_MODE", "shadow").strip().lower() == "strict":
-            return UNVERIFIED_EDGE_KEY
+    # No per-request logging here: an unverified request is not reported, so no visitor identifier, address or header value is written per request.
+    if _edge_verified(headers) is False and os.environ.get("CT_EDGE_MODE", "shadow").strip().lower() == "strict":
+        return UNVERIFIED_EDGE_KEY
     return key
 
 
