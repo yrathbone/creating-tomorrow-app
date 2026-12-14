@@ -651,6 +651,7 @@ function updateDashboardSummary() {
       { key: "skills", number: allSkills.length, label: allSkills.length === 1 ? "Skill" : "Skills" },
       { key: "languages", number: typeof allLanguages !== "undefined" ? allLanguages.length : 0, label: typeof allLanguages !== "undefined" && allLanguages.length === 1 ? "Language" : "Languages" },
       { key: "volunteer", number: typeof allVolunteerServices !== "undefined" ? allVolunteerServices.length : 0, label: typeof allVolunteerServices !== "undefined" && allVolunteerServices.length === 1 ? "Volunteer service" : "Volunteer services" },
+      { key: "military", number: typeof allMilitaryServices !== "undefined" ? allMilitaryServices.length : 0, label: typeof allMilitaryServices !== "undefined" && allMilitaryServices.length === 1 ? "Military service" : "Military services" },
     ];
     const activityStats = [
       { key: "history", number: scans, label: scans === 1 ? "Job Scan" : "Job Scans" },
@@ -776,6 +777,7 @@ async function showProfileStep() {
   if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
   if (typeof loadLanguages === "function") await loadLanguages();
   if (typeof loadVolunteerServices === "function") await loadVolunteerServices();
+  if (typeof loadMilitaryServices === "function") await loadMilitaryServices();
   if (typeof loadProfileBasics === "function") await loadProfileBasics();
   if (typeof loadMyUserId === "function") await loadMyUserId();
 }
