@@ -751,7 +751,7 @@ function renderKeywordCards(alreadyCovered) {
     (typeof allExperiences !== "undefined" ? allExperiences : []).forEach((e) => {
       const opt = document.createElement("option");
       opt.value = String(e.id);
-      opt.textContent = e.title + " — " + e.organization;
+      opt.textContent = roleLabel(e);
       roleSelect.appendChild(opt);
     });
     roleLabel.appendChild(roleSelect);

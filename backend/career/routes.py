@@ -21,6 +21,7 @@ import re
 from urllib.parse import urlsplit
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -140,9 +141,50 @@ class ExperienceIn(BaseModel):
     start_date: Tiny | None = None
     end_date: Tiny | None = None
     description: Long | None = None
+    # A role can be saved as needing confirmation (incomplete or disputed) with its title or organization still blank.
+    needs_confirmation: bool = False
+    confirmation_reason: Literal["incomplete", "disputed", "dates_uncertain"] | None = None
 
 
-def _experience_to_dict(e: Experience) -> dict:
+def _confirmation_ready(db: Session) -> bool:
+    """True once migration 0017 is applied. Asked of the database itself, so no route reads or writes a missing column."""
+    try:
+        columns = {c["name"] for c in inspect(db.connection()).get_columns("experiences")}
+    except (OperationalError, ProgrammingError):
+        db.rollback()
+        return False
+    return {"needs_confirmation", "confirmation_reason"} <= columns
+
+
+def _flagged_role_ids(db: Session, profile: CareerProfile) -> set[int]:
+    """Ids of this profile's roles that still need confirmation. Empty before migration 0017, so nothing is hidden by mistake."""
+    if not _confirmation_ready(db):
+        return set()
+    try:
+        rows = db.query(Experience.id).filter_by(career_profile_id=profile.id, needs_confirmation=True).all()
+    except (OperationalError, ProgrammingError):
+        db.rollback()
+        return set()
+    return {r[0] for r in rows}
+
+
+def _check_role_fields(req: ExperienceIn, ready: bool) -> tuple[str, str, str | None]:
+    """Returns (title, organization, reason). Only a role that needs confirmation may leave title or organization blank.
+    Nothing is filled in for the member: a blank stays blank until they add it or confirm the role."""
+    title, organization = req.title.strip(), req.organization.strip()
+    if req.needs_confirmation:
+        if not ready:
+            raise HTTPException(status_code=503, detail="A role can’t be marked as needing confirmation until the database upgrade (migration 0017) is applied.")
+        if req.confirmation_reason is None:
+            raise HTTPException(status_code=400, detail="Choose why this role needs confirmation.")
+        return title, organization, req.confirmation_reason
+    if not title or not organization:
+        raise HTTPException(status_code=400, detail="Title and organization are both required.")
+    return title, organization, None
+
+
+def _experience_to_dict(e: Experience, ready: bool = False) -> dict:
+    flagged = bool(e.needs_confirmation) if ready else False
     return {
         "id": e.id,
         "title": e.title,
@@ -152,6 +194,8 @@ def _experience_to_dict(e: Experience) -> dict:
         "end_date": e.end_date,
         "description": e.description,
         "verified": e.verified,
+        "needs_confirmation": flagged,
+        "confirmation_reason": (e.confirmation_reason if flagged else None),
         "created_at": e.created_at.isoformat() if e.created_at else None,
     }
 
@@ -162,23 +206,26 @@ async def create_experience(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    if not req.title.strip() or not req.organization.strip():
-        raise HTTPException(status_code=400, detail="Title and organization are both required.")
+    ready = _confirmation_ready(db)
+    title, organization, reason = _check_role_fields(req, ready)
 
     profile = get_career_profile_or_404(db, current_user)
     experience = Experience(
         career_profile_id=profile.id,
-        title=req.title.strip(),
-        organization=req.organization.strip(),
+        title=title,
+        organization=organization,
         location=(req.location or "").strip() or None,
         start_date=(req.start_date or "").strip() or None,
         end_date=(req.end_date or "").strip() or None,
         description=(req.description or "").strip() or None,
     )
+    if ready:
+        experience.needs_confirmation = bool(req.needs_confirmation)
+        experience.confirmation_reason = reason
     db.add(experience)
     db.commit()
     db.refresh(experience)
-    return _experience_to_dict(experience)
+    return _experience_to_dict(experience, ready)
 
 
 @router.get("/experiences")
@@ -187,13 +234,14 @@ async def list_experiences(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
+    ready = _confirmation_ready(db)
     experiences = (
         db.query(Experience)
         .filter_by(career_profile_id=profile.id)
         .order_by(Experience.created_at.desc())
         .all()
     )
-    return [_experience_to_dict(e) for e in experiences]
+    return [_experience_to_dict(e, ready) for e in experiences]
 
 
 def _get_experience_or_404(db: Session, profile: CareerProfile, experience_id: int) -> Experience:
@@ -214,20 +262,24 @@ async def update_experience(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    if not req.title.strip() or not req.organization.strip():
-        raise HTTPException(status_code=400, detail="Title and organization are both required.")
+    ready = _confirmation_ready(db)
+    title, organization, reason = _check_role_fields(req, ready)
 
     profile = get_career_profile_or_404(db, current_user)
     experience = _get_experience_or_404(db, profile, experience_id)
-    experience.title = req.title.strip()
-    experience.organization = req.organization.strip()
+    experience.title = title
+    experience.organization = organization
     experience.location = (req.location or "").strip() or None
     experience.start_date = (req.start_date or "").strip() or None
     experience.end_date = (req.end_date or "").strip() or None
     experience.description = (req.description or "").strip() or None
+    if ready:
+        # Flagging again, changing the reason, or resolving (needs_confirmation false, with title and organization) are all plain saves.
+        experience.needs_confirmation = bool(req.needs_confirmation)
+        experience.confirmation_reason = reason
     db.commit()
     db.refresh(experience)
-    return _experience_to_dict(experience)
+    return _experience_to_dict(experience, ready)
 
 
 @router.delete("/experiences/{experience_id}")
@@ -867,8 +919,9 @@ async def save_resume_roles(
         db.delete(draft)
         db.commit()
 
+    saved_ready = _confirmation_ready(db)
     return {
-        "experiences": [_experience_to_dict(e) for e in created_experiences + updated_experiences],
+        "experiences": [_experience_to_dict(e, saved_ready) for e in created_experiences + updated_experiences],
         "education": [_education_to_dict(e) for e in created_education + updated_education],
         "certifications": [_certification_to_dict(c) for c in created_certifications + updated_certifications],
         "created_count": len(created_experiences) + len(created_education) + len(created_certifications),
@@ -902,17 +955,21 @@ def _checked_job_description(text: str) -> str:
 
 
 def _bullet_sources(db: Session, profile: CareerProfile) -> list[dict]:
-    """For each profile role: does the candidate's own text (a description, or skills tied to that role) exist for bullets to come from?"""
-    experiences = db.query(Experience).filter_by(career_profile_id=profile.id).all()
+    """For each confirmed profile role: does the candidate's own text (a description, or skills tied to that role) exist for bullets to come from?
+    A role that still needs confirmation is not offered at all, so nothing is written from it."""
+    flagged = _flagged_role_ids(db, profile)
+    experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).all() if e.id not in flagged]
     tied = {s.experience_id for s in db.query(Skill).filter_by(career_profile_id=profile.id).all() if s.experience_id}
     return [{"title": e.title, "organization": e.organization, "has_source": bool((e.description or "").strip()) or e.id in tied} for e in experiences]
 
 
 def _build_profile_text(db: Session, profile: CareerProfile) -> str:
-    experiences = db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all()
+    """The text the AI sees. Roles that still need confirmation, and skills tied to them, are left out until the member confirms them."""
+    flagged = _flagged_role_ids(db, profile)
+    experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all() if e.id not in flagged]
     education = db.query(Education).filter_by(career_profile_id=profile.id).all()
     certifications = db.query(Certification).filter_by(career_profile_id=profile.id).all()
-    skills = db.query(Skill).filter_by(career_profile_id=profile.id).all()
+    skills = [s for s in db.query(Skill).filter_by(career_profile_id=profile.id).all() if s.experience_id not in flagged]
     skills_by_experience: dict[int, list[Skill]] = {}
     unassigned_skills: list[Skill] = []
     for s in skills:
@@ -1033,7 +1090,9 @@ async def linkedin_skill_compare(
     saved skills. Read-only and no AI call; adding anything to the profile goes
     through the normal POST /skills."""
     profile = get_career_profile_or_404(db, current_user)
-    names = [s.name for s in db.query(Skill).filter_by(career_profile_id=profile.id).all()]
+    flagged = _flagged_role_ids(db, profile)
+    names = [s.name for s in db.query(Skill).filter_by(career_profile_id=profile.id).all() if s.experience_id not in flagged]
+    # Every saved role still matches here, so an unconfirmed role is not offered again as a duplicate. Only its skills are held back.
     roles = [{"title": e.title, "organization": e.organization} for e in db.query(Experience).filter_by(career_profile_id=profile.id).all()]
     return {**compare_skills(req.review, names), "roles_not_in_profile": compare_roles(req.review, roles)}
 
@@ -1063,8 +1122,11 @@ def _plan_fingerprint(db: Session, profile: CareerProfile, job_description: str)
     """What a saved term plan depends on: the posting, and the roles, education and certificates its evidence notes point at. Skills are left
     out on purpose (the keyword step itself saves skills, and the literal check is repeated against them), as are confirmed facts."""
     parts = [job_description.strip()]
+    flagged = _flagged_role_ids(db, profile)
     for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.id).all():
         parts.append("|".join(str(x or "") for x in (e.id, e.title, e.organization, e.start_date, e.end_date, e.description)))
+        if e.id in flagged:
+            parts.append("needs-confirmation")  # a plan saved while this role was confirmed is stale once it is flagged
     for ed in db.query(Education).filter_by(career_profile_id=profile.id).order_by(Education.id).all():
         parts.append("|".join(str(x or "") for x in (ed.id, ed.institution, ed.degree, ed.field_of_study, ed.graduation_date)))
     for c in db.query(Certification).filter_by(career_profile_id=profile.id).order_by(Certification.id).all():
@@ -1700,9 +1762,11 @@ async def resume_version_suggestions(
 ):
     profile = get_career_profile_or_404(db, current_user)
     entry = _get_resume_version_or_404(db, profile, resume_version_id)
+    flagged = _flagged_role_ids(db, profile)
     experiences = [
         {"title": e.title, "organization": e.organization, "description": e.description or ""}
         for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.id).all()
+        if e.id not in flagged
     ]
     data = entry.resume_data or {}
     return {
@@ -2430,9 +2494,19 @@ def _opportunity_export(o: Opportunity) -> dict:
     }
 
 
+def _without_unconfirmed_roles(data: dict) -> dict:
+    """For employer-facing output: drop roles that still need confirmation, and skills tied to them. Nothing else changes."""
+    flagged = {e["id"] for e in data.get("experiences", []) if e.get("needs_confirmation")}
+    out = dict(data)
+    out["experiences"] = [e for e in data.get("experiences", []) if e["id"] not in flagged]
+    out["skills"] = [sk for sk in data.get("skills", []) if sk.get("experience_id") not in flagged]
+    return out
+
+
 def _collect_export(db: Session, profile: CareerProfile) -> dict:
     """Everything saved for this profile, as plain data. Shared by the data-file backup and the readable copy,
-    so the two can never disagree about what is saved."""
+    so the two can never disagree about what is saved. Roles that need confirmation are included, flagged."""
+    ready = _confirmation_ready(db)
     experiences = db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all()
     education = db.query(Education).filter_by(career_profile_id=profile.id).all()
     certifications = db.query(Certification).filter_by(career_profile_id=profile.id).all()
@@ -2483,7 +2557,7 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
              "docx_base64": base64.b64encode(d.docx).decode("ascii")}
             for d in approved_documents
         ],
-        "experiences": [_experience_to_dict(e) for e in experiences],
+        "experiences": [_experience_to_dict(e, ready) for e in experiences],
         "education": [_education_to_dict(e) for e in education],
         "certifications": [_certification_to_dict(c) for c in certifications],
         "skills": [_skill_to_dict(s) for s in skills],
@@ -2522,7 +2596,7 @@ async def export_career_profile_readable(
     """The same snapshot as /export, laid out as a Word document a person can read or print. Only what is saved,
     only the caller's own records (the profile comes from the verified token, like every route here)."""
     profile = get_career_profile_or_404(db, current_user)
-    data = _collect_export(db, profile)
+    data = _without_unconfirmed_roles(_collect_export(db, profile))
     try:
         name, contact = profile.display_name, profile.contact_line
     except (OperationalError, ProgrammingError):

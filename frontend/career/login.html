@@ -460,8 +460,8 @@
         <h3>Experience</h3>
         <form id="role-add-form" class="inline-add-form">
           <div class="field-row">
-            <label class="field"><span>Title</span><input type="text" id="role-add-title" autocomplete="off" required /></label>
-            <label class="field"><span>Organization</span><input type="text" id="role-add-organization" autocomplete="off" required /></label>
+            <label class="field"><span>Title</span><input type="text" id="role-add-title" autocomplete="off" /></label>
+            <label class="field"><span>Organization</span><input type="text" id="role-add-organization" autocomplete="off" /></label>
           </div>
           <label class="field"><span>Location (optional)</span><input type="text" id="role-add-location" autocomplete="off" /></label>
           <div class="field-row">
@@ -469,6 +469,18 @@
             <label class="field"><span>End date (optional)</span><input type="text" id="role-add-end" placeholder="e.g. Present" autocomplete="off" /></label>
           </div>
           <label class="field"><span>Description (optional)</span><textarea id="role-add-description" rows="3"></textarea></label>
+          <div class="field">
+            <label><input type="checkbox" id="role-add-needs-confirmation" /> Save as needing confirmation</label>
+            <p class="hint">Use this when the title, organization, or dates are not known yet, or you are not sure the role is right. Nothing is filled in for you, and the role stays out of your resume, downloads, LinkedIn output, and AI suggestions until you confirm it.</p>
+            <label class="field"><span>Why does it need confirmation? (only if you checked the box)</span>
+              <select id="role-add-reason">
+                <option value="">Choose a reason</option>
+                <option value="incomplete">Some details are still missing</option>
+                <option value="disputed">I’m not sure this is right yet</option>
+                <option value="dates_uncertain">The dates are not certain</option>
+              </select>
+            </label>
+          </div>
           <button type="submit" id="role-add-submit">Add role</button>
           <div id="role-add-error" class="error" role="alert" hidden></div>
         </form>
@@ -1106,6 +1118,7 @@
   <script src="js/visualCards.js"></script>
   <script src="js/resumeLayout.js"></script>
   <script src="js/resumeDownload.js"></script>
+  <script src="js/roleConfirmation.js"></script>
   <script src="login.js"></script>
   <script src="js/profileBasics.js"></script>
   <script src="js/myUserId.js"></script>
