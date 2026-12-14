@@ -168,6 +168,26 @@ class Language(Base):
     career_profile: Mapped["CareerProfile"] = relationship(back_populates="languages")
 
 
+class VolunteerService(Base):
+    """One unpaid volunteer service record (migration 0018). Kept apart from paid roles: it is never an Experience row and is
+    never counted as employment. transferable_skills is a list of {skill, evidence}, where evidence is wording copied from this
+    record's own duties or achievements. Reaches a LinkedIn draft only when include_in_linkedin is on. Owned by the career profile.
+    """
+    __tablename__ = "volunteer_services"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    career_profile_id: Mapped[int] = mapped_column(ForeignKey("career_profiles.id"), index=True)
+    organization: Mapped[str] = mapped_column(String)
+    role: Mapped[str] = mapped_column(String)
+    start_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    end_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    duties: Mapped[str | None] = mapped_column(String, nullable=True)
+    achievements: Mapped[str | None] = mapped_column(String, nullable=True)
+    transferable_skills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    include_in_linkedin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class ResumeIngestionDraft(Base):
     """In-progress resume-upload interview state (roles extracted so far,
     Q&A history, the question batch currently awaiting answers, and any

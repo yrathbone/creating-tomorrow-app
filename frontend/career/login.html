@@ -543,6 +543,27 @@
               </form>
               <div id="language-detail-list"></div>
             </section>
+            <section class="snapshot-panel" id="panel-volunteer" hidden>
+              <h3>Volunteer service</h3>
+              <p class="hint">Unpaid work, listed separately from your paid roles. It is never counted as employment. Add only what is true, in your own words.</p>
+              <form id="volunteer-form" class="inline-add-form">
+                <div class="field-row">
+                  <label class="field"><span>Organization</span><input type="text" id="volunteer-organization" maxlength="300" autocomplete="off" required /></label>
+                  <label class="field"><span>Your role</span><input type="text" id="volunteer-role" maxlength="300" autocomplete="off" required /></label>
+                </div>
+                <div class="field-row">
+                  <label class="field"><span>Start (optional)</span><input type="text" id="volunteer-start" maxlength="100" placeholder="e.g. 03/22" autocomplete="off" /></label>
+                  <label class="field"><span>End (optional)</span><input type="text" id="volunteer-end" maxlength="100" placeholder="e.g. 09/23 or Present" autocomplete="off" /></label>
+                </div>
+                <label class="field"><span>Duties (optional)</span><textarea id="volunteer-duties" rows="4" maxlength="20000"></textarea></label>
+                <label class="field"><span>Achievements (optional)</span><textarea id="volunteer-achievements" rows="3" maxlength="20000"></textarea></label>
+                <label class="field"><span>Transferable skills, one per line: Skill | words from your duties or achievements</span><textarea id="volunteer-skills" rows="3" maxlength="20000" placeholder="e.g. Training others | Trained four new volunteers"></textarea></label>
+                <label class="field checkbox-field"><input type="checkbox" id="volunteer-linkedin" /> <span>Include in my LinkedIn draft, clearly labelled as volunteer service</span></label>
+                <button type="submit" id="volunteer-submit-btn">Add volunteer service</button>
+                <div id="volunteer-error" class="error" role="alert" hidden></div>
+              </form>
+              <div id="volunteer-detail-list"></div>
+            </section>
             <section class="snapshot-panel" id="panel-skills" hidden>
         <h3>Skills</h3>
         <p class="hint">A skill’s name should be a short keyword. The sentence under it is your reference and is never printed on a resume.</p>
@@ -1123,6 +1144,7 @@
   <script src="js/profileBasics.js"></script>
   <script src="js/myUserId.js"></script>
   <script src="js/languages.js"></script>
+  <script src="js/volunteer.js"></script>
   <script src="js/dashboardVisuals.js"></script>
   <script src="js/resumeReview.js"></script>
   <script src="js/evidenceView.js"></script>

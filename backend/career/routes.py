@@ -43,7 +43,7 @@ from career.term_pipeline import build_checked_resume, dedupe_skills, keyword_ch
 from career.skill_scan import SkillScanError, start_skill_scan
 from db import get_db_session, release_db_connection
 from extractor import extract_text_async
-from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
+from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User, VolunteerService
 from limits import BoundedDict, BoundedDictList, BoundedList, Long, Medium, Short, Tiny
 from errors import internal_error
 from ai_status import ai_failure
@@ -485,6 +485,151 @@ async def delete_certification(
     db.delete(entry)
     db.commit()
     return {"deleted": True}
+
+
+# Volunteer service (migration 0018): unpaid work, kept apart from paid roles. It is never converted from a role, never counted as
+# employment, and reaches a LinkedIn draft only when the member switches include_in_linkedin on. Each transferable skill must
+# quote wording from this record's own duties or achievements, so no skill is added that the record does not support.
+VOLUNTEER_MIGRATION = "0018"
+
+
+class TransferableSkillIn(BaseModel):
+    skill: Tiny
+    evidence: Medium
+
+
+class VolunteerIn(BaseModel):
+    organization: Short
+    role: Short
+    start_date: Tiny | None = None
+    end_date: Tiny | None = None
+    duties: Long | None = None
+    achievements: Long | None = None
+    transferable_skills: list[TransferableSkillIn] = Field(default_factory=list, max_length=20)
+    include_in_linkedin: bool = False
+
+
+def _squashed(text: str | None) -> str:
+    """Case- and whitespace-insensitive form, so a quote still matches when the line breaks or capitals differ."""
+    return " ".join((text or "").split()).casefold()
+
+
+def _validated_volunteer_fields(req: VolunteerIn) -> dict:
+    organization = req.organization.strip()
+    role = req.role.strip()
+    if not organization or not role:
+        raise HTTPException(status_code=400, detail="An organization and a role are needed for a volunteer record.")
+    duties = (req.duties or "").strip() or None
+    achievements = (req.achievements or "").strip() or None
+    sources = [_squashed(duties), _squashed(achievements)]
+    skills = []
+    for item in req.transferable_skills:
+        name = item.skill.strip()
+        evidence = item.evidence.strip()
+        if not name or not evidence:
+            raise HTTPException(status_code=400, detail="Each transferable skill needs a name and the words from its duties or achievements that show it.")
+        if not any(_squashed(evidence) in source for source in sources):
+            raise HTTPException(
+                status_code=400,
+                detail=f"The evidence for “{name}” has to be words from this record’s duties or achievements. Copy those words in, or remove the skill.",
+            )
+        skills.append({"skill": name, "evidence": evidence})
+    return {
+        "organization": organization,
+        "role": role,
+        "start_date": (req.start_date or "").strip() or None,
+        "end_date": (req.end_date or "").strip() or None,
+        "duties": duties,
+        "achievements": achievements,
+        "transferable_skills": skills,
+        "include_in_linkedin": bool(req.include_in_linkedin),
+    }
+
+
+def _volunteer_to_dict(v: VolunteerService) -> dict:
+    return {
+        "id": v.id,
+        "organization": v.organization,
+        "role": v.role,
+        "start_date": v.start_date,
+        "end_date": v.end_date,
+        "duties": v.duties,
+        "achievements": v.achievements,
+        "transferable_skills": list(v.transferable_skills or []),
+        "include_in_linkedin": bool(v.include_in_linkedin),
+        "created_at": v.created_at.isoformat() if v.created_at else None,
+    }
+
+
+def _get_volunteer_or_404(db: Session, profile: CareerProfile, volunteer_id: int) -> VolunteerService:
+    entry = db.query(VolunteerService).filter_by(id=volunteer_id, career_profile_id=profile.id).one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Volunteer record not found.")
+    return entry
+
+
+@router.post("/volunteer-services")
+async def create_volunteer_service(
+    req: VolunteerIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    fields = _validated_volunteer_fields(req)
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Volunteer service records", VOLUNTEER_MIGRATION):
+        entry = VolunteerService(career_profile_id=profile.id, **fields)
+        db.add(entry)
+        db.commit()
+        db.refresh(entry)
+        return _volunteer_to_dict(entry)
+
+
+@router.get("/volunteer-services")
+async def list_volunteer_services(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Volunteer service records", VOLUNTEER_MIGRATION):
+        entries = (
+            db.query(VolunteerService)
+            .filter_by(career_profile_id=profile.id)
+            .order_by(VolunteerService.created_at.desc(), VolunteerService.id.desc())
+            .all()
+        )
+        return [_volunteer_to_dict(v) for v in entries]
+
+
+@router.put("/volunteer-services/{volunteer_id}")
+async def update_volunteer_service(
+    volunteer_id: int,
+    req: VolunteerIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    fields = _validated_volunteer_fields(req)
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Volunteer service records", VOLUNTEER_MIGRATION):
+        entry = _get_volunteer_or_404(db, profile, volunteer_id)
+        for key, value in fields.items():
+            setattr(entry, key, value)
+        db.commit()
+        db.refresh(entry)
+        return _volunteer_to_dict(entry)
+
+
+@router.delete("/volunteer-services/{volunteer_id}")
+async def delete_volunteer_service(
+    volunteer_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Volunteer service records", VOLUNTEER_MIGRATION):
+        entry = _get_volunteer_or_404(db, profile, volunteer_id)
+        db.delete(entry)
+        db.commit()
+        return {"deleted": True}
 
 
 class SkillIn(BaseModel):
@@ -963,8 +1108,40 @@ def _bullet_sources(db: Session, profile: CareerProfile) -> list[dict]:
     return [{"title": e.title, "organization": e.organization, "has_source": bool((e.description or "").strip()) or e.id in tied} for e in experiences]
 
 
-def _build_profile_text(db: Session, profile: CareerProfile) -> str:
-    """The text the AI sees. Roles that still need confirmation, and skills tied to them, are left out until the member confirms them."""
+def _linkedin_volunteer_lines(db: Session, profile: CareerProfile) -> list[str]:
+    """Volunteer service the member chose to include for LinkedIn (include_in_linkedin). Labelled as unpaid service, never as a
+    job. Only saved wording goes in: duties, achievements and the transferable skills that quote them. Nothing is inferred."""
+    try:
+        chosen = (
+            db.query(VolunteerService)
+            .filter_by(career_profile_id=profile.id, include_in_linkedin=True)
+            .order_by(VolunteerService.id)
+            .all()
+        )
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        logger.error("LinkedIn draft: volunteer_services table missing (run `alembic upgrade head`): %s", e.__class__.__name__)
+        return []
+    if not chosen:
+        return []
+    lines = ["\nVOLUNTEER SERVICE (unpaid; the member chose to include these for LinkedIn. Not paid employment. Do not present it as a job):"]
+    for v in chosen:
+        dates = " – ".join(d for d in [v.start_date, v.end_date] if d)
+        lines.append(f"- {v.role}, volunteer with {v.organization}" + (f" ({dates})" if dates else ""))
+        for label, block in (("", v.duties), ("Achievement: ", v.achievements)):
+            for bullet in (block or "").split("\n"):
+                if bullet.strip():
+                    lines.append(f"  * {label}{bullet.strip()}")
+        for item in v.transferable_skills or []:
+            lines.append(f"  * Transferable skill: {item.get('skill', '')} (evidence: \"{item.get('evidence', '')}\")")
+    return lines
+
+
+def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = False) -> str:
+    """The text the AI sees. Roles that still need confirmation, and skills tied to them, are left out until the member confirms them.
+    Volunteer service is added only for the LinkedIn draft (linkedin=True) and only where the member chose it for LinkedIn."""
     flagged = _flagged_role_ids(db, profile)
     experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all() if e.id not in flagged]
     education = db.query(Education).filter_by(career_profile_id=profile.id).all()
@@ -1013,6 +1190,9 @@ def _build_profile_text(db: Session, profile: CareerProfile) -> str:
             lines.append(f"- {c.name}" + (f" — {c.issuer}" if c.issuer else "") + (f" ({c.date})" if c.date else ""))
     else:
         lines.append("(none recorded yet)")
+
+    if linkedin:
+        lines.extend(_linkedin_volunteer_lines(db, profile))
 
     return "\n".join(lines)
 
@@ -1408,7 +1588,7 @@ async def linkedin_build(
     profile = get_career_profile_or_404(db, current_user)
     if not _has_saved_facts(db, profile):
         raise HTTPException(status_code=400, detail="Add something to your Career Profile first, then build your LinkedIn draft.")
-    profile_text = _build_profile_text(db, profile)
+    profile_text = _build_profile_text(db, profile, linkedin=True)
 
     resume_text = ""
     if use_resume:
@@ -2545,6 +2725,17 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
         logger.error("Export: languages table missing (run `alembic upgrade head`): %s", e.__class__.__name__)
         languages, languages_unavailable = [], True
 
+    # Volunteer service records (migration 0018): not migrated yet -> the backup still works, and says so.
+    volunteer_unavailable = False
+    try:
+        volunteer = db.query(VolunteerService).filter_by(career_profile_id=profile.id).order_by(VolunteerService.id).all()
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        logger.error("Export: volunteer_services table missing (run `alembic upgrade head`): %s", e.__class__.__name__)
+        volunteer, volunteer_unavailable = [], True
+
     result = {
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "applications": [_application_to_dict(a) for a in applications],
@@ -2572,6 +2763,9 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
         result["professional_profile_unavailable"] = "The headline and summary could not be included: the database upgrade (migration 0016) has not been applied."
     if languages_unavailable:
         result["languages_unavailable"] = "Languages could not be included: the database upgrade (migration 0008) has not been applied."
+    result["volunteer_services"] = [_volunteer_to_dict(v) for v in volunteer]
+    if volunteer_unavailable:
+        result["volunteer_services_unavailable"] = "Volunteer service records could not be included: the database upgrade (migration 0018) has not been applied."
     return result
 
 
@@ -2654,7 +2848,7 @@ async def delete_my_account(
         for key, model in (
             ("opportunity_documents", OpportunityDocument), ("opportunities", Opportunity), ("applications", Application), ("resume_versions", ResumeVersion), ("scan_history", ScanHistory),
             ("skills", Skill), ("experiences", Experience), ("education", Education),
-            ("certifications", Certification), ("languages", Language), ("drafts", ResumeIngestionDraft),
+            ("certifications", Certification), ("languages", Language), ("volunteer_services", VolunteerService), ("drafts", ResumeIngestionDraft),
         ):
             counts[key] = _delete_rows(db, model, career_profile_id=profile_id)
         db.query(CareerProfile).filter_by(id=profile_id).delete(synchronize_session=False)
