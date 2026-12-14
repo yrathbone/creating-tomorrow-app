@@ -31,6 +31,7 @@
   <link rel="stylesheet" href="chrome-v6.css" />
 </head>
 <body class="pages-v4 chrome-v6">
+  <a class="skip-link" href="#main">Skip to main content</a>
   <nav class="site-nav">
     <a href="index.html" class="nav-logo"><img src="logo-icon.png" alt="" /><span class="nav-wordmark"><span class="nav-wordmark-title">Creating <span class="nav-wordmark-gold">Tomorrow</span></span></span></a>
     <div class="nav-links">
@@ -51,7 +52,7 @@
     <p class="tagline">Refine fixes the document. Elevate discovers the person — let’s find the experience your resume doesn’t say yet.</p>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <div class="wizard-progress" id="wizard-progress">
       <span class="wizard-step-label active" data-step="upload">1. Upload</span>
       <span class="wizard-step-label" data-step="analysis">2. Analysis</span>
@@ -249,6 +250,7 @@
   </footer>
 
   <script src="loading.js"></script>
+  <script src="member-errors.js"></script>
   <script src="elevate.js"></script>
 </body>
 </html>

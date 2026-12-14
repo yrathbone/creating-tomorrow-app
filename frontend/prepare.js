@@ -80,7 +80,7 @@ prepareForm.addEventListener("submit", async (e) => {
     const res = await fetch("/api/prepare", { method: "POST", body: formData });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Request failed (${res.status})`);
+      throw new Error(CTMemberError.messageFor(res.status, err.detail));
     }
     const data = await res.json();
 
