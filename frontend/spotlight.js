@@ -1092,9 +1092,10 @@ document.getElementById("start-over-btn").addEventListener("click", () => {
 window.addEventListener("pagehide", (e) => {
   if (e.persisted) clearReviewPage();
 });
+// Every show clears the page, because a page loaded from history can have typed text refilled by the browser's form restore.
 window.addEventListener("pageshow", (e) => {
-  if (!e.persisted) return;
   clearReviewPage();
+  if (!e.persisted) return;
   refreshBuildControls();
   refreshCompareControls();
 });

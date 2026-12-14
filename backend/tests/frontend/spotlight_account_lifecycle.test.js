@@ -545,6 +545,15 @@ test("a review reply that arrives after the page was restored from history is dr
   assert.equal(h.el("paste-about").value, "", "nothing typed before the restore comes back");
 });
 
+test("a page shown from history without the browser's cache clears any text the browser filled back into the form", async () => {
+  const h = makeHarness();
+  h.el("paste-about").value = "Fictional about text put back by the browser";
+  h.fireWindow("pageshow", { persisted: false });
+  await settle();
+  assert.equal(h.el("paste-about").value, "", "the restored text is cleared");
+  assert.ok(visible(h, "step-input"));
+});
+
 test("after a restore, switching tabs does not bring back the cleared review or the comparison", async () => {
   const h = makeHarness();
   h.auth.session = USER_A;

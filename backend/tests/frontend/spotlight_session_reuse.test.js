@@ -87,7 +87,7 @@ test("a different account clears the previous account's output, and additions mu
 });
 
 test("history restore clears the review and private output, then checks the session again", () => {
-  assert.match(js, /window\.addEventListener\("pageshow", \(e\) => \{\s*if \(!e\.persisted\) return;\s*clearReviewPage\(\);\s*refreshBuildControls\(\);\s*refreshCompareControls\(\);\s*\}\);/);
+  assert.match(js, /window\.addEventListener\("pageshow", \(e\) => \{\s*clearReviewPage\(\);\s*if \(!e\.persisted\) return;\s*refreshBuildControls\(\);\s*refreshCompareControls\(\);\s*\}\);/);
   assert.match(js, /window\.addEventListener\("pagehide", \(e\) => \{\s*if \(e\.persisted\) clearReviewPage\(\);\s*\}\);/);
 });
 
