@@ -16,13 +16,14 @@ test("improve.html offers the two labelled choices, each going to its existing f
   assert.match(html, /<b>Polish what&rsquo;s already there<\/b>/);
   assert.match(html, /<b>Find experience I left out<\/b>/);
   assert.match(html, /<p class="h5-footer-privacy-link" id="privacy-note">/);
-  assert.ok(!html.includes('class="privacy-mark"'), "no privacy line under the title");
+  // #422: the shared privacy mark sits under the title, as on About and Videos.
+  assert.strictEqual((html.match(/class="privacy-mark"/g) || []).length, 1, "one privacy mark under the title");
 });
 
-test("Home and Career Tools link the Improve Your Resume card to the entry page; the Career Tools page has no privacy line at the top", () => {
+test("Home and Career Tools link the Improve Your Resume card to the entry page; the Career Tools page shows the shared privacy mark under its title", () => {
   assert.match(read("index.html"), /<a class="h7-tool" href="improve\.html"/);
   const tool = read("tool.html");
   assert.match(tool, /<a class="mode-btn hv-tool hv-t-butter" href="improve\.html">/);
-  assert.ok(!tool.includes('class="privacy-mark"'), "the top privacy line is gone; the note stays at the bottom");
+  assert.match(tool, /<h1>Career Tools<\/h1>\s*<a class="privacy-mark" href="#privacy-note">\* Privacy: see the note at the bottom of this page<\/a>/, "the shared mark sits under the title");
   assert.match(tool, /<p class="h5-footer-privacy-link" id="privacy-note">/);
 });

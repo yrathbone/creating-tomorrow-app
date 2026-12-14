@@ -86,7 +86,7 @@ uploadForm.addEventListener("submit", async (e) => {
     const res = await fetch("/api/elevate-start", { method: "POST", body: formData });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(CTMemberError.messageFor(res.status, err.detail));
+      throw CTMemberError.memberError(res.status, err.detail);
     }
     const data = await res.json();
 
@@ -103,7 +103,7 @@ uploadForm.addEventListener("submit", async (e) => {
     stopProcessingState(uploadLoading);
     uploadLoading.hidden = true;
     uploadForm.hidden = false;
-    showError(uploadError, err.message || "Something went wrong. Please try again.");
+    showError(uploadError, CTMemberError.textFor(err));
   } finally {
     uploadBtn.disabled = false;
   }
@@ -206,7 +206,7 @@ async function submitAnswers(forceFinish) {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(CTMemberError.messageFor(res.status, err.detail));
+      throw CTMemberError.memberError(res.status, err.detail);
     }
     const data = await res.json();
 
@@ -227,7 +227,7 @@ async function submitAnswers(forceFinish) {
     stopProcessingState(questionsLoading);
     questionsLoading.hidden = true;
     questionsFormWrap.hidden = false;
-    showError(questionsError, err.message || "Something went wrong. Please try again.");
+    showError(questionsError, CTMemberError.textFor(err));
   }
 }
 
@@ -311,7 +311,7 @@ async function runFinalize() {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(CTMemberError.messageFor(res.status, err.detail));
+      throw CTMemberError.memberError(res.status, err.detail);
     }
     const data = await res.json();
 
@@ -333,7 +333,7 @@ async function runFinalize() {
   } catch (err) {
     stopProcessingState(resultsLoading);
     resultsLoading.hidden = true;
-    showError(document.getElementById("generate-error"), err.message || "Something went wrong building your resume. Please try again.");
+    showError(document.getElementById("generate-error"), CTMemberError.textFor(err));
     document.getElementById("results-content").hidden = false;
   }
 }
@@ -356,7 +356,7 @@ document.getElementById("generate-btn").addEventListener("click", async () => {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(CTMemberError.messageFor(res.status, err.detail));
+      throw CTMemberError.memberError(res.status, err.detail);
     }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
@@ -373,7 +373,7 @@ document.getElementById("generate-btn").addEventListener("click", async () => {
     generateSuccess.hidden = false;
     document.getElementById("finish-btn").hidden = false;
   } catch (err) {
-    showError(generateError, err.message || "Something went wrong generating your resume.");
+    showError(generateError, CTMemberError.textFor(err));
   } finally {
     generateBtn.disabled = false;
   }

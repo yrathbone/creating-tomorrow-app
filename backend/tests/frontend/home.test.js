@@ -39,7 +39,8 @@ test("the shared header, the privacy notice and the legal links are all present"
   assert.match(html, /class="footer-links"><a href="terms\.html">Terms<\/a> · <a href="accessibility\.html">Accessibility<\/a> · <a href="contact\.html">Contact<\/a>/);
   assert.match(html, /© 2026 Creating Tomorrow\. All rights reserved\./);
   for (const page of [html, read("learn.html")]) {
-    assert.doesNotMatch(page, /class="privacy-mark"/);
+    // #422: the shared privacy mark, once, pointing at the one note target (Home and Learn).
+    assert.strictEqual((page.match(/class="privacy-mark" href="#privacy-note"/g) || []).length, 1);
     assert.match(page, /<p class="h5-footer-privacy-link" id="privacy-note"><a href="privacy\.html">Privacy<\/a><\/p>/);
     assert.doesNotMatch(page, /<section id="privacy-note"/);
   }
