@@ -506,10 +506,11 @@ test("an addition from a page whose comparison belongs to another account is ref
   assert.ok(h.el("input-error").textContent.startsWith(ACCOUNT_CHANGED_PREFIX));
 });
 
-test("restoring the page from history removes the signed-in output and checks the session again, keeping the review", async () => {
+test("restoring the page from history clears the review, its inputs and the signed-in output, and checks the session again", async () => {
   const h = makeHarness();
   h.auth.session = USER_A;
   await h.runReview();
+  h.el("paste-about").value = "Fictional about text";
   h.fire("compare-run-btn");
   await settle();
   h.callsTo("/api/career/linkedin-skill-compare")[0].settle(200, h.COMPARE_DATA);
@@ -518,8 +519,59 @@ test("restoring the page from history removes the signed-in output and checks th
   h.auth.session = null;
   h.fireWindow("pageshow", { persisted: true });
   await settle();
+  assert.ok(!visible(h, "step-results"), "the review is removed on return");
+  assert.equal(h.el("paste-about").value, "", "typed review text is gone");
+  assert.ok(visible(h, "step-input"), "the review starts again from the input step");
   assert.ok(!visible(h, "compare-results"), "the comparison is removed on return");
   assert.ok(visible(h, "compare-signin-form"), "sign-in is offered");
-  assert.ok(visible(h, "step-results"), "the anonymous review stays");
   assert.equal(h.calls.length, 2, "restoring sends nothing: only the review and the comparison made earlier");
+});
+
+test("a review reply that arrives after the page was restored from history is dropped", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.el("paste-about").value = "Fictional about text";
+  h.el("review-btn").disabled = false;
+  const pending = h.fire("review-btn");
+  await tick();
+  const call = h.callsTo("/api/profile-review").at(-1);
+  h.fireWindow("pageshow", { persisted: true });
+  await settle();
+  call.settle(200, { insufficient_information: true, insufficient_information_message: "Fictional message." });
+  await pending;
+  await settle();
+  assert.ok(!visible(h, "step-results"), "the late reply does not show a review");
+  assert.ok(!visible(h, "step-loading"));
+  assert.equal(h.el("paste-about").value, "", "nothing typed before the restore comes back");
+});
+
+test("after a restore, switching tabs does not bring back the cleared review or the comparison", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.auth.session = null;
+  h.fireWindow("pageshow", { persisted: true });
+  await settle();
+  h.fire("tab-build");
+  await settle();
+  h.fire("tab-review");
+  await settle();
+  assert.ok(!visible(h, "step-results"), "switching tabs does not re-show the old review");
+  h.fire("compare-run-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "there is no review left to compare");
+});
+
+test("leaving the page for history forgets the review in memory, so nothing can be compared from it", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fireWindow("pagehide", { persisted: true });
+  await settle();
+  h.auth.session = USER_A;
+  h.fireWindow("pageshow", { persisted: true });
+  await settle();
+  h.fire("compare-run-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "the review was cleared when the page was left");
 });

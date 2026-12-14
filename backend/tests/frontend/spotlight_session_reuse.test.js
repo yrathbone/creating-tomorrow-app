@@ -86,8 +86,9 @@ test("a different account clears the previous account's output, and additions mu
   assert.match(clear, /privateEpoch \+= 1;/);
 });
 
-test("history restore removes the private output and checks the session again", () => {
-  assert.match(js, /window\.addEventListener\("pageshow", \(e\) => \{\s*if \(!e\.persisted\) return;\s*clearPrivateOutput\(\);\s*refreshBuildControls\(\);\s*refreshCompareControls\(\);\s*\}\);/);
+test("history restore clears the review and private output, then checks the session again", () => {
+  assert.match(js, /window\.addEventListener\("pageshow", \(e\) => \{\s*if \(!e\.persisted\) return;\s*clearReviewPage\(\);\s*refreshBuildControls\(\);\s*refreshCompareControls\(\);\s*\}\);/);
+  assert.match(js, /window\.addEventListener\("pagehide", \(e\) => \{\s*if \(e\.persisted\) clearReviewPage\(\);\s*\}\);/);
 });
 
 test("the review stays anonymous: finishing a review only checks the session and never requires one", () => {

@@ -518,6 +518,14 @@ function clearPrivateOutput() {
 // (inputs, pasted text, screenshots, PDF, resume, the Build resume choice, and the email fields). The review page
 // is shown with a message, so the person starts a fresh review for the new account.
 function resetForAccountChange() {
+  clearReviewPage();
+  showError(inputError, ACCOUNT_CHANGED_MESSAGE);
+}
+
+// Clears everything this page holds for the review: the review itself, its files and inputs, every visible or copyable
+// result, the email fields, and any reply still on its way. Used on an account change, when the page is left for the
+// browser's history, and when it is restored from history. Nothing is sent.
+function clearReviewPage() {
   clearPrivateOutput();
   reviewEpoch += 1;
   lastReviewData = null;
@@ -545,7 +553,8 @@ function resetForAccountChange() {
   setReviewBlock("step-loading", true);
   setReviewBlock("step-results", true);
   setReviewBlock("step-input", false);
-  showError(inputError, ACCOUNT_CHANGED_MESSAGE);
+  inputError.hidden = true;
+  inputError.textContent = "";
 }
 
 // Shows or hides a review block, or records the choice when the Build tab is open (its blocks are hidden and put back later).
@@ -1077,11 +1086,15 @@ document.getElementById("start-over-btn").addEventListener("click", () => {
 });
 
 // --- Back and forward ------------------------------------------------------
-// The browser can show this page again from its history with the earlier signed-in output still in memory. Remove that output,
-// then check the session again before any control is offered.
+// The page is left for the browser's history with its review and output still in memory. Clear them before it is stored, so
+// a restored copy never shows or uses them. When it is shown again, clear anything left, then check the session again
+// before any control is offered. Nothing is kept for a later visit.
+window.addEventListener("pagehide", (e) => {
+  if (e.persisted) clearReviewPage();
+});
 window.addEventListener("pageshow", (e) => {
   if (!e.persisted) return;
-  clearPrivateOutput();
+  clearReviewPage();
   refreshBuildControls();
   refreshCompareControls();
 });
