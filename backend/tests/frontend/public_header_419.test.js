@@ -47,7 +47,10 @@ test("actionable input errors are preserved exactly", () => {
   assert.strictEqual(errors.messageFor(400, unsupported), unsupported);
   assert.strictEqual(errors.messageFor(413, "File too large (5 MB max)."), "File too large (5 MB max).");
   assert.strictEqual(errors.messageFor(400, "Please paste the job description."), "Please paste the job description.");
-  assert.strictEqual(errors.messageFor(429, "Too many requests. Please wait a few minutes and try again."), "Too many requests. Please wait a few minutes and try again.");
+  // #422: the rate-limit sentence is the one the server writes (abuse_guard.py), and only that one is shown.
+  const rate = "You’ve used the free tools a lot in a short time. Please wait a few minutes and try again.";
+  assert.strictEqual(errors.messageFor(429, rate), rate);
+  assert.strictEqual(errors.messageFor(429, "Too many requests. Please wait a few minutes and try again."), GENERIC);
 });
 
 test("empty, missing and structured (list) details fall back to the plain sentence, not 'Request failed (400)'", () => {
@@ -62,9 +65,9 @@ test("elevate.js and prepare.js route every error through the helper, with no ra
     const src = read(file);
     assert.ok(!/err\.detail\s*\|\|/.test(src), `${file} still shows the raw server detail`);
     assert.ok(!/Request failed \(\$\{res\.status\}\)/.test(src), `${file} still shows 'Request failed'`);
-    assert.ok(/CTMemberError\.messageFor\(res\.status, err\.detail\)/.test(src), `${file} does not use the helper`);
+    assert.ok(/CTMemberError\.memberError\(res\.status, err\.detail\)/.test(src), `${file} does not use the helper`); // #422: routed through memberError
   }
-  assert.strictEqual((read("elevate.js").match(/CTMemberError\.messageFor/g) || []).length, 4, "all four Elevate calls use the helper");
+  assert.strictEqual((read("elevate.js").match(/CTMemberError\.memberError/g) || []).length, 4, "all four Elevate calls use the helper");
   for (const file of ["elevate.html", "prepare.html"]) {
     const html = read(file);
     assert.ok(html.indexOf('src="member-errors.js"') > 0 && html.indexOf('src="member-errors.js"') < html.indexOf(file === "elevate.html" ? 'src="elevate.js"' : 'src="prepare.js"'), `${file} loads the helper before its script`);

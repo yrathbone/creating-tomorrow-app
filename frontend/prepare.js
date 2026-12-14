@@ -80,7 +80,7 @@ prepareForm.addEventListener("submit", async (e) => {
     const res = await fetch("/api/prepare", { method: "POST", body: formData });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(CTMemberError.messageFor(res.status, err.detail));
+      throw CTMemberError.memberError(res.status, err.detail);
     }
     const data = await res.json();
 
@@ -92,7 +92,7 @@ prepareForm.addEventListener("submit", async (e) => {
     stopProcessingState(stepLoading);
     stepLoading.hidden = true;
     stepInput.hidden = false;
-    showError(prepareError, err.message || "Something went wrong. Please try again.");
+    showError(prepareError, CTMemberError.textFor(err));
   } finally {
     prepareBtn.disabled = false;
   }
