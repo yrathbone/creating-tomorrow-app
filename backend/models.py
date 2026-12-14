@@ -8,7 +8,7 @@ are live; Experience is the first Manual CRUD entity.
 """
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, UniqueConstraint, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
@@ -68,6 +68,9 @@ class CareerProfile(Base):
 
 class Experience(Base):
     __tablename__ = "experiences"
+    # Same rule as CareerProfile: never ask the database to RETURN the migration-0017 server defaults on INSERT, or a
+    # database that has not been upgraded yet would refuse to create a role.
+    __mapper_args__ = {"eager_defaults": False}
 
     id: Mapped[int] = mapped_column(primary_key=True)
     career_profile_id: Mapped[int] = mapped_column(ForeignKey("career_profiles.id"))
@@ -83,6 +86,12 @@ class Experience(Base):
     source: Mapped[str] = mapped_column(String, default="manual")
     verified: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Needs-confirmation state (migration 0017): a role that is incomplete or disputed. Deferred and server-defaulted, like
+    # the 0016 columns, so a database without the upgrade still reads roles. While flagged, the role may store a blank
+    # title or organization (as ""), and it is kept out of AI context, résumé, download and LinkedIn output. Reasons:
+    # incomplete | disputed | dates_uncertain. Routes check the upgrade (career/routes.py _confirmation_ready) first.
+    needs_confirmation: Mapped[bool] = mapped_column(Boolean, nullable=False, deferred=True, server_default=false())
+    confirmation_reason: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
 
     career_profile: Mapped["CareerProfile"] = relationship(back_populates="experiences")
     skills: Mapped[list["Skill"]] = relationship(back_populates="experience")
