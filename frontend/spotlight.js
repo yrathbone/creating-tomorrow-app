@@ -458,6 +458,7 @@ document.getElementById("step-results").addEventListener("click", (e) => {
 // at the moment of the click. When there is no valid session, the sign-in form is shown instead. Nothing here stores a
 // password or a token: the only thing kept is the account id, so one account's output is never shown for another.
 const SESSION_ENDED_MESSAGE = "Your session has ended. Please sign in again.";
+const SESSION_ENDED_REVIEW_MESSAGE = "Your session has ended, so this review and everything entered for it were cleared. Sign in again, then review your profile to continue.";
 const SIGN_IN_UNREACHABLE_MESSAGE = "Couldn’t reach the sign-in service. Please try again.";
 const ACCOUNT_CHANGED_MESSAGE = "The signed-in account changed, so the earlier review and drafts were cleared. Review your profile again to continue.";
 let knownAccount = null; // the last signed-in account this page has seen. It survives sign-out, so a switch to another account is still noticed
@@ -563,9 +564,17 @@ function setReviewBlock(id, hidden) {
   else document.getElementById(id).hidden = hidden;
 }
 
-// The session has ended: remove the signed-in output and show the sign-in forms again. The review stays.
+// The session has ended. When this page has seen a signed-in account, that whole session is over: the review, its inputs and
+// files, the output, and any reply still on its way are cleared, and the person is asked to sign in and review again. Nothing
+// is sent. A page that was never signed in keeps its anonymous review, so the first sign-in can still compare it.
 function endSignedInSession() {
-  clearPrivateOutput();
+  if (knownAccount !== null) {
+    knownAccount = null; // the session is gone, so the next sign-in is a first sign-in and not a change of account
+    clearReviewPage();
+    showError(inputError, SESSION_ENDED_REVIEW_MESSAGE);
+  } else {
+    clearPrivateOutput();
+  }
   setBuildSignedIn(false);
   setCompareSignedIn(false);
 }
@@ -629,8 +638,12 @@ async function refreshBuildControls() {
     noteAccount(session.sub);
     setBuildSignedIn(true);
   } catch (err) {
-    clearPrivateOutput();
-    setBuildSignedIn(false);
+    if (err && err.code === "TRANSIENT") {
+      clearPrivateOutput();
+      setBuildSignedIn(false);
+    } else {
+      endSignedInSession();
+    }
   }
 }
 
@@ -807,8 +820,12 @@ async function refreshCompareControls() {
     noteAccount(session.sub);
     setCompareSignedIn(true);
   } catch (err) {
-    clearPrivateOutput();
-    setCompareSignedIn(false);
+    if (err && err.code === "TRANSIENT") {
+      clearPrivateOutput();
+      setCompareSignedIn(false);
+    } else {
+      endSignedInSession();
+    }
   }
 }
 

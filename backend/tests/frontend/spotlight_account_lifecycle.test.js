@@ -437,7 +437,7 @@ test("the token is read from the session at each click, not kept on the page", a
   assert.equal(second.headers.Authorization, "Bearer token-a-2");
 });
 
-test("the same account after a sign-out and sign-in keeps the review and can compare it", async () => {
+test("the same account after a sign-out and sign-in does not reuse the review: the session ended, so the review was cleared", async () => {
   const h = makeHarness();
   h.auth.session = USER_A;
   await h.runReview();
@@ -445,12 +445,43 @@ test("the same account after a sign-out and sign-in keeps the review and can com
   h.fire("tab-build");
   await settle();
   assert.ok(visible(h, "build-signin-block"));
+  assert.equal(h.el("paste-about").value, "", "the review input is cleared when the session ends");
+  assert.ok(!visible(h, "step-results"), "the review results are cleared");
+  assert.match(h.el("input-error").textContent, /Sign in again, then review your profile to continue\./);
   h.auth.session = USER_A;
   h.fire("tab-review");
   await settle();
   h.fire("compare-run-btn");
   await settle();
-  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 1, "A's review is still used by A");
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "nothing from the ended session is sent");
+});
+
+test("a 401 on Compare ends the whole prior session: the review, its inputs and results are cleared before sign-in", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("compare-run-btn");
+  await settle();
+  h.callsTo("/api/career/linkedin-skill-compare")[0].settle(401, {});
+  await settle();
+  assert.equal(h.el("paste-about").value, "", "the review input is cleared");
+  assert.ok(!visible(h, "step-results"), "the review results are hidden");
+  assert.match(h.el("input-error").textContent, /Sign in again, then review your profile to continue\./);
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 1, "the request is not sent again");
+});
+
+test("a page that was never signed in keeps its anonymous review, and the first sign-in can compare it", async () => {
+  const h = makeHarness();
+  await h.runReview();
+  assert.equal(h.el("paste-about").value, "Fictional about text", "the anonymous review stays");
+  h.fire("compare-run-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "nothing is sent without a session");
+  h.auth.signInAs = USER_A;
+  h.el("compare-password").value = "fictional-password";
+  h.fire("compare-signin-form", "submit");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 1, "the first sign-in sends the kept review once");
 });
 
 test("signed out, then a different account: the review is cleared, because it changed hands", async () => {
