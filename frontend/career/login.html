@@ -215,6 +215,29 @@
           <button type="submit" id="skill-submit-btn">Add skill</button>
         </form>
         <div id="skill-error" class="error" role="alert" hidden></div>
+
+        <details id="bulk-skill-section" class="bulk-skill-section">
+          <summary>Add several skills at once</summary>
+          <div id="bulk-skill-paste-area">
+            <label class="field">
+              <span>Paste one skill per line</span>
+              <textarea id="bulk-skill-text" rows="5" maxlength="8000" aria-describedby="bulk-skill-paste-hint"></textarea>
+            </label>
+            <p class="hint" id="bulk-skill-paste-hint">Check up to 25 names at a time. Nothing is saved until you check the list and press Save.</p>
+            <button type="button" id="bulk-skill-check-btn" class="btn-secondary">Check these skills</button>
+            <div id="bulk-skill-paste-msg" class="error" role="alert" hidden></div>
+          </div>
+          <div id="bulk-skill-preview" hidden>
+            <h4 id="bulk-skill-preview-heading" tabindex="-1">Check your skills</h4>
+            <p class="hint" id="bulk-skill-summary" aria-live="polite"></p>
+            <ol id="bulk-skill-rows" class="bulk-skill-rows"></ol>
+            <div class="bulk-skill-actions">
+              <button type="button" id="bulk-skill-save-btn">Save these skills</button>
+              <button type="button" id="bulk-skill-start-over-btn" class="btn-secondary">Start over</button>
+            </div>
+          </div>
+          <p class="hint" id="bulk-skill-result" role="status" hidden></p>
+        </details>
       </div>
 
       <div id="resume-entry-section" hidden>
@@ -1093,6 +1116,7 @@
   <script src="js/jobMatch.js"></script>
   <script src="js/skillScan.js"></script>
   <script src="js/skillTidy.js"></script>
+  <script src="js/bulkSkills.js"></script>
   <script src="js/history.js"></script>
   <script src="js/skillsVisual.js"></script>
   <script src="js/applications.js"></script>
