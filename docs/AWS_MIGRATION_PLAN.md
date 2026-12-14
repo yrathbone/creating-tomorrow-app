@@ -12,6 +12,16 @@ HTML/JS frontend with no build step.** That's an unusually simple starting
 point, and the recommendation below leans into that rather than adding
 complexity the current app doesn't have.
 
+> **Correction (2026-12-14, assignment #418): the database and authentication
+> premises above are out of date.** The current code uses PostgreSQL
+> (`backend/db.py`, Alembic migrations) and Amazon Cognito sign-in
+> (`backend/auth/dependencies.py`) for the signed-in features. The Database and
+> Authentication sections below and the "Database" and "Auth" lines in the
+> recommended stack describe the 2026-09 state. They are superseded and are not
+> a current recommendation. Which database host the live site uses is
+> **NEEDS VERIFICATION** from this repository. Nothing in this correction
+> chooses a migration path or approves any AWS resource change.
+
 ---
 
 ## Update, 2026-09-22 — App Runner deprecated; backend recommendation changed
@@ -347,6 +357,10 @@ needed beyond whatever bucket already hosts the frontend.**
 
 ### Authentication (Cognito)
 
+> **Superseded (2026-12-14):** Cognito sign-in is in use by the signed-in
+> features. See the correction at the top of this document. The text below
+> is the 2026-09 analysis, kept for history.
+
 **Not recommended today.** The app has no user accounts, no login, no
 per-user data of any kind — every tool is stateless and anonymous. Per your
 own priority list ("Cognito ONLY if user accounts become necessary"),
@@ -358,7 +372,12 @@ adding it now would be complexity in search of a requirement.
 
 ### Database (RDS PostgreSQL)
 
-**Not recommended today**, and this is worth being direct about: the
+> **Superseded (2026-12-14):** PostgreSQL is in use by the signed-in features
+> (`backend/db.py`). The production host and any move to AWS are unverified
+> here. The text below is the 2026-09 analysis, kept for history and not a
+> current recommendation.
+
+**Not recommended today** (2026-09 analysis), and this is worth being direct about: the
 current application provably has **zero** persistent state anywhere in its
 own code (verified in `CURRENT_INFRASTRUCTURE.md` Section E — no database
 driver, no db import, nothing written to disk). Adding RDS to this
@@ -403,8 +422,8 @@ Backend:   Lambda + API Gateway (UPDATED 2026-09-22 — App Runner no longer
                               verified $50+/month if left running)
 Secrets:   Parameter Store   (one secret, no rotation need yet)
 Monitoring: CloudWatch default logging (comes with Lambda automatically)
-Database:  none              (verified not needed)
-Auth:      none               (verified not needed)
+Database:  PostgreSQL (2026-09 "none" superseded; in use by signed-in features; production host NEEDS VERIFICATION)
+Auth:      Amazon Cognito (2026-09 "none" superseded; in use)
 DNS:       stays on GoDaddy   (independent of hosting; no reason to move yet)
 ```
 
