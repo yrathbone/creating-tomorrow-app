@@ -650,6 +650,7 @@ function updateDashboardSummary() {
       { key: "certifications", number: allCertifications.length, label: allCertifications.length === 1 ? "Certification" : "Certifications" },
       { key: "skills", number: allSkills.length, label: allSkills.length === 1 ? "Skill" : "Skills" },
       { key: "languages", number: typeof allLanguages !== "undefined" ? allLanguages.length : 0, label: typeof allLanguages !== "undefined" && allLanguages.length === 1 ? "Language" : "Languages" },
+      { key: "volunteer", number: typeof allVolunteerServices !== "undefined" ? allVolunteerServices.length : 0, label: typeof allVolunteerServices !== "undefined" && allVolunteerServices.length === 1 ? "Volunteer service" : "Volunteer services" },
     ];
     const activityStats = [
       { key: "history", number: scans, label: scans === 1 ? "Job Scan" : "Job Scans" },
@@ -774,6 +775,7 @@ async function showProfileStep() {
   if (typeof loadOpportunities === "function") await loadOpportunities();
   if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
   if (typeof loadLanguages === "function") await loadLanguages();
+  if (typeof loadVolunteerServices === "function") await loadVolunteerServices();
   if (typeof loadProfileBasics === "function") await loadProfileBasics();
   if (typeof loadMyUserId === "function") await loadMyUserId();
 }

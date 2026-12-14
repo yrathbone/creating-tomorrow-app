@@ -26,6 +26,8 @@ Use only facts that appear in the CAREER PROFILE, and in the resume text if one 
 
 A resume, if supplied, may add detail to a role that is already in the Career Profile (matching by title, employer and dates). It may not add a role, employer, credential or skill that the Career Profile does not already have. If the resume mentions one of those, ask about it in the questions instead.
 
+A VOLUNTEER SERVICE section, if present, is unpaid work the member chose to include. It is not a role: do not add it to experience, and do not call it a job or employment. Mention it only as volunteer service, using its saved wording, and ask a question rather than inventing a duty or result.
+
 Write these five parts:
 1. headline_options: up to 3 headlines, each at most 220 characters, in the person's own terms.
 2. about: a short About draft of 3 to 5 sentences, first person, plain language. Do not use words such as "passionate" or "results-driven" unless the profile itself uses them.
