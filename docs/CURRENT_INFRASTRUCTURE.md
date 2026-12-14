@@ -3,6 +3,29 @@
 **Status:** Read-only audit. No code, configuration, DNS, or infrastructure was
 changed to produce this document.
 
+> **Correction notice (2026-12-14, assignment #418).** This inventory was
+> written before the signed-in Career Profile features existed. Some of its
+> statements about the database, sign-in, and browser storage are now wrong.
+> The corrected statements are marked below and checked against `main` at
+> `75e650c`. Where this document and the code disagree, the code is the
+> evidence.
+>
+> - **Database:** PostgreSQL is used (SQLAlchemy 2, Alembic, psycopg 3). See
+>   `backend/db.py` and `backend/alembic/versions/`.
+> - **Sign-in:** signed-in members authenticate with Amazon Cognito. The
+>   backend verifies Cognito access tokens in `backend/auth/dependencies.py`.
+> - **Browser storage:** the sign-in SDK keeps tokens in `sessionStorage`
+>   (per tab). See `frontend/career/js/auth.js`.
+> - **Scope of the older sections:** the endpoint table in Section B covers
+>   the six public tools only. The signed-in `/api/career/*` routes are in
+>   `backend/career/routes.py`.
+> - **Intended versus verified hosting:** `render.yaml` is the checked-in
+>   Render configuration, and deploys are manual (`autoDeployTrigger` is
+>   `off`). The live Render settings and the production database host are
+>   set outside this repository and are **NEEDS VERIFICATION**. The root
+>   `Dockerfile` targets AWS ECS Express Mode and is not evidence of a
+>   deployed configuration.
+
 **How this was produced:** every file in the repository was read directly
 (not assumed from memory or prior conversation). Live facts about hosting
 (response headers, DNS nameservers) were checked directly against the
@@ -117,9 +140,13 @@ anthropic             # official Anthropic Python SDK
 pydantic              # FastAPI's request/response validation library
 ```
 
-No database driver, no ORM, no caching library, no task queue, no cloud SDK
-(no `boto3`) is present anywhere in this list or imported anywhere in the
-codebase (VERIFIED by search).
+**Corrected 2026-12-14:** this list is out of date. The current
+`backend/requirements.txt` also includes SQLAlchemy 2, Alembic, psycopg 3
+(`psycopg[binary]`), and PyJWT, which the database and sign-in code use. The
+list still has no caching library, no task queue, and no AWS SDK (no
+`boto3`). The original text read: "No database driver, no ORM, no caching
+library, no task queue, no cloud SDK (no `boto3`) is present anywhere in this
+list or imported anywhere in the codebase (VERIFIED by search)."
 
 **Backend files:**
 
@@ -354,7 +381,7 @@ ever planned; nothing in the code suggests it's missing by accident.)
 whole repo):** no analytics/tracking script of any kind (no Google
 Analytics, gtag, Plausible, Segment, Hotjar, Mixpanel), no error-monitoring
 SDK (no Sentry), no email service, no SMS service, no payment processor, no
-authentication provider, no other AI/search API beside Anthropic (the
+other AI/search API beside Anthropic (the
 "web search" used by Beginning is Anthropic's own server-side `web_search`
 tool, not a separate search API/account).
 
@@ -364,9 +391,9 @@ tool, not a separate search API/account).
 
 | Mechanism | Status | Evidence |
 |---|---|---|
-| PostgreSQL / any database | **NOT USED** | No database driver in `requirements.txt`; no `import` of any db library anywhere in `backend/` (grepped for sqlite/postgres/psycopg/sqlalchemy/redis/boto3/mongo — zero matches) |
-| `localStorage` | **NOT USED** | Grepped entire `frontend/` — zero matches |
-| `sessionStorage` | **NOT USED** | Same search — zero matches |
+| PostgreSQL / any database | **USED (corrected 2026-12-14)** | `backend/db.py` selects the database from `DATABASE_URL`. SQLAlchemy 2 and Alembic migrations `0001`–`0015` are on `main`, and `psycopg[binary]` is in `backend/requirements.txt`. Signed-in features use it. Tests use SQLite unless a disposable PostgreSQL is configured. The production database host and its settings are **NEEDS VERIFICATION** (set outside this repository). |
+| `localStorage` | **MOSTLY NOT USED (corrected 2026-12-14)** | No `localStorage.setItem` call was found in `frontend/`. `frontend/career/js/auth.js` only removes this app's legacy sign-in keys from `localStorage`. |
+| `sessionStorage` | **USED (corrected 2026-12-14)** | Per tab only: sign-in tokens managed by the Cognito SDK (`frontend/career/js/auth.js`), a one-time sign-in notice (`frontend/career/login.js`), and a skill-view preference (`frontend/career/js/skillsVisual.js`). |
 | Cookies | **NOT USED** | Same search — zero matches (`document.cookie` — zero matches) |
 | Server filesystem writes (resumes, job postings, uploads) | **NOT USED** | Every file read in `extractor.py` goes through `io.BytesIO` in memory; every `.docx` built in `resume_builder.py` returns `bytes` via an in-memory buffer, never `open(..., "w")` to disk. `README.md` and in-code comments state this design choice explicitly and consistently across every tool module. |
 | Application logs containing resume/job-posting/PII content | **VERIFIED NOT PRESENT** in the tool modules that were fixed this year (`coach.py`, `upgrade.py`, `profile_review.py`) — their `_diagnose()` functions log only a short category string (e.g. `"truncated_response"`), never the actual text. `scratch.py`, `elevate.py`, `prepare.py` don't log failure diagnostics at all today (they just raise an exception with the raw parse error message, which itself doesn't include the resume/posting text) — **NEEDS VERIFICATION**: confirm Render's own platform-level access/error logs don't capture full request bodies (this is a Render platform behavior question, not something in this repo). |
@@ -375,13 +402,18 @@ tool, not a separate search API/account).
 | Cloudflare logging | **NEEDS VERIFICATION** | Depends on the answer to the Cloudflare open question in Section D — check whatever Cloudflare/Render dashboard actually controls this domain. |
 | Browser-tab state (React-style component state, plain JS variables) | **VERIFIED, in-memory only, per tab** | Every tool's frontend JS keeps resume/results data in ordinary JS variables (e.g. `resumeData`, `state.screenshots`) — gone on refresh, never sent anywhere except the one API call that needed it. |
 
-**Bottom line (VERIFIED):** this application currently stores nothing
-persistently, anywhere, on the server side. Every request is stateless:
-upload → one or more Claude API calls → JSON/file response → discarded.
-This is a real, verified architectural property, not just a stated
-intention — it directly shapes the AWS recommendation in
-`AWS_MIGRATION_PLAN.md` (Section E there addresses whether a database is
-needed at all).
+**Bottom line (corrected 2026-12-14):** the signed-in features store member
+data in PostgreSQL behind Cognito sign-in, so the application is no longer
+stateless as a whole. The original finding below was written before those
+features existed and was not re-checked for the six public tools in this
+correction.
+
+> Original finding (superseded for signed-in features): this application
+> currently stores nothing persistently, anywhere, on the server side. Every
+> request is stateless: upload → one or more Claude API calls → JSON/file
+> response → discarded. The AWS recommendation in `AWS_MIGRATION_PLAN.md` was
+> built on that finding, and its database and authentication conclusions are
+> superseded there too.
 
 ---
 
