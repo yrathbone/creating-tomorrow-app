@@ -2135,6 +2135,15 @@ def _saved_links(db: Session, profile: CareerProfile) -> list[dict] | None:
         return None
 
 
+def _saved_professional(db: Session, profile: CareerProfile) -> dict | None:
+    """The saved professional headline and summary, or None before migration 0016 is applied. Never raises."""
+    try:
+        return {"headline": profile.professional_headline, "summary": profile.professional_summary}
+    except (OperationalError, ProgrammingError):
+        db.rollback()
+        return None
+
+
 def header_contact(contact_line: str | None, links: list | None) -> str | None:
     """The one plain-text line a resume header prints: the contact line, then each saved link without its https://.
     A link already written in the contact line is not repeated."""
@@ -2156,6 +2165,7 @@ async def get_profile(
     with schema_upgrade_guard(db, "Profile details"):
         out = _profile_basics(profile)
     out["links"] = _saved_links(db, profile)
+    out.update(_saved_professional(db, profile) or {"headline": None, "summary": None})
     return out
 
 
@@ -2189,6 +2199,78 @@ async def update_profile(
     else:
         out["links"] = _saved_links(db, profile)
     return out
+
+
+# --- Professional headline and summary (migration 0016): written by the member on the dashboard, and only saved here.
+# Its own route on purpose: the header save above never sends these fields, so it can never erase them. A field left
+# blank or omitted keeps what is saved. Removing them takes an explicit clear. Nothing here generates or changes them.
+
+PROFILE_HEADLINE_MAX = 120
+PROFILE_SUMMARY_MAX = 1000
+_HEADLINE_BAD_CHARS = re.compile(r"[\x00-\x1f\x7f]")  # any control character, tab included
+_SUMMARY_BAD_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # line breaks and tabs are kept
+BAD_TEXT_CHARS = "The text has characters we can’t save. Remove them and try again."
+
+
+class ProfileSummaryIn(BaseModel):
+    headline: str | None = None
+    summary: str | None = None
+    clear: bool = False  # True removes both; a blank field alone never does
+
+
+def clean_professional_headline(text: str | None) -> str | None:
+    """One line, plain text, at most PROFILE_HEADLINE_MAX characters. None means nothing was typed."""
+    value = (text or "").strip()
+    if not value:
+        return None
+    if "\n" in value or "\r" in value:
+        raise HTTPException(status_code=400, detail="Keep the headline to one line.")
+    if _HEADLINE_BAD_CHARS.search(value):
+        raise HTTPException(status_code=400, detail=BAD_TEXT_CHARS)
+    if len(value) > PROFILE_HEADLINE_MAX:
+        raise HTTPException(status_code=400, detail=f"The headline is too long ({PROFILE_HEADLINE_MAX} characters max).")
+    return value
+
+
+def clean_professional_summary(text: str | None) -> str | None:
+    """Plain text with its line breaks kept (Windows line ends become plain ones), at most PROFILE_SUMMARY_MAX characters."""
+    value = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not value:
+        return None
+    if _SUMMARY_BAD_CHARS.search(value):
+        raise HTTPException(status_code=400, detail=BAD_TEXT_CHARS)
+    if len(value) > PROFILE_SUMMARY_MAX:
+        raise HTTPException(status_code=400, detail=f"The summary is too long ({PROFILE_SUMMARY_MAX} characters max).")
+    return value
+
+
+@router.put("/profile/summary")
+async def update_professional_summary(
+    req: ProfileSummaryIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    if req.clear:
+        headline = summary = None
+    else:
+        headline = clean_professional_headline(req.headline)
+        summary = clean_professional_summary(req.summary)
+        if headline is None and summary is None:
+            raise HTTPException(status_code=400, detail="Write a headline or a summary to save. To remove both, choose Clear.")
+
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Headline and summary", migration="0016"):
+        if req.clear:
+            profile.professional_headline = None
+            profile.professional_summary = None
+        else:
+            if headline is not None:
+                profile.professional_headline = headline
+            if summary is not None:
+                profile.professional_summary = summary
+        db.commit()
+        out = _saved_professional(db, profile)
+    return out or {"headline": None, "summary": None}
 
 
 # --- Preferred resume layout (migration 0009): pick it once, every download menu starts on it.
@@ -2409,6 +2491,11 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
         "languages": [_language_to_dict(l) for l in languages],
         "resume_versions": [_resume_version_to_dict(v) for v in resumes],
     }
+    # Professional headline and summary (migration 0016): part of the backup. Before the upgrade, say so in the backup.
+    professional = _saved_professional(db, profile)
+    result["professional_profile"] = professional or {"headline": None, "summary": None}
+    if professional is None:
+        result["professional_profile_unavailable"] = "The headline and summary could not be included: the database upgrade (migration 0016) has not been applied."
     if languages_unavailable:
         result["languages_unavailable"] = "Languages could not be included: the database upgrade (migration 0008) has not been applied."
     return result

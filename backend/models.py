@@ -48,6 +48,10 @@ class CareerProfile(Base):
     display_name: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
     contact_line: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
     profile_links: Mapped[list | None] = mapped_column(JSON, nullable=True, deferred=True)  # migration 0013: [{kind, label, url}]
+    # Professional headline and summary (migration 0016), member-written only. Same safety treatment: only the
+    # /profile/summary route, GET /profile and the data export read or write them.
+    professional_headline: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
+    professional_summary: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
     # Preferred resume layout (migration 0009), same safety treatment: only /resume-layout and the
     # download route read or write it, so everything else works before the upgrade is applied.
     preferred_resume_layout: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
