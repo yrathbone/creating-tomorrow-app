@@ -564,6 +564,27 @@
               </form>
               <div id="volunteer-detail-list"></div>
             </section>
+            <section class="snapshot-panel" id="panel-military" hidden>
+              <h3>Military service</h3>
+              <p class="hint">Optional. Service you choose to describe, kept apart from your paid roles and your volunteer service. Add the organization and your role or specialty in your own words. Leave out service numbers, unit locations, operational details and anything classified.</p>
+              <form id="military-form" class="inline-add-form">
+                <div class="field-row">
+                  <label class="field"><span>Branch or organization</span><input type="text" id="military-organization" maxlength="300" autocomplete="off" required /></label>
+                  <label class="field"><span>Role or specialty</span><input type="text" id="military-role" maxlength="300" autocomplete="off" required /></label>
+                </div>
+                <div class="field-row">
+                  <label class="field"><span>Start (optional)</span><input type="text" id="military-start" maxlength="100" placeholder="e.g. 06/15" autocomplete="off" /></label>
+                  <label class="field"><span>End (optional)</span><input type="text" id="military-end" maxlength="100" placeholder="e.g. 06/19" autocomplete="off" /></label>
+                </div>
+                <label class="field"><span>Duties (optional)</span><textarea id="military-duties" rows="4" maxlength="20000"></textarea></label>
+                <label class="field"><span>Achievements (optional)</span><textarea id="military-achievements" rows="3" maxlength="20000"></textarea></label>
+                <label class="field"><span>Transferable skills, one per line: Skill | words from your duties or achievements</span><textarea id="military-skills" rows="3" maxlength="20000" placeholder="e.g. Equipment maintenance | Maintained radio equipment"></textarea></label>
+                <label class="field checkbox-field"><input type="checkbox" id="military-linkedin" /> <span>Include in my LinkedIn draft, clearly labeled as military service</span></label>
+                <button type="submit" id="military-submit-btn">Add military service</button>
+                <div id="military-error" class="error" role="alert" hidden></div>
+              </form>
+              <div id="military-detail-list"></div>
+            </section>
             <section class="snapshot-panel" id="panel-skills" hidden>
         <h3>Skills</h3>
         <p class="hint">A skill’s name should be a short keyword. The sentence under it is your reference and is never printed on a resume.</p>
@@ -1145,6 +1166,7 @@
   <script src="js/myUserId.js"></script>
   <script src="js/languages.js"></script>
   <script src="js/volunteer.js"></script>
+  <script src="js/military.js"></script>
   <script src="js/dashboardVisuals.js"></script>
   <script src="js/resumeReview.js"></script>
   <script src="js/evidenceView.js"></script>

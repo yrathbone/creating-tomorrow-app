@@ -152,12 +152,12 @@ class TokenVerification(OwnershipTestCase):
     def test_every_career_route_rejects_a_request_with_no_token(self):
         routes = [r for r in router.routes if isinstance(r, APIRoute)]
         # 43 routes through Phase 2A + 4 language routes + 2 profile routes (GET/PUT /profile) in Phase 2B = 49, + 2 resume-layout routes (GET/PUT /resume-layout, migration 0009) = 51
-        self.assertEqual(len(routes), 69, "a route was added or removed: update this guard on purpose")  # 69 = 65 + GET, POST /volunteer-services and PUT, DELETE /volunteer-services/{volunteer_id} (migration 0018). 65 = 64 + PUT /profile/summary (headline and summary, migration 0016). 64 = 63 + POST /linkedin-build (Build my LinkedIn), and 62 = 51 + POST /account/delete + GET /export/readable + POST skip/unskip on a scan + GET suggestions, POST suggestions/apply and /undo on a resume version + POST /resume-versions/{id}/downloaded + POST and DELETE an application interview + GET a saved scan's report + PUT an application interview (change its time)
+        self.assertEqual(len(routes), 73, "a route was added or removed: update this guard on purpose")  # 73 = 69 + GET, POST /military-services and PUT, DELETE /military-services/{military_id} (migration 0019). 69 = 65 + GET, POST /volunteer-services and PUT, DELETE /volunteer-services/{volunteer_id} (migration 0018). 65 = 64 + PUT /profile/summary (headline and summary, migration 0016). 64 = 63 + POST /linkedin-build (Build my LinkedIn), and 62 = 51 + POST /account/delete + GET /export/readable + POST skip/unskip on a scan + GET suggestions, POST suggestions/apply and /undo on a resume version + POST /resume-versions/{id}/downloaded + POST and DELETE an application interview + GET a saved scan's report + PUT an application interview (change its time)
         offenders = []
         for r in routes:
             method = sorted(r.methods - {"HEAD", "OPTIONS"})[0]
             path = r.path.replace("{experience_id}", "1").replace("{education_id}", "1").replace("{certification_id}", "1") \
-                .replace("{skill_id}", "1").replace("{scan_history_id}", "1").replace("{resume_version_id}", "1").replace("{application_id}", "1").replace("{language_id}", "1").replace("{volunteer_id}", "1")
+                .replace("{skill_id}", "1").replace("{scan_history_id}", "1").replace("{resume_version_id}", "1").replace("{application_id}", "1").replace("{language_id}", "1").replace("{volunteer_id}", "1").replace("{military_id}", "1")
             res = self.client.request(method, "/api/career" + path, json={})
             if res.status_code != 401:
                 offenders.append((method, r.path, res.status_code))
@@ -169,7 +169,7 @@ class TokenVerification(OwnershipTestCase):
         for r in routes:
             method = sorted(r.methods - {"HEAD", "OPTIONS"})[0]
             path = r.path.replace("{experience_id}", "1").replace("{education_id}", "1").replace("{certification_id}", "1") \
-                .replace("{skill_id}", "1").replace("{scan_history_id}", "1").replace("{resume_version_id}", "1").replace("{application_id}", "1").replace("{language_id}", "1").replace("{volunteer_id}", "1")
+                .replace("{skill_id}", "1").replace("{scan_history_id}", "1").replace("{resume_version_id}", "1").replace("{application_id}", "1").replace("{language_id}", "1").replace("{volunteer_id}", "1").replace("{military_id}", "1")
             res = self.client.request(method, "/api/career" + path, headers=bearer("not.a.token"), json={})
             if res.status_code != 401:
                 offenders.append((method, r.path, res.status_code))
