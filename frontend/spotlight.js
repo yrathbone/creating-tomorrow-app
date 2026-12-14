@@ -9,7 +9,8 @@ const state = {
   resumeFile: null, // optional - additional context only, not itself reviewed
 };
 
-let lastReviewData = null; // the most recent completed review, for the download button
+let lastReviewData = null; // the most recent completed review, for the download button and for Compare
+let reviewEpoch = 0; // goes up when an account change clears the review, so a late review reply is dropped
 
 function showError(el, message) {
   el.textContent = message;
@@ -154,6 +155,17 @@ const PROCESSING_MESSAGES = [
 
 reviewBtn.addEventListener("click", async () => {
   inputError.hidden = true;
+  reviewBtn.disabled = true; // before the account check below, so a second press cannot start a second review
+
+  // Note the account in this tab before the review starts (a check of the session in this tab; nothing is sent), so a change
+  // of account while the review runs is noticed. If the account changed just now, the page was reset and nothing is sent.
+  const epochAtStart = reviewEpoch;
+  try {
+    noteAccount((await currentSpotlightSession()).sub);
+  } catch (err) {
+    // Signed out: the review stays anonymous, as it always was.
+  }
+  if (reviewEpoch !== epochAtStart) return;
 
   const formData = new FormData();
   state.screenshots.forEach((file) => formData.append("screenshots", file));
@@ -170,30 +182,34 @@ reviewBtn.addEventListener("click", async () => {
     formData.append("additional", document.getElementById("paste-additional").value.trim());
   }
 
-  reviewBtn.disabled = true;
   stepInput.hidden = true;
   stepLoading.hidden = false;
   startProcessingState(stepLoading, PROCESSING_MESSAGES);
+  const epoch = reviewEpoch;
 
   try {
     const res = await fetch("/api/profile-review", { method: "POST", body: formData });
+    if (epoch !== reviewEpoch) return; // the account changed while this was waiting: drop the reply
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `Request failed (${res.status})`);
     }
     const data = await res.json();
+    if (epoch !== reviewEpoch) return;
 
     stopProcessingState(stepLoading);
     stepLoading.hidden = true;
     renderResults(data);
     stepResults.hidden = false;
+    refreshCompareControls();
   } catch (err) {
+    if (epoch !== reviewEpoch) return;
     stopProcessingState(stepLoading);
     stepLoading.hidden = true;
     stepInput.hidden = false;
     showError(inputError, err.message || "Something went wrong. Please try again.");
   } finally {
-    reviewBtn.disabled = false;
+    if (epoch === reviewEpoch) reviewBtn.disabled = false;
   }
 });
 
@@ -436,12 +452,129 @@ document.getElementById("step-results").addEventListener("click", (e) => {
   copyToClipboard(btn, target.textContent, target);
 });
 
+// --- Signed-in session for the Build and Compare sections ------------------
+// Both sections use the session the sign-in library already keeps for this browser tab (career/js/auth.js), so a person
+// who came here from the dashboard in this tab does not type their password again. Each action checks that session again
+// at the moment of the click. When there is no valid session, the sign-in form is shown instead. Nothing here stores a
+// password or a token: the only thing kept is the account id, so one account's output is never shown for another.
+const SESSION_ENDED_MESSAGE = "Your session has ended. Please sign in again.";
+const SIGN_IN_UNREACHABLE_MESSAGE = "Couldn’t reach the sign-in service. Please try again.";
+const ACCOUNT_CHANGED_MESSAGE = "The signed-in account changed, so the earlier review and drafts were cleared. Review your profile again to continue.";
+let knownAccount = null; // the last signed-in account this page has seen. It survives sign-out, so a switch to another account is still noticed
+let privateEpoch = 0; // goes up whenever private output is cleared, so a late response from before that is dropped
+
+function isTransientSignInError(err) {
+  const code = err && err.code;
+  return code === "NetworkError" || code === "TooManyRequestsException" || code === "InternalErrorException" || code === "LimitExceededException";
+}
+
+function sessionError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+// Resolves with the access token and account id of the session in this tab. Rejects with code "SESSION_ENDED" when there is no
+// valid session, or with the sign-in service's own code when the service could not be reached.
+async function currentSpotlightSession() {
+  let session;
+  try {
+    session = await getValidSession();
+  } catch (err) {
+    if (isTransientSignInError(err)) throw sessionError("TRANSIENT", SIGN_IN_UNREACHABLE_MESSAGE);
+    throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
+  }
+  const access = session.getAccessToken();
+  return { token: access.getJwtToken(), sub: access.decodePayload().sub };
+}
+
+// Remembers which account this page is showing. A different account resets the whole page first, review included, so
+// nothing from the earlier account can be used or shown. The same account, or no account, changes nothing here.
+function noteAccount(sub) {
+  if (knownAccount !== null && knownAccount !== sub) resetForAccountChange();
+  knownAccount = sub;
+}
+
+// Removes the signed-in output: the comparison, the Build draft, and the sign-in fields. Anything still in flight from
+// before this call is dropped when it arrives. The anonymous review is kept, so a person who signs in again can compare it.
+function clearPrivateOutput() {
+  privateEpoch += 1;
+  resetCompare();
+  compareRoles = [];
+  compareAccount = null;
+  for (const id of ["build-results", "build-error", "compare-error", "build-loading"]) document.getElementById(id).hidden = true;
+  for (const id of ["build-headlines", "build-about", "build-skills", "build-experience", "build-questions"]) {
+    document.getElementById(id).textContent = "";
+  }
+  document.getElementById("build-password").value = "";
+  document.getElementById("compare-password").value = "";
+  document.getElementById("build-resume-input").value = "";
+  for (const id of ["build-run-btn", "build-signin-btn", "compare-run-btn", "compare-signin-btn", "compare-roles-add-btn", "compare-add-btn"]) {
+    document.getElementById(id).disabled = false;
+  }
+}
+
+// A different account: clear the signed-in output, then the anonymous review and everything typed or chosen for it
+// (inputs, pasted text, screenshots, PDF, resume, the Build resume choice, and the email fields). The review page
+// is shown with a message, so the person starts a fresh review for the new account.
+function resetForAccountChange() {
+  clearReviewPage();
+  showError(inputError, ACCOUNT_CHANGED_MESSAGE);
+}
+
+// Clears everything this page holds for the review: the review itself, its files and inputs, every visible or copyable
+// result, the email fields, and any reply still on its way. Used on an account change, when the page is left for the
+// browser's history, and when it is restored from history. Nothing is sent.
+function clearReviewPage() {
+  clearPrivateOutput();
+  reviewEpoch += 1;
+  lastReviewData = null;
+  state.screenshots = [];
+  state.pdfFile = null;
+  state.resumeFile = null;
+  screenshotInput.value = "";
+  pdfInput.value = "";
+  resumeInput.value = "";
+  pdfSelectedName.textContent = "";
+  pdfSelectedName.hidden = true;
+  resumeSelectedName.textContent = "";
+  resumeSelectedName.hidden = true;
+  for (const id of ["paste-headline", "paste-about", "paste-experience", "paste-skills", "paste-additional", "paste-everything"]) {
+    document.getElementById(id).value = "";
+  }
+  for (const radio of document.querySelectorAll('input[name="build-source"]')) radio.checked = radio.value === "profile";
+  document.getElementById("build-resume-panel").hidden = true;
+  document.getElementById("build-email").value = "";
+  document.getElementById("compare-email").value = "";
+  downloadReportError.hidden = true;
+  stopProcessingState(stepLoading);
+  renderScreenshotThumbs();
+  updateReviewButtonState();
+  setReviewBlock("step-loading", true);
+  setReviewBlock("step-results", true);
+  setReviewBlock("step-input", false);
+  inputError.hidden = true;
+  inputError.textContent = "";
+}
+
+// Shows or hides a review block, or records the choice when the Build tab is open (its blocks are hidden and put back later).
+function setReviewBlock(id, hidden) {
+  if (reviewBlockState !== null && id in reviewBlockState) reviewBlockState[id] = hidden;
+  else document.getElementById(id).hidden = hidden;
+}
+
+// The session has ended: remove the signed-in output and show the sign-in forms again. The review stays.
+function endSignedInSession() {
+  clearPrivateOutput();
+  setBuildSignedIn(false);
+  setCompareSignedIn(false);
+}
+
 // --- Build my LinkedIn ------------------------------------------------------
 // A second tab on this page. It drafts LinkedIn section wording from the signed-in person's saved Career Profile, and
-// optionally from one resume for this request only. Nothing is saved or posted. The access token is kept in memory only,
-// as the comparison section above does. The review sections are hidden while this tab is open and put back as they were.
+// optionally from one resume for this request only. Nothing is saved or posted. No token is kept on this page: each request
+// uses the session checked at that click. The review sections are hidden while this tab is open and put back as they were.
 const REVIEW_BLOCKS = ["step-input", "step-loading", "step-results", "profile-compare-block"];
-let buildToken = null;
 let reviewBlockState = null;
 
 function showSpotlightTab(tab) {
@@ -472,11 +605,34 @@ function showSpotlightTab(tab) {
 
   const section = document.getElementById("build-linkedin");
   section.hidden = !building;
-  if (building) section.scrollIntoView({ block: "start" });
+  if (building) {
+    refreshBuildControls();
+    section.scrollIntoView({ block: "start" });
+  } else {
+    // Back on the review: check the session again, so a change of account is noticed before the earlier output is used.
+    refreshCompareControls();
+  }
 }
 
 document.getElementById("tab-review").addEventListener("click", () => showSpotlightTab("review"));
 document.getElementById("tab-build").addEventListener("click", () => showSpotlightTab("build"));
+
+// Shows either the options (a valid session in this tab) or the sign-in form. Checking the session makes no profile or AI call.
+function setBuildSignedIn(signedIn) {
+  document.getElementById("build-signin-block").hidden = signedIn;
+  document.getElementById("build-options").hidden = !signedIn;
+}
+
+async function refreshBuildControls() {
+  try {
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    setBuildSignedIn(true);
+  } catch (err) {
+    clearPrivateOutput();
+    setBuildSignedIn(false);
+  }
+}
 
 document.getElementById("build-signin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -485,16 +641,18 @@ document.getElementById("build-signin-form").addEventListener("submit", async (e
   errorEl.hidden = true;
   btn.disabled = true;
   try {
-    const { accessToken } = await signIn(
+    const result = await signIn(
       document.getElementById("build-email").value.trim(),
       document.getElementById("build-password").value
     );
-    buildToken = accessToken;
+    // A first sign-in with an invitation password needs a new password first; this page does not handle that step.
+    if (result.newPasswordRequired) throw sessionError("NEW_PASSWORD", "Couldn’t sign in. Please try again.");
     document.getElementById("build-password").value = "";
-    document.getElementById("build-signin-block").hidden = true;
-    document.getElementById("build-options").hidden = false;
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    setBuildSignedIn(true);
   } catch (err) {
-    showError(errorEl, (err && err.message) || "Couldn’t sign in. Please try again.");
+    showError(errorEl, (err && err.code === "TRANSIENT") ? SIGN_IN_UNREACHABLE_MESSAGE : ((err && err.message) || "Couldn’t sign in. Please try again."));
   } finally {
     btn.disabled = false;
   }
@@ -563,35 +721,50 @@ document.getElementById("build-run-btn").addEventListener("click", async () => {
   errorEl.hidden = true;
   document.getElementById("build-results").hidden = true;
 
-  const useResume = document.querySelector('input[name="build-source"]:checked').value === "resume";
-  const file = document.getElementById("build-resume-input").files[0];
-  if (useResume && !file) {
-    showError(errorEl, "Choose a resume file to use with your Career Profile, or pick the Career Profile option.");
-    return;
-  }
-
-  const body = new FormData();
-  body.append("use_resume", useResume ? "true" : "false");
-  if (useResume) body.append("resume_file", file);
-
-  runBtn.disabled = true;
-  loading.hidden = false;
+  let epoch = null; // set once the session is known; a change after that drops this run's output and errors
   try {
+    // The session is checked again at the moment of this click, before the resume is read: a change of account has just
+    // cleared any file chosen earlier, so that file is never sent for the new account.
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    epoch = privateEpoch;
+
+    const useResume = document.querySelector('input[name="build-source"]:checked').value === "resume";
+    const file = document.getElementById("build-resume-input").files[0];
+    if (useResume && !file) {
+      showError(errorEl, "Choose a resume file to use with your Career Profile, or pick the Career Profile option.");
+      return;
+    }
+    const body = new FormData();
+    body.append("use_resume", useResume ? "true" : "false");
+    if (useResume) body.append("resume_file", file);
+
+    runBtn.disabled = true;
+    loading.hidden = false;
+    // The request is sent once; it is never retried.
     const res = await fetch("/api/career/linkedin-build", {
       method: "POST",
-      headers: { Authorization: "Bearer " + buildToken },
+      headers: { Authorization: "Bearer " + session.token },
       body,
     });
+    if (epoch !== privateEpoch) return; // the page cleared its private output while this was waiting: drop the reply
     if (!res.ok) {
+      if (res.status === 401) throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
       const err = await res.json().catch(() => ({}));
       throw new Error(typeof err.detail === "string" ? err.detail : `Request failed (${res.status})`);
     }
-    renderBuildDraft(await res.json());
+    const data = await res.json();
+    if (epoch !== privateEpoch) return;
+    renderBuildDraft(data);
   } catch (err) {
-    showError(errorEl, (err && err.message) || "Couldn’t build your draft. Please try again.");
+    if (epoch !== null && epoch !== privateEpoch) return; // cleared while this was running: nothing from it is shown
+    if (err && err.code === "SESSION_ENDED") endSignedInSession();
+    showError(errorEl, (err && err.code === "TRANSIENT") ? SIGN_IN_UNREACHABLE_MESSAGE : ((err && err.message) || "Couldn’t build your draft. Please try again."));
   } finally {
-    loading.hidden = true;
-    runBtn.disabled = false;
+    if (epoch === null || epoch === privateEpoch) {
+      loading.hidden = true;
+      runBtn.disabled = false;
+    }
   }
 });
 
@@ -604,13 +777,11 @@ document.getElementById("build-linkedin").addEventListener("click", (e) => {
 });
 
 // --- Compare with the signed-in person's Career Profile skills -------------
-// The public review can't know who is looking, so this section asks for a sign-in.
-// This page uses the access token from that sign-in from memory only (compareToken),
-// but the sign-in library also keeps the session in this browser tab's sessionStorage,
-// not localStorage, until the tab closes (see career/js/auth.js). Nothing is added to the
-// profile unless the person leaves it ticked and presses the button.
-let compareToken = null;
+// The public review can't know who is looking, so this section needs a signed-in session in this tab. It uses the session
+// the sign-in library keeps for this tab (career/js/auth.js); when there is none, the sign-in form is shown. Nothing is added
+// to the profile unless the person leaves it ticked and presses the button.
 let compareRoles = [];
+let compareAccount = null; // account the comparison on the page belongs to; additions must come from that account
 
 function resetCompare() {
   document.getElementById("compare-results").hidden = true;
@@ -621,17 +792,44 @@ function resetCompare() {
   document.getElementById("compare-roles-msg").hidden = true;
 }
 
-async function runCompare() {
+// Shows the Compare action when a valid session is in this tab, and the sign-in form otherwise. The hint above the action
+// matches the state: the sign-in prompt when signed out, and a note about the Compare action when signed in.
+function setCompareSignedIn(signedIn) {
+  document.getElementById("compare-run-btn").hidden = !signedIn;
+  document.getElementById("compare-signin-form").hidden = signedIn;
+  document.getElementById("compare-hint-out").hidden = signedIn;
+  document.getElementById("compare-hint-in").hidden = !signedIn;
+}
+
+async function refreshCompareControls() {
+  try {
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    setCompareSignedIn(true);
+  } catch (err) {
+    clearPrivateOutput();
+    setCompareSignedIn(false);
+  }
+}
+
+// Sends the review to the comparison endpoint once, with the token of the session checked for this request.
+async function runCompare(token, sub) {
+  const review = lastReviewData;
+  if (!review) return; // the review was cleared (the account changed) before this could be sent
+  const epoch = privateEpoch;
   const res = await fetch("/api/career/linkedin-skill-compare", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + compareToken },
-    body: JSON.stringify({ review: lastReviewData }),
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify({ review }),
   });
   if (!res.ok) {
+    if (res.status === 401) throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `Request failed (${res.status})`);
   }
   const data = await res.json();
+  if (epoch !== privateEpoch) return; // the page cleared its private output while this was waiting: drop the reply
+  compareAccount = sub;
 
   const linkedinList = document.getElementById("compare-linkedin-list");
   const copyBtn = document.getElementById("compare-copy-btn");
@@ -687,6 +885,48 @@ async function runCompare() {
   document.getElementById("compare-results").hidden = false;
 }
 
+// Runs the comparison with the session in this tab, checked at the moment of the click. The person pressed Compare; nothing runs
+// on its own. The session is kept only in the sign-in library's tab storage; this page keeps no token of its own.
+async function compareWithSessionInTab() {
+  const errorEl = document.getElementById("compare-error");
+  const btn = document.getElementById("compare-run-btn");
+  errorEl.hidden = true;
+  if (!lastReviewData) return;
+  btn.disabled = true;
+  let epoch = null; // set once the session is known; a change after that drops this comparison's output and errors
+  try {
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    epoch = privateEpoch;
+    await runCompare(session.token, session.sub);
+  } catch (err) {
+    if (epoch !== null && epoch !== privateEpoch) return;
+    handleCompareError(err, errorEl);
+  } finally {
+    if (epoch === null || epoch === privateEpoch) btn.disabled = false;
+  }
+}
+
+// Shows the right message for a failed comparison or addition, and brings the sign-in form back when the session has ended.
+function handleCompareError(err, errorEl) {
+  if (err && err.code === "ACCOUNT_CHANGED") {
+    resetForAccountChange(); // shows the account-change message on the review page
+    return;
+  }
+  if (err && err.code === "SESSION_ENDED") endSignedInSession();
+  showError(errorEl, (err && err.code === "TRANSIENT") ? SIGN_IN_UNREACHABLE_MESSAGE : ((err && err.message) || "Couldn’t compare. Please try again."));
+}
+
+// The additions below must come from the same account the comparison belongs to. A different account resets the page instead.
+async function sessionForAddition() {
+  const session = await currentSpotlightSession();
+  noteAccount(session.sub);
+  if (session.sub !== compareAccount) throw sessionError("ACCOUNT_CHANGED", ACCOUNT_CHANGED_MESSAGE);
+  return session;
+}
+
+document.getElementById("compare-run-btn").addEventListener("click", compareWithSessionInTab);
+
 document.getElementById("compare-signin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = document.getElementById("compare-signin-btn");
@@ -694,18 +934,25 @@ document.getElementById("compare-signin-form").addEventListener("submit", async 
   errorEl.hidden = true;
   if (!lastReviewData) return;
   btn.disabled = true;
+  let epoch = null;
   try {
-    const { accessToken } = await signIn(
+    const result = await signIn(
       document.getElementById("compare-email").value.trim(),
       document.getElementById("compare-password").value
     );
-    compareToken = accessToken;
+    // A first sign-in with an invitation password needs a new password first; this page does not handle that step.
+    if (result.newPasswordRequired) throw sessionError("NEW_PASSWORD", "Couldn’t sign in or compare. Please try again.");
     document.getElementById("compare-password").value = "";
-    await runCompare();
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub);
+    epoch = privateEpoch;
+    setCompareSignedIn(true);
+    await runCompare(session.token, session.sub);
   } catch (err) {
-    showError(errorEl, (err && err.message) || "Couldn’t sign in or compare. Please try again.");
+    if (epoch !== null && epoch !== privateEpoch) return;
+    handleCompareError(err, errorEl);
   } finally {
-    btn.disabled = false;
+    if (epoch === null || epoch === privateEpoch) btn.disabled = false;
   }
 });
 
@@ -715,13 +962,16 @@ document.getElementById("compare-roles-add-btn").addEventListener("click", async
   btn.disabled = true;
   let added = 0;
   let failed = 0;
+  const epoch = privateEpoch;
   try {
+    const session = await sessionForAddition();
     for (const box of document.querySelectorAll("#compare-roles-list input[type=checkbox]")) {
       if (!box.checked) continue;
+      if (epoch !== privateEpoch) break;
       const role = compareRoles[Number(box.dataset.roleIndex)];
       const res = await fetch("/api/career/experiences", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + compareToken },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
         body: JSON.stringify({
           title: role.title,
           organization: role.organization || "Not stated",
@@ -731,6 +981,7 @@ document.getElementById("compare-roles-add-btn").addEventListener("click", async
           description: role.description || null,
         }),
       });
+      if (res.status === 401) throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
       if (res.ok) {
         added += 1;
         box.closest("li").remove(); // added roles leave the list
@@ -738,13 +989,17 @@ document.getElementById("compare-roles-add-btn").addEventListener("click", async
         failed += 1;
       }
     }
+    if (epoch !== privateEpoch) return;
     const remaining = document.querySelectorAll("#compare-roles-list input[type=checkbox]").length;
     if (added && remaining === 0) btn.hidden = true;
     msg.textContent = added
       ? added + (added === 1 ? " role" : " roles") + " added to your Career Profile. Open " + (added === 1 ? "it" : "them") + " on your dashboard (Roles tile) and add the dates."
       : failed ? "Couldn’t add that role. Please try again." : "Nothing was ticked.";
+  } catch (err) {
+    if (epoch !== privateEpoch) return; // the page was cleared while this was running: nothing from it is shown
+    handleCompareError(err, document.getElementById("compare-error"));
   } finally {
-    msg.hidden = false;
+    if (epoch === privateEpoch) msg.hidden = false;
     btn.disabled = false;
   }
 });
@@ -754,20 +1009,25 @@ document.getElementById("compare-add-btn").addEventListener("click", async () =>
   const btn = document.getElementById("compare-add-btn");
   btn.disabled = true;
   let added = 0;
+  const epoch = privateEpoch;
   try {
+    const session = await sessionForAddition();
     for (const box of document.querySelectorAll("#compare-profile-list input[type=checkbox]")) {
       if (!box.checked) continue;
+      if (epoch !== privateEpoch) break;
       const res = await fetch("/api/career/skills", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + compareToken },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
         body: JSON.stringify({ name: box.dataset.skill, source_text: null, experience_id: null }),
       });
+      if (res.status === 401) throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
       if (res.ok) {
         added += 1;
         // Added skills leave the list so nothing looks unfinished or broken.
         box.closest("li").remove();
       }
     }
+    if (epoch !== privateEpoch) return;
     const remaining = document.querySelectorAll("#compare-profile-list input[type=checkbox]").length;
     if (added && remaining === 0) {
       btn.hidden = true;
@@ -775,8 +1035,11 @@ document.getElementById("compare-add-btn").addEventListener("click", async () =>
     } else {
       msg.textContent = added ? added + (added === 1 ? " skill" : " skills") + " added to your Career Profile. The rest are still waiting for your tick." : "Nothing was ticked.";
     }
+  } catch (err) {
+    if (epoch !== privateEpoch) return; // the page was cleared while this was running: nothing from it is shown
+    handleCompareError(err, document.getElementById("compare-error"));
   } finally {
-    msg.hidden = false;
+    if (epoch === privateEpoch) msg.hidden = false;
     btn.disabled = false;
   }
 });
@@ -820,4 +1083,19 @@ downloadReportBtn.addEventListener("click", async () => {
 document.getElementById("start-over-btn").addEventListener("click", () => {
   stepResults.hidden = true;
   stepInput.hidden = false;
+});
+
+// --- Back and forward ------------------------------------------------------
+// The page is left for the browser's history with its review and output still in memory. Clear them before it is stored, so
+// a restored copy never shows or uses them. When it is shown again, clear anything left, then check the session again
+// before any control is offered. Nothing is kept for a later visit.
+window.addEventListener("pagehide", (e) => {
+  if (e.persisted) clearReviewPage();
+});
+// Every show clears the page, because a page loaded from history can have typed text refilled by the browser's form restore.
+window.addEventListener("pageshow", (e) => {
+  clearReviewPage();
+  if (!e.persisted) return;
+  refreshBuildControls();
+  refreshCompareControls();
 });
