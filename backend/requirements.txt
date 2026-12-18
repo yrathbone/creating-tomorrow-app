@@ -12,6 +12,6 @@ pydantic==2.14.2
 
 # Career Profile (docs/CAREER_PROFILE_ARCHITECTURE_AUDIT.md)
 sqlalchemy==2.1.6
-alembic==1.20.0
+alembic==1.20.1
 psycopg[binary]==3.3.6
 PyJWT[crypto]==2.15.1
