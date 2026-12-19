@@ -10,8 +10,11 @@ transferable_skills is a JSON list of {skill, evidence}; the evidence must be wo
 achievements (checked by the route when it is saved, not guessed here). include_in_linkedin defaults to false: a volunteer
 record reaches a LinkedIn draft only when the member switches it on.
 
-Rollback: downgrade drops the table and every volunteer record in it. Take the data backup (/export, which includes
-volunteer_services) before any downgrade. Nothing else is changed by either direction.
+Rollback: downgrade drops the table and every volunteer record in it, permanently. The member export (/export) does NOT
+include volunteer_services in the current code, so an export is not a backup for this table and must not be used as one.
+Production policy is forward-only: do not downgrade a production database. Before any downgrade in a non-production
+environment, take a database backup (for example pg_dump in custom format) and demonstrate that it restores. Nothing else
+is changed by either direction.
 
 """
 from alembic import op
