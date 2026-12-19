@@ -114,10 +114,12 @@ analyzeForm.addEventListener("submit", async (e) => {
     showError(analyzeError, "Please paste the job posting.");
     return;
   }
-  if (config.needsJobPosting && jobPosting.length > MAX_JOB_POSTING_CHARS) {
+  // Counted in characters (code points), as the server counts them, not UTF-16 units.
+  const postingLength = [...jobPosting].length;
+  if (config.needsJobPosting && postingLength > MAX_JOB_POSTING_CHARS) {
     showError(
       analyzeError,
-      `That job posting is too long (${jobPosting.length} characters, ${MAX_JOB_POSTING_CHARS} max) — please paste just the posting text.`
+      `That job posting is too long (${postingLength} characters, ${MAX_JOB_POSTING_CHARS} max) — please paste just the posting text.`
     );
     return;
   }

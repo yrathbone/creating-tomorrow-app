@@ -19,6 +19,10 @@ const resumeFileInput = document.getElementById("resume-file");
 const resumeSelectedName = document.getElementById("resume-selected-name");
 
 const jobDescriptionThinNotice = document.getElementById("job-description-thin-notice");
+
+// Mirrors the backend's MAX_JOB_DESCRIPTION_CHARS (main.py). The server stays the
+// real enforcement; this check only stops an over-long paste before the request.
+const MAX_JOB_DESCRIPTION_CHARS = 15000;
 // Purely an advisory hint, not a validation gate - the server's own
 // MIN_JOB_DESCRIPTION_CHARS (40, in main.py) is what actually blocks
 // submission. This is a higher, deterministic threshold just for the
@@ -62,6 +66,18 @@ prepareForm.addEventListener("submit", async (e) => {
   const jobDescription = jobDescriptionInput.value.trim();
   if (!jobDescription) {
     showError(prepareError, "Please paste the job description.");
+    return;
+  }
+  // Same rule as the server (main.py MAX_JOB_DESCRIPTION_CHARS), counted in
+  // characters rather than UTF-16 units, so an emoji counts once. An over-long
+  // paste is stopped here: no request is sent and the text stays in the box.
+  const descriptionLength = [...jobDescription].length;
+  if (descriptionLength > MAX_JOB_DESCRIPTION_CHARS) {
+    showError(
+      prepareError,
+      `That job description is too long (${descriptionLength.toLocaleString("en-US")} characters, ${MAX_JOB_DESCRIPTION_CHARS.toLocaleString("en-US")} max). Please paste just the posting text.`
+    );
+    jobDescriptionInput.focus();
     return;
   }
 
