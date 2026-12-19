@@ -163,7 +163,12 @@ reviewBtn.addEventListener("click", async () => {
   try {
     noteAccount((await currentSpotlightSession()).sub);
   } catch (err) {
-    // Signed out: the review stays anonymous, as it always was.
+    // A page that has seen a signed-in account stops here when that session has ended: the review would be discarded as soon
+    // as its reply arrived, so nothing is sent. Otherwise the review stays anonymous, as it always was.
+    if (err && err.code === "SESSION_ENDED" && knownAccount !== null) {
+      stopReviewForEndedSession();
+      return;
+    }
   }
   if (reviewEpoch !== epochAtStart) return;
 
@@ -523,6 +528,17 @@ function resetForAccountChange() {
   showError(inputError, ACCOUNT_CHANGED_MESSAGE);
 }
 
+// Review was pressed after the signed-in session ended. Nothing is sent. The signed-in output and the sign-in forms are
+// cleared and shown, but the typed text, files and the review on this page are kept, so nothing the person entered is lost
+// while they sign in again.
+function stopReviewForEndedSession() {
+  clearPrivateOutput();
+  setBuildSignedIn(false);
+  setCompareSignedIn(false);
+  showError(inputError, SESSION_ENDED_MESSAGE);
+  updateReviewButtonState();
+}
+
 // Clears everything this page holds for the review: the review itself, its files and inputs, every visible or copyable
 // result, the email fields, and any reply still on its way. Used on an account change, when the page is left for the
 // browser's history, and when it is restored from history. Nothing is sent.
@@ -731,6 +747,10 @@ document.getElementById("build-run-btn").addEventListener("click", async () => {
   const errorEl = document.getElementById("build-error");
   const runBtn = document.getElementById("build-run-btn");
   const loading = document.getElementById("build-loading");
+  // Disabled before the first await, so a second press while the session is being checked does nothing. It is enabled again
+  // by the finally block below (or by a page clear), never left disabled after a run that sent nothing.
+  if (runBtn.disabled) return;
+  runBtn.disabled = true;
   errorEl.hidden = true;
   document.getElementById("build-results").hidden = true;
 
@@ -752,7 +772,6 @@ document.getElementById("build-run-btn").addEventListener("click", async () => {
     body.append("use_resume", useResume ? "true" : "false");
     if (useResume) body.append("resume_file", file);
 
-    runBtn.disabled = true;
     loading.hidden = false;
     // The request is sent once; it is never retried.
     const res = await fetch("/api/career/linkedin-build", {

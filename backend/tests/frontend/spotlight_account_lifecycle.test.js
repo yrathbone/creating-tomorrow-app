@@ -64,6 +64,14 @@ function makeHarness() {
     return byId.get(id);
   }
 
+  function sessionNow() {
+    if (!auth.session) return Promise.reject(Object.assign(new Error("no session"), { code: SIGNED_OUT_CODE }));
+    const user = auth.session;
+    return Promise.resolve({
+      getAccessToken: () => ({ getJwtToken: () => user.token, decodePayload: () => ({ sub: user.sub }) }),
+    });
+  }
+
   const radios = [];
   for (const [value, checked] of [["profile", true], ["resume", false]]) {
     const radio = makeEl(null, "input");
@@ -131,11 +139,9 @@ function makeHarness() {
     FormData,
     fetch,
     getValidSession() {
-      if (!auth.session) return Promise.reject(Object.assign(new Error("no session"), { code: SIGNED_OUT_CODE }));
-      const user = auth.session;
-      return Promise.resolve({
-        getAccessToken: () => ({ getJwtToken: () => user.token, decodePayload: () => ({ sub: user.sub }) }),
-      });
+      // auth.gate, when a test sets it, holds the session check open until it resolves (a slow token refresh).
+      if (auth.gate) return auth.gate.then(sessionNow);
+      return sessionNow();
     },
     signIn() {
       auth.signInCalls += 1;
@@ -429,6 +435,8 @@ test("the token is read from the session at each click, not kept on the page", a
   await settle();
   h.fire("build-run-btn");
   await settle();
+  h.callsTo("/api/career/linkedin-build")[0].settle(200, h.BUILD_DATA);
+  await settle();
   h.auth.session = { sub: USER_A.sub, token: "token-a-2" };
   h.fire("build-run-btn");
   await settle();
@@ -614,4 +622,98 @@ test("leaving the page for history forgets the review in memory, so nothing can 
   h.fire("compare-run-btn");
   await settle();
   assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "the review was cleared when the page was left");
+});
+
+// Codex P2 on #446 (frozen head b910169): a signed-in page whose session has ended must not send the review, because the reply
+// would be discarded as soon as it arrived. Fixed in frontend/spotlight.js (reviewBtn handler and stopReviewForEndedSession).
+test("Review after the known account's session ended sends nothing, keeps the typed text, and asks for sign-in", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("start-over-btn");
+  await settle();
+  h.el("paste-about").value = "Fictional about text, typed again";
+  h.auth.session = null;
+  h.fire("review-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "only the review sent while the session was valid is in the record");
+  assert.equal(h.el("paste-about").value, "Fictional about text, typed again", "the typed text is kept");
+  assert.equal(h.el("input-error").textContent, SESSION_ENDED, "the page says the session ended");
+  assert.equal(h.el("review-btn").disabled, false, "Review is available again once the person signs in");
+  assert.ok(visible(h, "build-signin-block") && !visible(h, "build-options"), "the sign-in form is offered");
+  assert.ok(visible(h, "step-input"), "the review input stays on screen");
+});
+
+test("Review after the session ended, then signed in again as the same account, sends the review once with the typed text", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("start-over-btn");
+  await settle();
+  h.el("paste-about").value = "Fictional about text, typed again";
+  h.auth.session = null;
+  h.fire("review-btn");
+  await settle();
+  h.auth.session = USER_A;
+  h.fire("review-btn");
+  await settle();
+  const reviews = h.callsTo("/api/profile-review");
+  assert.equal(reviews.length, 2, "one review before the session ended, one after sign-in");
+  const sent = reviews[1].body.entries.find(([k]) => k === "about");
+  assert.deepStrictEqual(sent, ["about", "Fictional about text, typed again"]);
+});
+
+test("a page that was never signed in still sends its anonymous review", async () => {
+  const h = makeHarness();
+  h.auth.session = null;
+  await h.runReview();
+  assert.equal(h.callsTo("/api/profile-review").length, 1);
+});
+
+// Codex P2 on #446: a second press of Build while the session check is pending must not start a second draft. The button is
+// disabled before the first await; a validation or sign-in failure enables it again.
+test("two presses of Build while the session check is pending send exactly one draft request", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  let release;
+  h.auth.gate = new Promise((resolve) => { release = resolve; });
+  h.fire("build-run-btn");
+  h.fire("build-run-btn");
+  release();
+  await settle();
+  const builds = h.callsTo("/api/career/linkedin-build");
+  assert.equal(builds.length, 1, "one request");
+  builds[0].settle(200, h.BUILD_DATA);
+  await settle();
+  assert.equal(h.el("build-run-btn").disabled, false, "the button is enabled again after the draft arrives");
+  assert.equal(h.el("build-headlines").children.length > 0, true, "the single draft is shown");
+});
+
+test("Build stays enabled after a validation error, so a corrected press can run", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  h.radios[0].checked = false;
+  h.radios[1].checked = true; // resume chosen, but no file
+  h.fire("build-run-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-build").length, 0, "nothing is sent without a file");
+  assert.equal(h.el("build-run-btn").disabled, false, "the button is enabled again");
+  assert.equal(h.el("build-loading").hidden, true, "no loading state is left showing");
+  assert.ok(signInMessage(h).length > 0, "the person is told what to do");
+});
+
+test("Build ends with the sign-in form and an enabled button when the session has ended before the press", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  h.auth.session = null;
+  h.fire("build-run-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-build").length, 0, "no request without a session");
+  assert.equal(h.el("build-run-btn").disabled, false, "the button is enabled again");
 });
