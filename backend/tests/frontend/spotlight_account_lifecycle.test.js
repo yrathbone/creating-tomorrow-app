@@ -445,23 +445,117 @@ test("the token is read from the session at each click, not kept on the page", a
   assert.equal(second.headers.Authorization, "Bearer token-a-2");
 });
 
-test("the same account after a sign-out and sign-in does not reuse the review: the session ended, so the review was cleared", async () => {
+// Codex P2 on #450: opening Build after the known account's session ended must keep the unsent Review input, so the same
+// account can sign in on this page and continue. Nothing is sent until the person presses Review again.
+test("the same account after a sign-out, opened from Build, keeps the unsent review and signs back in on the same page", async () => {
   const h = makeHarness();
   h.auth.session = USER_A;
   await h.runReview();
   h.auth.session = null;
   h.fire("tab-build");
   await settle();
-  assert.ok(visible(h, "build-signin-block"));
-  assert.equal(h.el("paste-about").value, "", "the review input is cleared when the session ends");
-  assert.ok(!visible(h, "step-results"), "the review results are cleared");
-  assert.match(h.el("input-error").textContent, /Sign in again, then review your profile to continue\./);
-  h.auth.session = USER_A;
+  assert.ok(visible(h, "build-signin-block"), "the sign-in form is reachable from Build");
+  assert.equal(h.el("paste-about").value, "Fictional about text", "the unsent review input is kept");
+  assert.ok(!visible(h, "step-results"), "the review results are hidden");
+  assert.equal(h.el("input-error").textContent, SESSION_ENDED, "the page says the session ended");
+  h.el("build-email").value = "fictional-member-a@example.test";
+  h.el("build-password").value = "fictional-password";
+  h.auth.signInAs = USER_A;
+  h.fire("build-signin-form", "submit");
+  await settle();
+  assert.ok(visible(h, "build-options"), "same account: the Build options are shown again");
+  assert.equal(h.el("paste-about").value, "Fictional about text", "still kept after the same-account sign-in");
+  assert.equal(h.callsTo("/api/career/linkedin-build").length, 0, "signing in sends no draft");
   h.fire("tab-review");
   await settle();
-  h.fire("compare-run-btn");
+  h.fire("review-btn");
   await settle();
-  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "nothing from the ended session is sent");
+  const reviews = h.callsTo("/api/profile-review");
+  assert.equal(reviews.length, 2, "one review before the session ended, one after the person presses Review again");
+  assert.deepStrictEqual(reviews[1].body.entries.find(([k]) => k === "about"), ["about", "Fictional about text"]);
+});
+
+test("Compare's check after the session ended keeps the unsent review input too, on return to Review", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.auth.session = null;
+  h.fire("tab-review");
+  await settle();
+  assert.equal(h.el("paste-about").value, "Fictional about text", "the unsent review input is kept");
+  assert.ok(visible(h, "step-input"), "the review input is shown");
+  assert.equal(h.el("input-error").textContent, SESSION_ENDED);
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "nothing is sent");
+});
+
+test("a different account signing in from Build after the session ended: the review is cleared, not kept", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.auth.session = null;
+  h.fire("tab-build");
+  await settle();
+  h.el("build-email").value = "fictional-member-b@example.test";
+  h.el("build-password").value = "fictional-password";
+  h.auth.signInAs = USER_B;
+  h.fire("build-signin-form", "submit");
+  await settle();
+  assert.equal(h.el("paste-about").value, "", "A's review input is cleared for B");
+  assert.match(h.el("input-error").textContent, /^The signed-in account changed/);
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "nothing from A is sent for B");
+});
+
+// Codex P2 on #450: a Build press that is checking the session, when the page is cleared, must send nothing.
+test("a page clear while the Build session check is pending sends nothing, and releases the button afterwards", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  let release;
+  h.auth.gate = new Promise((resolve) => { release = resolve; });
+  h.fire("build-run-btn");
+  h.fireWindow("pagehide", { persisted: true });
+  release();
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-build").length, 0, "the reset run sends nothing");
+  assert.equal(h.el("build-run-btn").disabled, false, "the button is free again");
+});
+
+// Codex P2 on #450: a page clear (here, a restore that is not from history) must not free the Build button while its request
+// is still pending, so a second press cannot send a second request. The reply is then dropped.
+test("a page clear while a Build request is pending does not allow a second request, and the late reply is dropped", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  h.fire("build-run-btn");
+  await settle();
+  h.fireWindow("pageshow", { persisted: false });
+  h.fire("build-run-btn");
+  await settle();
+  const builds = h.callsTo("/api/career/linkedin-build");
+  assert.equal(builds.length, 1, "one request while the first is pending");
+  builds[0].settle(200, h.BUILD_DATA);
+  await settle();
+  assert.equal(h.el("build-headlines").children.length, 0, "the late reply is not shown after the clear");
+  assert.equal(h.el("build-run-btn").disabled, false, "the button is free after the reply settles");
+});
+
+// Codex P2 on #450: switching from A to B at the Build click re-enables the button in the reset; the request for B still
+// stays single, so a second press while it is pending sends nothing more.
+test("switching A to B at the Build click sends one request for B, even when pressed again while it is pending", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  h.auth.session = USER_B;
+  h.fire("build-run-btn");
+  await settle();
+  h.fire("build-run-btn");
+  await settle();
+  const builds = h.callsTo("/api/career/linkedin-build");
+  assert.equal(builds.length, 1, "one request for B");
+  assert.equal(builds[0].headers.Authorization, "Bearer token-b");
 });
 
 test("a 401 on Compare ends the whole prior session: the review, its inputs and results are cleared before sign-in", async () => {
