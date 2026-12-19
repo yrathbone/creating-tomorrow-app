@@ -111,6 +111,16 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
 
   const jobDescription = document.getElementById("job-description-input").value.trim();
   if (!jobDescription) return;
+  // The same limit as the server (backend/career/routes.py MAX_JOB_DESCRIPTION_CHARS), counted in characters as the server counts them.
+  // An over-long paste is stopped here: no request is sent and the text stays in the box.
+  const JOB_DESCRIPTION_MAX_CHARS = 15000;
+  const descriptionLength = [...jobDescription].length;
+  if (descriptionLength > JOB_DESCRIPTION_MAX_CHARS) {
+    errorEl.textContent = `That job description is too long (${descriptionLength.toLocaleString("en-US")} characters, ${JOB_DESCRIPTION_MAX_CHARS.toLocaleString("en-US")} max). Please paste just the posting text, then compare again.`;
+    errorEl.hidden = false;
+    focusJob(document.getElementById("job-description-input"));
+    return;
+  }
   jobState.jobDescription = jobDescription;
 
   hideAllJobStates();
