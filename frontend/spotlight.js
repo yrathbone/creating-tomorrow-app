@@ -11,6 +11,7 @@ const state = {
 
 let lastReviewData = null; // the most recent completed review, for the download button and for Compare
 let reviewEpoch = 0; // goes up when an account change clears the review, so a late review reply is dropped
+let buildRunOwner = null; // the Build run that holds the Build button. Set before its session check and kept until its request settles, so a page clear cannot start a second run
 
 function showError(el, message) {
   el.textContent = message;
@@ -516,6 +517,7 @@ function clearPrivateOutput() {
   document.getElementById("compare-password").value = "";
   document.getElementById("build-resume-input").value = "";
   for (const id of ["build-run-btn", "build-signin-btn", "compare-run-btn", "compare-signin-btn", "compare-roles-add-btn", "compare-add-btn"]) {
+    if (id === "build-run-btn" && buildRunOwner !== null) continue; // an in-flight Build run keeps the button until it settles
     document.getElementById(id).disabled = false;
   }
 }
@@ -535,6 +537,10 @@ function stopReviewForEndedSession() {
   clearPrivateOutput();
   setBuildSignedIn(false);
   setCompareSignedIn(false);
+  // The review input is the place to sign in again: its step is shown, with the results hidden, and the message beside the Review button.
+  setReviewBlock("step-results", true);
+  setReviewBlock("step-loading", true);
+  setReviewBlock("step-input", false);
   showError(inputError, SESSION_ENDED_MESSAGE);
   updateReviewButtonState();
 }
@@ -657,6 +663,9 @@ async function refreshBuildControls() {
     if (err && err.code === "TRANSIENT") {
       clearPrivateOutput();
       setBuildSignedIn(false);
+    } else if (knownAccount !== null) {
+      // The known account's session ended: keep the unsent review for a same-account sign-in, as Review does.
+      stopReviewForEndedSession();
     } else {
       endSignedInSession();
     }
@@ -749,16 +758,20 @@ document.getElementById("build-run-btn").addEventListener("click", async () => {
   const loading = document.getElementById("build-loading");
   // Disabled before the first await, so a second press while the session is being checked does nothing. It is enabled again
   // by the finally block below (or by a page clear), never left disabled after a run that sent nothing.
-  if (runBtn.disabled) return;
+  if (runBtn.disabled || buildRunOwner !== null) return;
+  const run = {}; // identifies this run: only this run's finally may release the button
+  buildRunOwner = run;
   runBtn.disabled = true;
   errorEl.hidden = true;
   document.getElementById("build-results").hidden = true;
 
-  let epoch = null; // set once the session is known; a change after that drops this run's output and errors
+  const startEpoch = privateEpoch; // a page clear while this run is checking the session means it sends nothing
+  let epoch = null; // set once this run may send; a change after that drops this run's output and errors
   try {
     // The session is checked again at the moment of this click, before the resume is read: a change of account has just
     // cleared any file chosen earlier, so that file is never sent for the new account.
     const session = await currentSpotlightSession();
+    if (privateEpoch !== startEpoch) return;
     noteAccount(session.sub);
     epoch = privateEpoch;
 
@@ -789,11 +802,14 @@ document.getElementById("build-run-btn").addEventListener("click", async () => {
     if (epoch !== privateEpoch) return;
     renderBuildDraft(data);
   } catch (err) {
-    if (epoch !== null && epoch !== privateEpoch) return; // cleared while this was running: nothing from it is shown
+    // Before the run is set to send, a clear is the run's own start; after it, the run's epoch is the one that counts.
+    if ((epoch !== null ? epoch : startEpoch) !== privateEpoch) return; // cleared while this ran: nothing from it is shown
     if (err && err.code === "SESSION_ENDED") endSignedInSession();
     showError(errorEl, (err && err.code === "TRANSIENT") ? SIGN_IN_UNREACHABLE_MESSAGE : ((err && err.message) || "Couldn’t build your draft. Please try again."));
   } finally {
-    if (epoch === null || epoch === privateEpoch) {
+    // Only the run that holds the lock releases it, so an earlier run that settles late cannot unlock a newer one.
+    if (buildRunOwner === run) {
+      buildRunOwner = null;
       loading.hidden = true;
       runBtn.disabled = false;
     }
@@ -842,6 +858,8 @@ async function refreshCompareControls() {
     if (err && err.code === "TRANSIENT") {
       clearPrivateOutput();
       setCompareSignedIn(false);
+    } else if (knownAccount !== null) {
+      stopReviewForEndedSession(); // same as the Build check: keep the unsent review for a same-account sign-in
     } else {
       endSignedInSession();
     }
