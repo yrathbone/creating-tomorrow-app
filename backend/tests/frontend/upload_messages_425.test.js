@@ -19,6 +19,18 @@ test("the exact upload-refusal sentences are shown at 400", () => {
   assert.strictEqual(errors.messageFor(400, REFUSED_PDF), REFUSED_PDF);
 });
 
+// Assignment #464 (Codex P3 on #425): the server sends these refusals only as HTTP 400, so 413 must not show them.
+test("the upload-refusal sentences are not shown at 413", () => {
+  assert.strictEqual(errors.messageFor(413, REFUSED_WORD), GENERIC);
+  assert.strictEqual(errors.messageFor(413, REFUSED_PDF), GENERIC);
+  assert.strictEqual(errors.textFor(errors.memberError(413, REFUSED_PDF)), GENERIC);
+});
+
+test("other legitimate 413 messages are still shown at 413", () => {
+  assert.strictEqual(errors.messageFor(413, "File too large (5 MB max)."), "File too large (5 MB max).");
+  assert.strictEqual(errors.messageFor(413, "That PDF is too large (20 MB max)."), "That PDF is too large (20 MB max).");
+});
+
 test("the exact bot-check sentence is shown at 403, and only there", () => {
   assert.strictEqual(errors.messageFor(403, FAILED_MESSAGE), FAILED_MESSAGE);
   assert.strictEqual(errors.messageFor(400, FAILED_MESSAGE), GENERIC, "the bot-check sentence is not an input message");

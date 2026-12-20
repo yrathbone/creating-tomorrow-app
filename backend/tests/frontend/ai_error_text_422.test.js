@@ -17,6 +17,9 @@ const BUSY = "Our AI helper is busy right now. Please wait a minute and try agai
 const PAUSED = "Our AI helper has used this month’s free-service budget, so this step is paused. Your work is still here and nothing was lost. You can still edit your profile and download the resumes you have already made. The AI steps will be back when the monthly allowance renews on 2026-12-31. Creating Tomorrow runs on a small budget so it can stay free.";
 const RATE = "You’ve used the free tools a lot in a short time. Please wait a few minutes and try again.";
 const UNSUPPORTED = "That file type isn’t supported yet. Please upload PNG, JPG, or WEBP screenshots.";
+// Copied exactly from backend/upload_screen.py. The server sends these as HTTP 400 only (Assignment #464).
+const REFUSED_WORD = "That Word file contains macros, embedded objects, or remote content, which we can’t accept. Save it again as a plain .docx, or paste the text instead.";
+const REFUSED_PDF = "That PDF contains scripts, attachments, or interactive content, which we can’t accept. Save or print it again as a plain PDF, or paste the text instead.";
 const MALFORMED = Symbol("malformed body");
 const SYNTHETIC_JOB = "Synthetic role: coordinate volunteer schedules, track monthly reports and train new volunteers on safe procedures for the team.";
 
@@ -161,6 +164,10 @@ const CASES = [
   ["429 rate limit, the server's sentence", 429, { detail: RATE }, RATE],
   ["400 unsupported file, actionable", 400, { detail: UNSUPPORTED }, UNSUPPORTED],
   ["413 file too large, actionable", 413, { detail: "File too large (5 MB max)." }, "File too large (5 MB max)."],
+  ["400 Word refusal, the server's sentence", 400, { detail: REFUSED_WORD }, REFUSED_WORD],
+  ["400 PDF refusal, the server's sentence", 400, { detail: REFUSED_PDF }, REFUSED_PDF],
+  ["413 Word refusal is not shown", 413, { detail: REFUSED_WORD }, GENERIC],
+  ["413 PDF refusal is not shown", 413, { detail: REFUSED_PDF }, GENERIC],
 ];
 
 for (const [name, status, body, expected] of CASES) {

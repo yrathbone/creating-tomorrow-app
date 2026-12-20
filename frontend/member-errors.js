@@ -32,7 +32,11 @@ rate limit (429), or the AI service's own busy, paused or unavailable answer (50
     "Those screenshots are too large combined (24 MB max total).",
     "I need at least one screenshot, some pasted profile text, or a profile PDF before I can give you a useful review.",
     "A role/title and a description of what you did are both required.",
-    // Upload screening refusals, written by the server (backend/upload_screen.py) for a file that carries macros, scripts or remote content.
+  ];
+
+  // Upload screening refusals, written by the server (backend/upload_screen.py) for a file that carries macros, scripts
+  // or remote content. The server sends them as HTTP 400 only, so they are shown at 400 and nowhere else (not at 413).
+  var REFUSAL_SENTENCES = [
     "That Word file contains macros, embedded objects, or remote content, which we can’t accept. Save it again as a plain .docx, or paste the text instead.",
     "That PDF contains scripts, attachments, or interactive content, which we can’t accept. Save or print it again as a plain PDF, or paste the text instead.",
   ];
@@ -67,6 +71,7 @@ rate limit (429), or the AI service's own busy, paused or unavailable answer (50
   }
 
   function isApproved(status, text) {
+    if (status === 400 && inList(REFUSAL_SENTENCES, text)) return true;
     if (status === 400 || status === 413) {
       return inList(INPUT_SENTENCES, text) || INPUT_PATTERNS.some(function (p) { return p.test(text); });
     }
