@@ -40,7 +40,8 @@ test("Privacy and Terms carry the same adults-only rule and the deletion/backup 
   const terms = read("terms.html");
   assert.match(privacy, /you must be 18 or older to create one/);
   assert.match(privacy, /<strong>If you delete your account\.<\/strong>/);
-  assert.match(privacy, /removed from our live database straight away, and then we remove your sign-in account/);
+  assert.match(privacy, /removed from our live database when you delete it\. Copies in our database backups may remain for a limited time after that\. We then remove your sign-in account/);
+  assert.doesNotMatch(privacy, /straight away|within 30 days|typically deletes/);
   assert.ok(!/does not keep backup copies/.test(privacy), "no contradictory no-backup claim");
   assert.match(terms, /optional and is for people 18 or older/);
   assert.match(privacy, /Last updated November 11, 2026/);

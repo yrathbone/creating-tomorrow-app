@@ -69,10 +69,9 @@ body.chrome-v6:not(.dashboard-v4) .h5-footer-brand .nav-wordmark { position: abs
 body.chrome-v6:not(.dashboard-v4) .h5-footer-brand p { display: none; }
 /* the privacy sentence sits under the copyright, on the left; the Privacy link sits under the footer logo, on the right */
 body.chrome-v6:not(.dashboard-v4) .h5-footer-privacy { grid-area: privacy; justify-self: start; max-width: none; margin: 0; text-align: left; color: #000000; }
-/* on a wide screen the privacy sentence stays on one line, so the footer is one line shorter */
-@media (min-width: 1200px) { body.chrome-v6:not(.dashboard-v4) .h5-footer-privacy { white-space: nowrap; } }
 body.chrome-v6:not(.dashboard-v4) .h5-footer-privacy-link { grid-area: plink; justify-self: end; margin: 0; }
-body.chrome-v6:not(.dashboard-v4) .h5-footer-privacy-link a { color: var(--c6-blue); text-decoration: underline; text-underline-offset: 3px; }
+body.chrome-v6:not(.dashboard-v4) .h5-footer-privacy-link a { color: var(--c6-crimson); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+body.chrome-v6:not(.dashboard-v4) .h5-footer-privacy-link a:hover { color: var(--c6-crimson-deep); }
 /* free-tools wording: the first words are underlined, which sets that promise apart from the signed-in side, where data is saved */
 body.chrome-v6:not(.dashboard-v4) .h5-footer-privacy .h5-nosave { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
 

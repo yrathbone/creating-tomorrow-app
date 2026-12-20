@@ -88,15 +88,17 @@ test("every footer has Terms first in its legal row, one Privacy link under the 
     const html = read(name + ".html");
     const prefix = name.startsWith("career/") ? "../" : name === "not-found" ? "/" : "";
     assert.ok(html.includes(`<p class="footer-links"><a href="${prefix}terms.html">Terms</a> · `), name + " legal row starts with Terms");
-    assert.ok(html.includes(`<p class="h5-footer-privacy-link" id="privacy-note"><a href="${prefix}privacy.html">Privacy</a></p>`), name + " one Privacy link, under the logo");
+    assert.ok(html.includes(`<p class="h5-footer-privacy-link" id="privacy-note"><a href="${prefix}privacy.html">Privacy Notice</a></p>`), name + " one Privacy Notice link, under the logo");
     assert.ok(!html.includes(`<p class="footer-links"><a href="${prefix}privacy.html">`), name + " no second Privacy link in the legal row");
     const m = html.match(/<p class="h5-footer-privacy">([\s\S]*?)<\/p>/);
     if (!m) continue;
-    if (name.startsWith("career/")) { assert.match(m[1], /Career Profile is an early, invite-only preview/); continue; }
-    assert.match(m[1], /^<span class="h5-nosave">(?:We (?:don’t store|do not keep) your [a-z ]+|Our free tools (?:don’t keep|do not keep) your [a-z ]+)<\/span>/, name + " opens with the underlined promise");
-    assert.match(m[1], /deletes (them|it) within 30 days\.$/, name + " says when the provider deletes it");
-    assert.ok(!/always/.test(m[1]), name + " never says 'always'");
-    assert.ok(!/typically deleted|don't save/.test(m[1]), name + " no old wording");
+    if (name.startsWith("career/")) {
+      assert.match(m[1], /stay in your account until you delete them\. Our AI tools send what you submit to our AI provider to create your result\./, name + " dashboard footer says what is saved");
+      assert.ok(!/fully anonymous/.test(m[1]), name + " no 'fully anonymous' claim");
+      continue;
+    }
+    assert.match(m[1], /^Our AI tools send what you submit to our AI provider to create your result\. <a href="privacy\.html">Read our Privacy Notice<\/a>$/, name + " footer disclosure");
+    assert.ok(!/within 30 days|don’t keep|do not keep|always/.test(m[1]), name + " no duration, no-storage or 'always' claim");
   }
 });
 
