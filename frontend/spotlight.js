@@ -516,6 +516,7 @@ function clearPrivateOutput() {
   document.getElementById("build-password").value = "";
   document.getElementById("compare-password").value = "";
   document.getElementById("build-resume-input").value = "";
+  hideReviewSignIn();
   for (const id of ["build-run-btn", "build-signin-btn", "compare-run-btn", "compare-signin-btn", "compare-roles-add-btn", "compare-add-btn"]) {
     if (id === "build-run-btn" && buildRunOwner !== null) continue; // an in-flight Build run keeps the button until it settles
     document.getElementById(id).disabled = false;
@@ -542,7 +543,23 @@ function stopReviewForEndedSession() {
   setReviewBlock("step-loading", true);
   setReviewBlock("step-input", false);
   showError(inputError, SESSION_ENDED_MESSAGE);
+  showReviewSignIn();
   updateReviewButtonState();
+}
+
+// The sign-in form on the Review tab, beside the message. It sits outside the results, so it is reachable while they stay hidden.
+function showReviewSignIn() {
+  document.getElementById("review-signin-done").hidden = true;
+  document.getElementById("review-signin-error").hidden = true;
+  document.getElementById("review-signin-btn").disabled = false; // a sign-in that a reset cut short must not leave it disabled
+  document.getElementById("review-signin-form").hidden = false;
+}
+
+function hideReviewSignIn() {
+  document.getElementById("review-signin-form").hidden = true;
+  document.getElementById("review-signin-password").value = "";
+  document.getElementById("review-signin-error").hidden = true;
+  document.getElementById("review-signin-done").hidden = true;
 }
 
 // Clears everything this page holds for the review: the review itself, its files and inputs, every visible or copyable
@@ -1007,6 +1024,39 @@ document.getElementById("compare-signin-form").addEventListener("submit", async 
     handleCompareError(err, errorEl);
   } finally {
     if (epoch === null || epoch === privateEpoch) btn.disabled = false;
+  }
+});
+
+// Sign-in from the Review tab after the session ended. It sends nothing: the review is only sent by Review my profile, so the
+// person presses it again after signing in. A different account clears the review first (noteAccount), so nothing is kept for it.
+document.getElementById("review-signin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("review-signin-btn");
+  const errorEl = document.getElementById("review-signin-error");
+  errorEl.hidden = true;
+  document.getElementById("review-signin-done").hidden = true;
+  btn.disabled = true;
+  const epoch = reviewEpoch;
+  try {
+    const result = await signIn(
+      document.getElementById("review-signin-email").value.trim(),
+      document.getElementById("review-signin-password").value
+    );
+    if (result.newPasswordRequired) throw sessionError("NEW_PASSWORD", "Couldn’t sign in. Please try again.");
+    document.getElementById("review-signin-password").value = "";
+    const session = await currentSpotlightSession();
+    noteAccount(session.sub); // a different account resets the review and hides this form
+    if (epoch !== reviewEpoch) return;
+    document.getElementById("review-signin-form").hidden = true;
+    inputError.hidden = true;
+    inputError.textContent = "";
+    document.getElementById("review-signin-done").hidden = false;
+    updateReviewButtonState();
+  } catch (err) {
+    if (epoch !== reviewEpoch) return;
+    handleCompareError(err, errorEl);
+  } finally {
+    btn.disabled = false; // this form runs one sign-in at a time, so a reset that cut one short must not leave it disabled
   }
 });
 

@@ -197,6 +197,16 @@
 
       <button type="button" id="review-btn" disabled class="btn-green">Review my profile →</button>
       <div id="input-error" class="error" hidden></div>
+
+      <!-- Shown on this tab, outside the results, when the session ended after a review was made. Nothing is sent from it except the sign-in itself. -->
+      <form id="review-signin-form" hidden>
+        <p class="hint">Sign in to continue. If it is the same account, what you entered stays on this page.</p>
+        <label class="field"><span>Email</span><input type="email" id="review-signin-email" autocomplete="username" required /></label>
+        <label class="field"><span>Password</span><input type="password" id="review-signin-password" autocomplete="current-password" required /></label>
+        <button type="submit" id="review-signin-btn" class="btn-primary">Sign in</button>
+        <div id="review-signin-error" class="error" hidden></div>
+      </form>
+      <p class="hint" id="review-signin-done" role="status" hidden>Signed in. Press Review my profile to continue.</p>
     </section>
 
     <section class="card" id="step-loading" hidden>

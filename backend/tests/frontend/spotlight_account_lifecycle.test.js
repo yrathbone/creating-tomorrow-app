@@ -202,6 +202,35 @@ function makeHarness() {
 const visible = (h, id) => h.el(id).hidden === false;
 const signInMessage = (h) => h.el("compare-error").textContent || h.el("build-error").textContent || h.el("input-error").textContent;
 
+// The page's own nesting, read from frontend/spotlight.html (this harness builds no DOM tree). ANCESTORS maps each element id
+// to the ids of the elements that contain it. A person sees an element only when it and every container are not hidden, so
+// `shownToPerson` checks the containers as well as the element itself. This is what the Codex P2 on #455 showed was missing.
+const SPOTLIGHT_HTML = fs.readFileSync(path.join(FRONTEND, "spotlight.html"), "utf8");
+const ANCESTORS = (() => {
+  const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+  const markup = SPOTLIGHT_HTML.replace(/<!--[\s\S]*?-->/g, "").replace(/<script[\s\S]*?<\/script>/gi, "");
+  const map = new Map();
+  const stack = [];
+  const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*?)(\/?)>/g;
+  let m;
+  while ((m = tagRe.exec(markup))) {
+    const [, closing, rawName, attrs, selfClosing] = m;
+    const tag = rawName.toLowerCase();
+    if (closing) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].tag === tag) { stack.length = i; break; }
+      }
+      continue;
+    }
+    const idMatch = /\bid="([^"]+)"/.exec(attrs);
+    if (idMatch) map.set(idMatch[1], stack.map((s) => s.id).filter(Boolean));
+    if (!VOID.has(tag) && !selfClosing) stack.push({ tag, id: idMatch ? idMatch[1] : null });
+  }
+  return map;
+})();
+const shownToPerson = (h, id) =>
+  visible(h, id) && (ANCESTORS.get(id) || []).every((container) => h.el(container).hidden === false);
+
 test("no session on load: nothing is sent, and the sign-in forms are the ones offered", async () => {
   const h = makeHarness();
   await settle();
@@ -810,4 +839,70 @@ test("Build ends with the sign-in form and an enabled button when the session ha
   await settle();
   assert.equal(h.callsTo("/api/career/linkedin-build").length, 0, "no request without a session");
   assert.equal(h.el("build-run-btn").disabled, false, "the button is enabled again");
+});
+
+// Each test below is run against the page's markup. A sign-in form placed inside the hidden results cannot be reached.
+async function expireOnReview(h) {
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("start-over-btn");
+  await settle();
+  h.el("paste-about").value = "Fictional about text, typed again";
+  h.auth.session = null;
+  h.fire("review-btn");
+  await settle();
+}
+
+test("Review after the known account's session ended: a sign-in form is shown on the Review tab, and the old results stay hidden", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  assert.ok(ANCESTORS.has("review-signin-form"), "the Review tab has its own sign-in form in the page markup");
+  assert.ok(shownToPerson(h, "review-signin-form"), "the form is visible with no hidden container");
+  assert.ok(!shownToPerson(h, "step-results"), "the old results are not shown");
+  assert.ok(!shownToPerson(h, "compare-signin-form"), "the Compare form stays inside the hidden results and is not offered");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "nothing is sent by the expiry");
+});
+
+test("the Review sign-in for the same account sends nothing, keeps the typed text, and Review sends the review once", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  h.auth.signInAs = USER_A;
+  h.el("review-signin-email").value = "fictional-member-a@example.test";
+  h.el("review-signin-password").value = "fictional-password";
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.equal(h.auth.signInCalls, 1, "one sign-in");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "the sign-in sends no review");
+  assert.equal(h.el("review-signin-password").value, "", "the password is cleared from the field");
+  assert.equal(h.el("paste-about").value, "Fictional about text, typed again", "the typed text is kept");
+  assert.ok(!shownToPerson(h, "review-signin-form"), "the form is hidden after sign-in");
+  assert.ok(shownToPerson(h, "review-signin-done"), "the page says to press Review again");
+  assert.equal(h.el("review-btn").disabled, false, "Review is available again");
+  h.fire("review-btn");
+  await settle();
+  const reviews = h.callsTo("/api/profile-review");
+  assert.equal(reviews.length, 2, "one review before the expiry, one after sign-in");
+  assert.deepStrictEqual(reviews[1].body.entries.find(([k]) => k === "about"), ["about", "Fictional about text, typed again"]);
+});
+
+test("the Review sign-in for a different account clears A's review and typed text, and sends nothing for B", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  h.auth.signInAs = USER_B;
+  h.el("review-signin-email").value = "fictional-member-b@example.test";
+  h.el("review-signin-password").value = "fictional-password";
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "nothing is sent for B");
+  assert.equal(h.el("paste-about").value, "", "A's typed text is cleared");
+  assert.ok(!shownToPerson(h, "review-signin-form"), "the form is hidden after the account changed");
+  assert.ok(h.el("input-error").textContent.startsWith(ACCOUNT_CHANGED_PREFIX), "the account-change message is shown");
+  assert.equal(h.el("review-signin-btn").disabled, false, "the sign-in button is not left disabled");
+  // The next expiry, for B, offers the form again with its button enabled.
+  h.el("paste-about").value = "Fictional about text for B";
+  h.auth.session = null;
+  h.fire("review-btn");
+  await settle();
+  assert.ok(shownToPerson(h, "review-signin-form"), "the form is offered again after the next expiry");
+  assert.equal(h.el("review-signin-btn").disabled, false, "and its button is enabled");
 });
