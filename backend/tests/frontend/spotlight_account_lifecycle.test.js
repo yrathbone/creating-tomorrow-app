@@ -906,3 +906,18 @@ test("the Review sign-in for a different account clears A's review and typed tex
   assert.ok(shownToPerson(h, "review-signin-form"), "the form is offered again after the next expiry");
   assert.equal(h.el("review-signin-btn").disabled, false, "and its button is enabled");
 });
+
+// Assignment #460 (workstream A, P2): the sign-in email typed on the Review tab is former identity data. A different
+// account, or an explicit reset, must clear it with the rest of the page; it must not survive into the next account's page.
+test("the Review sign-in email is cleared with the page when a different account signs in, and nothing is sent for B", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  h.auth.signInAs = USER_B;
+  h.el("review-signin-email").value = "fictional-member-a@example.test";
+  h.el("review-signin-password").value = "fictional-password";
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "nothing is sent for B");
+  assert.equal(h.el("review-signin-email").value, "", "A's sign-in email is not kept on the page after the account changed");
+  assert.equal(h.el("paste-about").value, "", "A's typed text is cleared");
+});

@@ -586,6 +586,7 @@ function clearReviewPage() {
   document.getElementById("build-resume-panel").hidden = true;
   document.getElementById("build-email").value = "";
   document.getElementById("compare-email").value = "";
+  document.getElementById("review-signin-email").value = ""; // former identity: the sign-in email typed for the earlier account
   downloadReportError.hidden = true;
   stopProcessingState(stepLoading);
   renderScreenshotThumbs();
