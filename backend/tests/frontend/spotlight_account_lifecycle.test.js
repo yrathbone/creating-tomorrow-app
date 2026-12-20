@@ -27,7 +27,7 @@ function makeHarness() {
   const byId = new Map();
   const windowListeners = {};
   const calls = [];
-  const auth = { session: null, signInAs: null, signInCalls: 0 };
+  const auth = { session: null, signInAs: null, signInCalls: 0, delaySignIn: false, pendingSignIns: [] };
 
   function makeEl(id, tag) {
     const el = {
@@ -145,8 +145,15 @@ function makeHarness() {
     },
     signIn() {
       auth.signInCalls += 1;
-      auth.session = auth.signInAs;
-      return Promise.resolve({ newPasswordRequired: false });
+      const who = auth.signInAs; // the account this sign-in is for, fixed when it starts
+      if (!auth.delaySignIn) {
+        auth.session = who;
+        return Promise.resolve({ newPasswordRequired: false });
+      }
+      // Delayed auth: the test completes this sign-in later (a slow Cognito round trip), with the account it started with.
+      return new Promise((resolve) => {
+        auth.pendingSignIns.push({ who, complete() { auth.session = who; resolve({ newPasswordRequired: false }); } });
+      });
     },
     startProcessingState() {},
     stopProcessingState() {},
@@ -920,4 +927,80 @@ test("the Review sign-in email is cleared with the page when a different account
   assert.equal(h.callsTo("/api/profile-review").length, 1, "nothing is sent for B");
   assert.equal(h.el("review-signin-email").value, "", "A's sign-in email is not kept on the page after the account changed");
   assert.equal(h.el("paste-about").value, "", "A's typed text is cleared");
+});
+
+// Codex P2 on #458 (discussion_r4991231601), assignment #462: a Review sign-in that is still pending keeps its lock across
+// Review presses, tab changes and form resets. A second submit cannot start, and a late completion cannot unlock a newer
+// attempt or clear text typed after the reset. Every account here is fictional, and each sign-in is completed by the test.
+async function startDelayedReviewSignIn(h, who, password = "fictional-password") {
+  h.auth.delaySignIn = true;
+  h.auth.signInAs = who;
+  h.el("review-signin-email").value = who.sub.replace("fictional-member-", "fictional-member-") + "@example.test";
+  h.el("review-signin-password").value = password;
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.equal(h.auth.pendingSignIns.length, 1, "one sign-in is pending");
+  assert.equal(h.el("review-signin-btn").disabled, true, "the sign-in button is locked while it is pending");
+}
+
+test("#462: pressing Review while a Review sign-in is pending keeps the sign-in locked, and a second submit cannot start", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  await startDelayedReviewSignIn(h, USER_A);
+  h.fire("review-btn");
+  await settle();
+  assert.equal(h.el("review-signin-btn").disabled, true, "the reset does not unlock the pending sign-in");
+  assert.ok(shownToPerson(h, "review-signin-form"), "the form is still offered so the sign-in can be finished");
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.equal(h.auth.signInCalls, 1, "no concurrent second sign-in starts while one is pending");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "nothing is sent by the reset or the blocked submit");
+});
+
+test("#462: a pending same-account sign-in finishes after a tab change and a Review press, keeps the typed text, and sends nothing", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  await startDelayedReviewSignIn(h, USER_A);
+  h.fire("tab-build", "click");
+  await settle();
+  h.fire("tab-review", "click");
+  await settle();
+  h.fire("review-btn");
+  await settle();
+  assert.equal(h.el("review-signin-btn").disabled, true, "still locked while the sign-in is pending");
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.el("review-signin-btn").disabled, false, "unlocked once the pending sign-in has completed");
+  assert.ok(shownToPerson(h, "review-signin-done"), "the page says to press Review again");
+  assert.ok(!shownToPerson(h, "review-signin-form"), "the form is hidden after the sign-in");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "the sign-in sends no review (no auto-submit)");
+  assert.equal(h.el("paste-about").value, "Fictional about text, typed again", "the typed text is kept");
+});
+
+test("#462: a late completion does not clear a password typed after the reset", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  await startDelayedReviewSignIn(h, USER_A);
+  h.fire("review-btn");
+  await settle();
+  h.el("review-signin-password").value = "typed-after-the-reset";
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.el("review-signin-password").value, "typed-after-the-reset", "text typed after the reset is not cleared by the older completion");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "nothing is sent");
+});
+
+test("#462: a pending sign-in for a different account clears A's review on completion, and sends nothing for B", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  await startDelayedReviewSignIn(h, USER_B);
+  h.fire("review-btn");
+  await settle();
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "nothing is sent for B");
+  assert.equal(h.el("paste-about").value, "", "A's typed text is cleared");
+  assert.equal(h.el("review-signin-email").value, "", "the sign-in email for the earlier account is cleared");
+  assert.ok(h.el("input-error").textContent.startsWith(ACCOUNT_CHANGED_PREFIX), "the account-change message is shown");
+  assert.equal(h.el("review-signin-btn").disabled, false, "the sign-in button is unlocked after the attempt settles");
 });

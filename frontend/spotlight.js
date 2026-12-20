@@ -11,6 +11,7 @@ const state = {
 
 let lastReviewData = null; // the most recent completed review, for the download button and for Compare
 let reviewEpoch = 0; // goes up when an account change clears the review, so a late review reply is dropped
+let reviewSignInRun = null; // the Review tab's sign-in that is still pending, if any. Only its own finally releases the lock
 let buildRunOwner = null; // the Build run that holds the Build button. Set before its session check and kept until its request settles, so a page clear cannot start a second run
 
 function showError(el, message) {
@@ -551,7 +552,8 @@ function stopReviewForEndedSession() {
 function showReviewSignIn() {
   document.getElementById("review-signin-done").hidden = true;
   document.getElementById("review-signin-error").hidden = true;
-  document.getElementById("review-signin-btn").disabled = false; // a sign-in that a reset cut short must not leave it disabled
+  // A sign-in still pending keeps its lock across a reset; only the sign-in that holds it releases it, when it settles.
+  document.getElementById("review-signin-btn").disabled = reviewSignInRun !== null;
   document.getElementById("review-signin-form").hidden = false;
 }
 
@@ -1032,19 +1034,26 @@ document.getElementById("compare-signin-form").addEventListener("submit", async 
 // person presses it again after signing in. A different account clears the review first (noteAccount), so nothing is kept for it.
 document.getElementById("review-signin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  // One sign-in at a time: a submit while one is pending does nothing, so it cannot start a second attempt.
+  if (reviewSignInRun !== null) return;
   const btn = document.getElementById("review-signin-btn");
+  const passwordEl = document.getElementById("review-signin-password");
   const errorEl = document.getElementById("review-signin-error");
   errorEl.hidden = true;
   document.getElementById("review-signin-done").hidden = true;
+  const run = {};
+  reviewSignInRun = run;
   btn.disabled = true;
   const epoch = reviewEpoch;
+  const typedPassword = passwordEl.value;
   try {
     const result = await signIn(
       document.getElementById("review-signin-email").value.trim(),
-      document.getElementById("review-signin-password").value
+      typedPassword
     );
     if (result.newPasswordRequired) throw sessionError("NEW_PASSWORD", "Couldn’t sign in. Please try again.");
-    document.getElementById("review-signin-password").value = "";
+    // Clear only the password that was submitted: text typed after a reset while this sign-in was pending is kept.
+    if (passwordEl.value === typedPassword) passwordEl.value = "";
     const session = await currentSpotlightSession();
     noteAccount(session.sub); // a different account resets the review and hides this form
     if (epoch !== reviewEpoch) return;
@@ -1057,7 +1066,11 @@ document.getElementById("review-signin-form").addEventListener("submit", async (
     if (epoch !== reviewEpoch) return;
     handleCompareError(err, errorEl);
   } finally {
-    btn.disabled = false; // this form runs one sign-in at a time, so a reset that cut one short must not leave it disabled
+    // Only this attempt releases the lock, and only when it is still the pending one.
+    if (reviewSignInRun === run) {
+      reviewSignInRun = null;
+      btn.disabled = false; // a reset that cut the sign-in short must not leave the button disabled
+    }
   }
 });
 
