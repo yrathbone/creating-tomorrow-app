@@ -32,6 +32,14 @@ rate limit (429), or the AI service's own busy, paused or unavailable answer (50
     "Those screenshots are too large combined (24 MB max total).",
     "I need at least one screenshot, some pasted profile text, or a profile PDF before I can give you a useful review.",
     "A role/title and a description of what you did are both required.",
+    // Upload screening refusals, written by the server (backend/upload_screen.py) for a file that carries macros, scripts or remote content.
+    "That Word file contains macros, embedded objects, or remote content, which we can’t accept. Save it again as a plain .docx, or paste the text instead.",
+    "That PDF contains scripts, attachments, or interactive content, which we can’t accept. Save or print it again as a plain PDF, or paste the text instead.",
+  ];
+
+  // The bot check, 403: the server's own sentence (backend/turnstile.py), shown only at 403.
+  var BOT_CHECK_SENTENCES = [
+    "We couldn’t confirm that you’re a person. Please reload the page and try again. If you use a privacy or ad blocker, please allow challenges.cloudflare.com for this site.",
   ];
   var INPUT_PATTERNS = [
     // Length limits, with the limit numbers the server fills in.
@@ -64,6 +72,7 @@ rate limit (429), or the AI service's own busy, paused or unavailable answer (50
     }
     if (status === 503) return inList(SERVICE_SENTENCES, text) || PAUSED_PATTERN.test(text);
     if (status === 429) return inList(RATE_SENTENCES, text);
+    if (status === 403) return inList(BOT_CHECK_SENTENCES, text);
     return false;
   }
 
