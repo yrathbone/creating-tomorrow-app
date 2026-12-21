@@ -34,15 +34,15 @@ test("the build section signs in first, then shows the options and the build but
   }
 });
 
-test("the draft is requested from the new endpoint with the in-memory token, and a resume is sent only when chosen", () => {
-  assert.match(buildPart, /fetch\("\/api\/career\/linkedin-build", \{\s*method: "POST",\s*headers: \{ Authorization: "Bearer " \+ buildToken \},\s*body,/);
+test("the draft is requested from the new endpoint with the session checked at that click, and a resume is sent only when chosen", () => {
+  assert.match(buildPart, /fetch\("\/api\/career\/linkedin-build", \{\s*method: "POST",\s*headers: \{ Authorization: "Bearer " \+ session\.token \},\s*body,/);
   assert.match(buildPart, /body\.append\("use_resume", useResume \? "true" : "false"\);/);
   assert.match(buildPart, /if \(useResume\) body\.append\("resume_file", file\);/);
   assert.ok(!/headers:\s*\{[^}]*Content-Type/.test(buildPart), "no JSON content type on the form upload");
 });
 
-test("the token and the draft are kept in memory only: nothing about the build is written to browser storage", () => {
-  assert.match(buildPart, /let buildToken = null;/);
+test("no token is kept on the page, and nothing about the build is written to browser storage", () => {
+  assert.ok(!/buildToken/.test(buildPart), "no page-level build token");
   assert.ok(!/localStorage|sessionStorage|document\.cookie/.test(buildPart), "no browser storage in the build tab");
   assert.ok(!/innerHTML|insertAdjacentHTML/.test(buildPart), "the draft is written as text, never as markup");
 });
