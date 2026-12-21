@@ -199,6 +199,7 @@ let currentDraft = null;
 // leaving mid-interview and coming back later (or from another device)
 // doesn't lose their place.
 async function checkForResumeDraft() {
+  cancelResumeVoiceInput();
   resumeDraftPrompt.hidden = true;
   resumeUploadState.hidden = true;
   resumeQuestionsState.hidden = true;
@@ -326,6 +327,8 @@ resumeUploadForm.addEventListener("submit", async (e) => {
 });
 
 function renderResumeQuestionsBatch(questions) {
+  // The cards are about to be replaced: stop listening and forget their speech controllers first.
+  disposeResumeVoiceInput();
   const container = document.getElementById("resume-questions-list");
   container.innerHTML = "";
 
@@ -362,6 +365,29 @@ function renderResumeQuestionsBatch(questions) {
   });
 }
 
+// Speak-your-answer controllers for the question cards on this page. cancelResumeVoiceInput() stops any listening and keeps
+// the cards usable. disposeResumeVoiceInput() also forgets the controllers of cards that are being removed.
+const resumeVoiceCards = window.VoiceAnswer
+  ? window.VoiceAnswer.createVoiceRegistry()
+  : { add: (controller) => controller, cancelAll: () => {}, disposeAll: () => {} };
+function cancelResumeVoiceInput() { resumeVoiceCards.cancelAll(); }
+function disposeResumeVoiceInput() { resumeVoiceCards.disposeAll(); }
+
+// Leaving the question step stops listening: manual entry hides the resume section, or the profile step is hidden.
+(function stopSpeechWhenLeavingStep() {
+  const watched = ["resume-entry-section", "step-profile"]
+    .map((id) => document.getElementById(id))
+    .filter(Boolean);
+  if (!watched.length || typeof MutationObserver !== "function") return;
+  const observer = new MutationObserver(() => {
+    if (watched.some((el) => el.hidden)) cancelResumeVoiceInput();
+  });
+  for (const el of watched) observer.observe(el, { attributes: true, attributeFilter: ["hidden"] });
+})();
+
+// Leaving the page stops listening as well.
+window.addEventListener("pagehide", () => cancelResumeVoiceInput());
+
 // Optional "Speak my answer" for a detail answer. Offered only when the browser has the on-device speech API.
 // The typed box stays the answer; the transcript is appended to it and is sent only by the existing Continue button.
 // See js/voiceAnswer.js for the rules and sources. No audio is recorded or stored.
@@ -396,26 +422,30 @@ function attachVoiceAnswer(card, textarea) {
     micBtn.textContent = listening ? "Stop" : "Speak my answer";
     cancelBtn.hidden = !listening;
   };
-  controller = VA.createVoiceInput({
+  controller = resumeVoiceCards.add(VA.createVoiceInput({
     SR,
     lang,
     onState: show,
     onFinal: (heard) => {
       textarea.value = VA.appendTranscript(textarea.value, heard);
     },
-  });
+  }));
 
   cancelBtn.addEventListener("click", () => controller.cancel());
 
   let awaitingPackApproval = false;
   micBtn.addEventListener("click", async () => {
     if (controller.isListening()) { controller.stop(); return; }
+    // Each click takes a start ticket. Cancel, submit, replacement or leaving the step makes it stale, so an availability
+    // answer that arrives late cannot start listening on a card the member has already left.
+    const ticket = controller.beginStart();
     if (awaitingPackApproval) {
       // Second click = the member's explicit approval of the language-pack download. Nothing downloads before this.
       awaitingPackApproval = false;
       micBtn.disabled = true;
       const ok = await VA.installPack(SR, lang);
       micBtn.disabled = false;
+      if (!controller.isCurrentStart(ticket)) return;
       micBtn.textContent = "Speak my answer";
       status.textContent = ok
         ? "Speech pack installed. Press Speak my answer to start."
@@ -423,6 +453,7 @@ function attachVoiceAnswer(card, textarea) {
       return;
     }
     const state = await VA.checkOnDevice(SR, lang);
+    if (!controller.isCurrentStart(ticket)) return; // cancelled, submitted, replaced or left while the check ran
     if (state === "available") {
       controller.start();
       return;
@@ -460,6 +491,8 @@ function collectResumeAnswers() {
 }
 
 async function submitResumeAnswers(forceFinish) {
+  // Sending answers ends any listening first. Text already heard is in the answer box; anything still pending is dropped.
+  cancelResumeVoiceInput();
   const questionsError = document.getElementById("resume-questions-error");
   questionsError.hidden = true;
 
@@ -502,6 +535,7 @@ async function submitResumeAnswers(forceFinish) {
       // Suggestions and the review screen are kept. A failed call (catch below) keeps the answers so the member can retry.
       resumeState.history = [];
       currentResumeQuestions = [];
+      disposeResumeVoiceInput();
       const answerBoxes = document.getElementById("resume-questions-list");
       if (answerBoxes) answerBoxes.replaceChildren();
       resumeState.discoveredFacts = data.discovered_facts || [];
@@ -833,6 +867,7 @@ document.getElementById("resume-save-btn").addEventListener("click", async () =>
     resumeState.history = [];
     resumeState.roundNumber = 1;
     // Clear the answer boxes and the pending questions: the typed or spoken answers are no longer needed once saved.
+    disposeResumeVoiceInput();
     currentResumeQuestions = [];
     const questionsList = document.getElementById("resume-questions-list");
     if (questionsList) questionsList.replaceChildren();

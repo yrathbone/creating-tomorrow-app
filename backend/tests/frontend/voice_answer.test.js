@@ -284,3 +284,183 @@ test("wiring: only the detail (free-text) answer gets the mic, and the page load
   const html = fs.readFileSync(path.join(ROOT, "frontend", "career", "login.html"), "utf8");
   assert.ok(html.indexOf("js/voiceAnswer.js") > 0 && html.indexOf("js/voiceAnswer.js") < html.indexOf("js/resumeReview.js"));
 });
+
+// ---- Restart, teardown and deferred start (PR #74 correction, #478). Mocked recognition only; no real microphone. ----
+
+// Mirrors the mic click in resumeReview.js: take a ticket, await the availability answer, start only if still current.
+async function clickMic(controller, availability) {
+  const ticket = controller.beginStart();
+  const state = await availability;
+  if (!controller.isCurrentStart(ticket)) return "stale";
+  return controller.start() ? "started" : "not-started:" + state;
+}
+
+test("late result, error and end from a cancelled session cannot touch a newer session after a rapid restart", () => {
+  const VA = load();
+  const SR = fakeSR();
+  const heard = [];
+  const states = [];
+  const c = VA.createVoiceInput({ SR, onFinal: (t) => heard.push(t), onState: (s, m) => states.push([s, m]) });
+  assert.strictEqual(c.start(), true);
+  const oldRec = SR.log.instances[0];
+  c.cancel();
+  assert.strictEqual(c.start(), true, "a restart right after cancel is allowed");
+  const newRec = SR.log.instances[1];
+
+  // The aborted recognizer keeps delivering callbacks after the restart.
+  oldRec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: "stale words" }], { isFinal: true })] });
+  oldRec.onerror({ error: "not-allowed" });
+  oldRec.onend();
+  assert.deepStrictEqual(heard, [], "no stale text reaches the new answer");
+  assert.strictEqual(c.isListening(), true, "the newer session is still listening");
+  assert.ok(!states.some(([s, m]) => s === "idle" && /blocked/.test(m || "")), "no error from the old session reaches the new one");
+  assert.strictEqual(states[states.length - 1][0], "listening");
+
+  // The newer session's own results still arrive.
+  newRec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: "fresh words" }], { isFinal: true })] });
+  assert.deepStrictEqual(heard, ["fresh words"]);
+});
+
+test("after cancel and an immediate restart, Stop and Cancel act on the new recognizer", () => {
+  const VA = load();
+  const SR = fakeSR();
+  const c = VA.createVoiceInput({ SR, onFinal() {} });
+  c.start();
+  c.cancel();
+  c.start();
+  c.stop();
+  assert.strictEqual(SR.log.stops, 1, "stop reaches the new recognizer");
+  assert.strictEqual(SR.log.aborts, 1, "only the first session was aborted so far");
+  c.cancel();
+  assert.strictEqual(SR.log.aborts, 2, "cancel reaches the new recognizer");
+  assert.strictEqual(c.isListening(), false);
+});
+
+test("dispose() aborts listening, drops late results and refuses to start again", () => {
+  const VA = load();
+  const SR = fakeSR();
+  const heard = [];
+  const c = VA.createVoiceInput({ SR, onFinal: (t) => heard.push(t) });
+  c.start();
+  const rec = SR.log.instances[0];
+  c.dispose();
+  assert.strictEqual(SR.log.aborts, 1);
+  rec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: "after removal" }], { isFinal: true })] });
+  assert.deepStrictEqual(heard, []);
+  assert.strictEqual(c.start(), false);
+  assert.strictEqual(SR.log.starts, 1, "no recognizer is created after dispose");
+  c.dispose();
+  assert.strictEqual(SR.log.aborts, 1, "repeated teardown is harmless");
+});
+
+test("a deferred availability check cannot start listening after cancel (submit) or dispose (card removed)", async () => {
+  const VA = load();
+  const SR = fakeSR();
+  const c = VA.createVoiceInput({ SR, onState() {} });
+  let answer;
+  const pending = new Promise((resolve) => { answer = resolve; });
+  const click = clickMic(c, pending);
+  c.cancel(); // the member sends answers while the check is still pending
+  answer("available");
+  assert.strictEqual(await click, "stale");
+  assert.strictEqual(SR.log.starts, 0, "nothing starts after the cancel");
+
+  let answer2;
+  const pending2 = new Promise((resolve) => { answer2 = resolve; });
+  const click2 = clickMic(c, pending2);
+  c.dispose(); // the card is replaced while the check is pending
+  answer2("available");
+  assert.strictEqual(await click2, "stale");
+  assert.strictEqual(SR.log.starts, 0, "nothing starts on a removed card");
+});
+
+test("a deferred availability check that is not interrupted still starts (positive control)", async () => {
+  const VA = load();
+  const SR = fakeSR();
+  const c = VA.createVoiceInput({ SR, onState() {} });
+  assert.strictEqual(await clickMic(c, Promise.resolve("available")), "started");
+  assert.strictEqual(SR.log.starts, 1);
+  assert.strictEqual(c.isListening(), true);
+});
+
+test("a cancelled card can be used again by a fresh click; a denied start leaves typing available", async () => {
+  const VA = load();
+  const SR = fakeSR();
+  const states = [];
+  const c = VA.createVoiceInput({ SR, onState: (s, m) => states.push([s, m]) });
+  c.start();
+  c.cancel();
+  assert.strictEqual(await clickMic(c, Promise.resolve("available")), "started", "a new click after cancel works");
+  SR.log.instances[1].onerror({ error: "not-allowed" });
+  assert.strictEqual(c.isListening(), false);
+  assert.match(states[states.length - 1][1], /You can type your answer instead/);
+  assert.strictEqual(await clickMic(c, Promise.resolve("available")), "started", "the member may try again with a new click");
+});
+
+test("the registry: cancelAll() stops every card and keeps it usable; disposeAll() also forgets the cards", () => {
+  const VA = load();
+  const SR = fakeSR();
+  const reg = VA.createVoiceRegistry();
+  const a = reg.add(VA.createVoiceInput({ SR, onFinal() {} }));
+  const b = reg.add(VA.createVoiceInput({ SR, onFinal() {} }));
+  assert.strictEqual(a.start(), true);
+  assert.strictEqual(b.start(), true);
+  reg.cancelAll();
+  assert.strictEqual(a.isListening(), false);
+  assert.strictEqual(b.isListening(), false);
+  assert.strictEqual(SR.log.aborts, 2);
+  assert.strictEqual(a.start(), true, "still usable after cancelAll");
+  reg.disposeAll();
+  assert.strictEqual(a.isListening(), false);
+  assert.strictEqual(SR.log.aborts, 3);
+  assert.strictEqual(a.start(), false, "disposed cards never start again");
+  assert.strictEqual(b.start(), false);
+  reg.cancelAll();
+  assert.strictEqual(SR.log.aborts, 3, "nothing is left to cancel");
+});
+
+// ---- Wiring in resumeReview.js (source-level: the DOM is not loaded here; see the synthetic browser check for behavior). ----
+
+test("resume question cards: sending answers cancels listening first; replaced and cleared cards are disposed before the DOM changes", () => {
+  const rr = fs.readFileSync(path.join(ROOT, "frontend", "career", "js", "resumeReview.js"), "utf8");
+  const between = (from, to) => {
+    const a = rr.indexOf(from);
+    const b = rr.indexOf(to, a);
+    assert.ok(a > 0 && b > a, "found: " + from);
+    return rr.slice(a, b);
+  };
+  const batch = between("function renderResumeQuestionsBatch(", 'const container = document.getElementById("resume-questions-list");');
+  assert.match(batch, /disposeResumeVoiceInput\(\);/, "replacing the cards disposes their controllers");
+  const submit = between("async function submitResumeAnswers(", "const answered = collectResumeAnswers();");
+  assert.match(submit, /cancelResumeVoiceInput\(\);/, "submit cancels listening before answers are read");
+  const confirm = between('if (data.stage === "confirm")', "} else {");
+  assert.ok(confirm.indexOf("disposeResumeVoiceInput();") > 0 && confirm.indexOf("disposeResumeVoiceInput();") < confirm.indexOf("replaceChildren()"), "disposed before the answer boxes are removed");
+  const save = between('document.getElementById("resume-save-btn").addEventListener', "saveBtn.disabled = false;");
+  assert.ok(save.indexOf("disposeResumeVoiceInput();") > 0 && save.indexOf("disposeResumeVoiceInput();") < save.indexOf("currentResumeQuestions = [];"), "disposed after a successful save");
+  assert.match(between("async function checkForResumeDraft(", "resumeDraftPrompt.hidden = true;"), /cancelResumeVoiceInput\(\);/, "leaving the upload step cancels listening");
+});
+
+test("resume question cards: the mic takes a ticket before the availability await and starts only if the ticket is still current", () => {
+  const rr = fs.readFileSync(path.join(ROOT, "frontend", "career", "js", "resumeReview.js"), "utf8");
+  const a = rr.indexOf('micBtn.addEventListener("click", async () => {');
+  const b = rr.indexOf("function collectResumeAnswers(", a);
+  assert.ok(a > 0 && b > a, "mic handler found");
+  const mic = rr.slice(a, b);
+  const beginAt = mic.indexOf("const ticket = controller.beginStart();");
+  const checkAt = mic.indexOf("const state = await VA.checkOnDevice(SR, lang);");
+  // The guard appears twice (after the pack install, and after the availability check); the check-path guard is the one with the comment.
+  const gateAt = mic.indexOf("if (!controller.isCurrentStart(ticket)) return; // cancelled");
+  const startAt = mic.indexOf("controller.start();");
+  assert.ok(gateAt > 0, "availability-path guard found");
+  assert.ok(beginAt > 0 && beginAt < checkAt, "ticket taken before the availability check");
+  assert.ok(checkAt < gateAt && gateAt < startAt, "checked after the await and before start()");
+  assert.match(rr, /controller = resumeVoiceCards\.add\(VA\.createVoiceInput\(/, "each card's controller is registered");
+});
+
+test("leaving the question step stops listening: hidden resume section or profile step, and page exit", () => {
+  const rr = fs.readFileSync(path.join(ROOT, "frontend", "career", "js", "resumeReview.js"), "utf8");
+  assert.match(rr, /"resume-entry-section", "step-profile"/, "the two elements that mark leaving the step");
+  assert.match(rr, /new MutationObserver\(/);
+  assert.match(rr, /attributeFilter: \["hidden"\]/);
+  assert.match(rr, /window\.addEventListener\("pagehide", \(\) => cancelResumeVoiceInput\(\)\);/);
+});

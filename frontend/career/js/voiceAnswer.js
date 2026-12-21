@@ -78,24 +78,31 @@
 
   // Creates a controller bound to one textarea. Nothing is started here: start() must be called from a click.
   // deps.SR is the recognition constructor; deps.onState(state, message) updates the button; deps.onFinal(text) appends text.
+  // Each start() opens a session, and every callback belongs to the session that created it. Once that session has
+  // ended or been cancelled, its callbacks do nothing, so they cannot write text or change the state of a newer session.
   function createVoiceInput(deps) {
     var SR = deps && deps.SR;
     var lang = (deps && deps.lang) || DEFAULT_LANG;
     var onState = (deps && deps.onState) || function () {};
     var onFinal = (deps && deps.onFinal) || function () {};
-    var rec = null;
-    var cancelled = false;
-    var listening = false;
+    var session = null; // the live session, or null when not listening
+    var ticket = 0;     // bumped by cancel() and dispose(); a pending start may run only while its ticket is current
+    var disposed = false;
 
-    function fail(message) {
-      listening = false;
-      rec = null;
+    function endSession(s) {
+      s.live = false;
+      if (session === s) session = null;
+    }
+
+    function fail(s, message) {
+      if (!s.live) return;
+      endSession(s);
       onState("idle", message || "");
     }
 
     // start() returns true only if recognition actually started with processLocally === true.
     function start() {
-      if (listening) return false;
+      if (disposed || session) return false;
       if (!SR) { onState("idle", "Speech input is not available in this browser. You can type your answer instead."); return false; }
       var candidate;
       try {
@@ -105,18 +112,18 @@
         candidate.interimResults = true;
         candidate.processLocally = true;
       } catch (e) {
-        fail("Speech input could not start. You can type your answer instead.");
+        onState("idle", "Speech input could not start. You can type your answer instead.");
         return false;
       }
       if (candidate.processLocally !== true) {
         // The browser did not keep the on-device setting: refuse rather than run remote recognition.
-        fail("Speech input is not confirmed to run on this device, so it is off. You can type your answer instead.");
+        onState("idle", "Speech input is not confirmed to run on this device, so it is off. You can type your answer instead.");
         return false;
       }
-      rec = candidate;
-      cancelled = false;
-      rec.onresult = function (event) {
-        if (cancelled) return;
+      var s = { live: true, rec: candidate };
+      session = s;
+      candidate.onresult = function (event) {
+        if (!s.live) return;
         var interim = "";
         for (var i = event.resultIndex; i < event.results.length; i++) {
           var result = event.results[i];
@@ -128,41 +135,77 @@
         }
         if (interim) onState("listening", "Hearing: " + interim);
       };
-      rec.onerror = function (event) {
-        if (cancelled) return;
-        fail(errorMessage(event && event.error));
+      candidate.onerror = function (event) {
+        fail(s, errorMessage(event && event.error));
       };
-      rec.onend = function () {
-        listening = false;
-        rec = null;
-        if (!cancelled) onState("idle", "");
+      candidate.onend = function () {
+        if (!s.live) return;
+        endSession(s);
+        onState("idle", "");
       };
       try {
-        rec.start();
+        candidate.start();
       } catch (e) {
-        fail("Speech input could not start. You can type your answer instead.");
+        fail(s, "Speech input could not start. You can type your answer instead.");
         return false;
       }
-      listening = true;
+      if (!s.live) return false; // the browser ended the session during start()
       onState("listening", "Listening on this device. Press Stop when you are done.");
       return true;
     }
 
-    // stop(): keep what was heard so far (final results already appended).
+    // stop(): keep what was heard so far. Final results that arrive before the end event are still appended.
     function stop() {
-      if (rec) { try { rec.stop(); } catch (e) { /* already ended */ } }
+      if (session) { try { session.rec.stop(); } catch (e) { /* already ended */ } }
     }
 
-    // cancel(): discard anything not yet appended.
+    // cancel(): ends the current session at once and discards anything not yet appended. A pending start that was
+    // taken before this call can no longer begin listening. The controller stays usable for a new click.
     function cancel() {
-      cancelled = true;
-      if (rec) { try { rec.abort(); } catch (e) { /* already ended */ } }
-      listening = false;
-      rec = null;
+      ticket += 1;
+      var s = session;
+      if (!s) return;
+      endSession(s);
+      try { s.rec.abort(); } catch (e) { /* already ended */ }
       onState("idle", "Listening was cancelled.");
     }
 
-    return { start: start, stop: stop, cancel: cancel, isListening: function () { return listening; } };
+    // dispose(): cancel for good, for a card that has been removed from the page. start() refuses from then on.
+    function dispose() {
+      disposed = true;
+      cancel();
+    }
+
+    // A click that must check availability first takes a ticket, and may start only while that ticket is still current.
+    function beginStart() {
+      ticket += 1;
+      return ticket;
+    }
+
+    function isCurrentStart(t) {
+      return !disposed && t === ticket;
+    }
+
+    return {
+      start: start,
+      stop: stop,
+      cancel: cancel,
+      dispose: dispose,
+      beginStart: beginStart,
+      isCurrentStart: isCurrentStart,
+      isListening: function () { return session !== null; },
+    };
+  }
+
+  // The speech controllers of the cards on one page. cancelAll() stops listening and keeps the cards usable.
+  // disposeAll() also forgets them, for cards that are being removed from the page.
+  function createVoiceRegistry() {
+    var controllers = [];
+    return {
+      add: function (controller) { controllers.push(controller); return controller; },
+      cancelAll: function () { controllers.slice().forEach(function (c) { c.cancel(); }); },
+      disposeAll: function () { controllers.splice(0).forEach(function (c) { c.dispose(); }); },
+    };
   }
 
   // Adds text to the end of the answer box. Typed text already there is kept. Does not save anything.
@@ -179,6 +222,7 @@
     checkOnDevice: checkOnDevice,
     installPack: installPack,
     createVoiceInput: createVoiceInput,
+    createVoiceRegistry: createVoiceRegistry,
     appendTranscript: appendTranscript,
     errorMessage: errorMessage,
   };
