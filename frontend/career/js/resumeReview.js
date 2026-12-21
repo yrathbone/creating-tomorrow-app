@@ -306,6 +306,11 @@ function resetResumeFlow() {
 async function checkForResumeDraft() {
   cancelResumeVoiceInput();
   abandonResumeRequests();
+  // This read's generation. A later read, a restart, or a new upload moves resumeFlowId on, so a reply that returns after
+  // any of them describes an older state of the interview. Such a reply must not change the page, replace the draft,
+  // drop the answers this page holds, or bring back the upload step, on success or on error.
+  const readFlowId = resumeFlowId;
+  const stillCurrent = () => readFlowId === resumeFlowId;
   resumeDraftPrompt.hidden = true;
   resumeUploadState.hidden = true;
   resumeQuestionsState.hidden = true;
@@ -313,8 +318,11 @@ async function checkForResumeDraft() {
 
   try {
     const res = await authedFetch("/api/career/resume-draft");
+    if (!stillCurrent()) return;
     if (!res.ok) throw new Error();
-    currentDraft = await res.json();
+    const draft = await res.json();
+    if (!stillCurrent()) return;
+    currentDraft = draft;
 
     if (currentDraft) {
       document.getElementById("draft-updated-at").textContent = currentDraft.updated_at
@@ -327,6 +335,7 @@ async function checkForResumeDraft() {
       resumeUploadState.hidden = false;
     }
   } catch (err) {
+    if (!stillCurrent()) return;
     // If the check itself fails, don't block the candidate - just fall
     // back to a fresh upload.
     resumeUploadState.hidden = false;

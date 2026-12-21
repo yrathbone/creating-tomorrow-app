@@ -551,3 +551,160 @@ test("the server holds no draft any more (deleted in another tab): earlier answe
   assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, true);
   assert.strictEqual(page.discoverCalls().length, 1, "nothing was sent again");
 });
+
+// Overlapping draft reads (#485, Codex P2 on PR #74). checkForResumeDraft() can be in flight twice, and the replies can come
+// back in either order. Only the newest read may change the page. An older success or error must not replace the saved
+// draft, drop the answers this page holds, or bring the upload step back.
+
+// Each draft read takes the next step in turn: a promise the test resolves later, or a ready response.
+function draftReadSteps(page, ...steps) {
+  let next = 0;
+  page.on("GET /api/career/resume-draft", () => steps[Math.min(next++, steps.length - 1)]);
+}
+
+// Round 2 on the page, with the round 1 answers held and round 2's questions waiting.
+async function holdRoundTwo(page) {
+  await uploadResume(page, [Q1, Q2]);
+  answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4] }));
+  await page.click("resume-questions-submit-btn");
+}
+
+const ROUND_TWO = () => draftPayload({ round_number: 2, pending_questions: [Q3, Q4] });
+
+test("overlapping reads: an older read that returns after a newer round advanced cannot drop that round's answers", async () => {
+  const page = openPage();
+  await holdRoundTwo(page);
+  const older = deferred();
+  draftReadSteps(page, older.promise, json(200, ROUND_TWO()));
+
+  const olderRead = page.run("checkForResumeDraft()");
+  await page.run("checkForResumeDraft()");  // the newer read applies at once
+  await page.click("resume-draft-continue-btn");
+  answer(page, { q3: "yes", q4: "Weekly visit counts" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q5] }));
+  await page.click("resume-questions-submit-btn");
+  assert.strictEqual(page.snapshot("resumeState.roundNumber"), 3, "the newer read let the member advance to round 3");
+
+  older.resolve(json(200, ROUND_TWO()));  // the older read finally returns, describing round 2
+  await olderRead;
+  assert.deepStrictEqual(idsOf(page.snapshot("resumeState.history")), ["q1", "q2", "q3", "q4"], "all four answers survive the stale reply");
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, true, "no prompt is laid over the round 3 questions");
+  assert.strictEqual(page.getEl("resume-questions-state").hidden, false, "the member stays on round 3");
+  assert.deepStrictEqual(idsOf(page.snapshot("currentResumeQuestions")), ["q5"]);
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, true, "the upload step does not come back");
+});
+
+test("overlapping reads: an older success that arrives first is not applied, and the newest reply then is", async () => {
+  const page = openPage();
+  await holdRoundTwo(page);
+  const older = deferred();
+  const newer = deferred();
+  draftReadSteps(page, older.promise, newer.promise);
+
+  const olderRead = page.run("checkForResumeDraft()");
+  const newerRead = page.run("checkForResumeDraft()");
+  older.resolve(json(200, draftPayload({ round_number: 1, pending_questions: [Q1, Q2] })));  // an earlier state of the interview
+  await olderRead;
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, true, "the older reply shows no prompt");
+  assert.strictEqual(page.snapshot("currentDraft"), null, "the older reply does not replace the current draft");
+  assert.deepStrictEqual(idsOf(page.snapshot("resumeState.history")), ["q1", "q2"], "the held answers are kept");
+
+  newer.resolve(json(200, ROUND_TWO()));
+  await newerRead;
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, false, "the newest reply applies");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, false, "Continue is offered: the held answers match round 2");
+  assert.deepStrictEqual(idsOf(page.snapshot("resumeState.history")), ["q1", "q2"]);
+});
+
+test("overlapping reads: an older read that fails after a newer one applied does not bring back the upload step", async () => {
+  const page = openPage();
+  await holdRoundTwo(page);
+  const older = deferred();
+  draftReadSteps(page, older.promise, json(200, ROUND_TWO()));
+
+  const olderRead = page.run("checkForResumeDraft()");
+  await page.run("checkForResumeDraft()");
+  older.resolve(json(500, { detail: "Unavailable" }));
+  await olderRead;
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, true, "the upload step stays hidden");
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, false, "the newest read's prompt stands");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, false, "Continue is still offered");
+  assert.deepStrictEqual(idsOf(page.snapshot("resumeState.history")), ["q1", "q2"], "the held answers are kept");
+});
+
+test("overlapping reads: an older read that finds no draft cannot erase the answers the page holds", async () => {
+  const page = openPage();
+  await holdRoundTwo(page);
+  const older = deferred();
+  draftReadSteps(page, older.promise, json(200, ROUND_TWO()));
+
+  const olderRead = page.run("checkForResumeDraft()");
+  await page.run("checkForResumeDraft()");
+  older.resolve(json(200, null));
+  await olderRead;
+  assert.deepStrictEqual(idsOf(page.snapshot("resumeState.history")), ["q1", "q2"], "the held answers are kept");
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, true, "the upload step stays hidden");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, false, "Continue still matches the held round");
+});
+
+test("ordinary retry: a failed draft read is retried, and the retry applies with the answers still held", async () => {
+  const page = openPage();
+  await holdRoundTwo(page);
+  draftReadSteps(page, json(500, { detail: "Unavailable" }), json(200, ROUND_TWO()));
+
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, false, "a failed read falls back to the upload step, as before");
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.calls.filter((c) => c.method === "GET").length, 2, "the member retried the read once");
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, true, "the retry's reply takes over");
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, false);
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, false);
+  assert.deepStrictEqual(idsOf(page.snapshot("resumeState.history")), ["q1", "q2"], "the held answers were not lost to the failed read");
+});
+
+test("explicit restart: a read still in flight when Start over completes cannot bring the deleted draft back", async () => {
+  const page = openPage();
+  const saved = draftPayload({ round_number: 1, pending_questions: [Q1, Q2] });
+  page.on("GET /api/career/resume-draft", () => json(200, saved));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, false, "the saved draft is offered");
+
+  const deleteGate = deferred();
+  page.on("DELETE /api/career/resume-draft", () => deleteGate.promise);
+  const restart = page.click("resume-draft-discard-btn");
+  // While Start over is still waiting on the server, the member opens the resume area again. That read starts first.
+  const reread = deferred();
+  draftReadSteps(page, reread.promise);
+  const rereadPending = page.run("checkForResumeDraft()");
+  deleteGate.resolve(json(200, { discarded: true }));
+  await restart;
+  reread.resolve(json(200, saved));  // the server had not deleted the draft yet when this read was made
+  await rereadPending;
+
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, true, "the deleted draft is not offered again");
+  assert.strictEqual(page.snapshot("currentDraft"), null, "the deleted draft is not kept as the current draft");
+  await page.click("resume-draft-continue-btn");  // hidden in the UI; if reached, it has no draft to load
+  assert.strictEqual(page.getEl("resume-questions-state").hidden, true, "Continue cannot reload the deleted draft");
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, false, "the member is at the upload step");
+  assert.strictEqual(page.calls.filter((c) => c.method === "DELETE").length, 1, "one explicit delete");
+});
+
+test("account change: a read left over from the previous account cannot touch the next account's page", async () => {
+  // Sign-out and session loss reload the page, so the next account always starts on a new page with no interview in memory.
+  const previous = openPage({ account: "member-a" });
+  const gate = deferred();
+  draftReadSteps(previous, gate.promise);
+  const previousRead = previous.run("checkForResumeDraft()");
+
+  const next = openPage({ account: "member-b" });
+  next.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3] })));
+  await next.run("checkForResumeDraft()");
+
+  gate.resolve(json(200, draftPayload({ round_number: 1, pending_questions: [Q1, Q2] })));  // account A's own draft, returning late
+  await previousRead;
+  assert.strictEqual(next.snapshot("resumeState.history").length, 0, "account B holds no answers from account A");
+  assert.strictEqual(next.snapshot("currentDraft").round_number, 2, "account B keeps only its own saved draft");
+  assert.strictEqual(next.getEl("resume-draft-restart-note").hidden, false, "account B is restart-only, as before");
+  assert.strictEqual(next.getEl("resume-draft-continue-btn").hidden, true);
+});
