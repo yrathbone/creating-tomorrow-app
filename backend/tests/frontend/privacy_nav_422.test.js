@@ -13,7 +13,7 @@ const PAGES = [
   "index.html", "tool.html", "elevate.html", "scratch.html", "improve.html", "prepare.html", "spotlight.html", "learn.html",
   "videos.html", "article.html", "about.html", "contact.html", "privacy.html", "terms.html", "accessibility.html", "not-found.html",
 ];
-const MARK = '<a class="privacy-mark" href="#privacy-note">* Privacy: see the note at the bottom of this page</a>';
+const MARK = '<a class="privacy-mark" href="#privacy-note">Privacy Note</a>';
 const NOTE = '<p class="h5-footer-privacy-link" id="privacy-note"><a href="privacy.html">Privacy</a></p>';
 
 test("the 16 public pages each carry the shared privacy mark exactly once", () => {
@@ -21,7 +21,7 @@ test("the 16 public pages each carry the shared privacy mark exactly once", () =
     const html = read(page);
     const marks = html.split('class="privacy-mark').length - 1;
     assert.strictEqual(marks, 1, `${page} has ${marks} privacy marks`);
-    assert.match(html, /<a class="privacy-mark[^"]*" href="#privacy-note">\* Privacy: see the note at the bottom of this page<\/a>/, `${page} uses the shared wording and target`);
+    assert.match(html, /<a class="privacy-mark[^"]*" href="#privacy-note">Privacy Note<\/a>/, `${page} uses the shared wording and target`);
   }
 });
 

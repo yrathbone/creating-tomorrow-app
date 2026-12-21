@@ -140,7 +140,7 @@ test("the Videos privacy link uses the same wording and note target as the other
   const videos = read("videos.html");
   const link = videos.match(/<a class="privacy-mark privacy-under-hero" href="#privacy-note">([^<]*)<\/a>/);
   assert.ok(link, "Videos privacy link present");
-  assert.strictEqual(link[1], "* Privacy: see the note at the bottom of this page");
+  assert.strictEqual(link[1], "Privacy Note");
   const about = read("about.html").match(/<a class="privacy-mark" href="#privacy-note">([^<]*)<\/a>/);
   assert.strictEqual(about[1], link[1], "same wording as About");
   assert.ok(/id="privacy-note"/.test(videos), "the note target exists on Videos");

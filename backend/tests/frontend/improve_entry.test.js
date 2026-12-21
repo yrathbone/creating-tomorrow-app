@@ -24,6 +24,6 @@ test("Home and Career Tools link the Improve Your Resume card to the entry page;
   assert.match(read("index.html"), /<a class="h7-tool" href="improve\.html"/);
   const tool = read("tool.html");
   assert.match(tool, /<a class="mode-btn hv-tool hv-t-butter" href="improve\.html">/);
-  assert.match(tool, /<h1>Career Tools<\/h1>\s*<a class="privacy-mark" href="#privacy-note">\* Privacy: see the note at the bottom of this page<\/a>/, "the shared mark sits under the title");
+  assert.match(tool, /<h1>Career Tools<\/h1>\s*<a class="privacy-mark" href="#privacy-note">\Privacy Note<\/a>/, "the shared mark sits under the title");
   assert.match(tool, /<p class="h5-footer-privacy-link" id="privacy-note">/);
 });

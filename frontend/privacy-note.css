@@ -3,9 +3,15 @@
   display: inline-block;
   margin-top: 0.25rem;
   font-size: 0.8rem;
-  color: inherit;
+  color: #b3261e; /* --error red: about 6.5:1 on white (WCAG AA for small text) */
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.privacy-mark:focus-visible {
+  outline: 3px solid #b3261e;
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 .site-privacy-note {
