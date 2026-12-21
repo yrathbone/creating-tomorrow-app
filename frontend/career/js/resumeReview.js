@@ -194,12 +194,60 @@ const resumeDraftPrompt = document.getElementById("resume-draft-prompt");
 
 let currentDraft = null;
 
+// Bumps whenever a request is abandoned: the interview is reset, or the saved draft is read again. A late reply from an
+// older request then cannot change the page. The in-flight flag stops a repeated click or key press from sending a round twice.
+let resumeFlowId = 0;
+let resumeSubmitInFlight = false;
+
+// Round 2 and later build on the answers from earlier rounds. The server keeps none of them (only structured results are
+// saved), so a reload loses them. This page can supply them only while it still holds the same round, from this session.
+function pageHoldsEvidenceFor(draft) {
+  const idsOf = (list) => (list || []).map((q) => q.id).join("|");
+  return resumeState.history.length > 0
+    && resumeState.roundNumber === (draft.round_number || 1)
+    && idsOf(currentResumeQuestions) === idsOf(draft.pending_questions);
+}
+
+// True when questions are waiting that need earlier answers this page no longer has. Round one and the review step need
+// no earlier answers, so they are never blocked.
+function draftNeedsRestart(draft) {
+  const pending = (draft && draft.pending_questions) || [];
+  if (!pending.length || (draft.round_number || 1) <= 1) return false;
+  return !pageHoldsEvidenceFor(draft);
+}
+
+// Continue is offered only when the interview can carry on safely. Otherwise the restart note shows, and Start over,
+// chosen by the member, is the only way forward. Nothing is deleted or sent again automatically.
+function showDraftPrompt(draft) {
+  const restart = draftNeedsRestart(draft);
+  document.getElementById("resume-draft-restart-note").hidden = !restart;
+  document.getElementById("resume-draft-continue-btn").hidden = restart;
+  resumeDraftPrompt.hidden = false;
+}
+
+// Stops a round that is still in flight from being applied when it returns, and clears its loading state.
+function abandonResumeRequests() {
+  resumeFlowId += 1;
+  resumeSubmitInFlight = false;
+  stopProcessingState(resumeLoadingState);
+  resumeLoadingState.hidden = true;
+}
+
+// Starts the interview again from nothing on this page.
+function resetResumeFlow() {
+  abandonResumeRequests();
+  resumeState.history = [];
+  resumeState.roundNumber = 1;
+  currentResumeQuestions = [];
+}
+
 // Persisted server-side (ResumeIngestionDraft), not just this tab's memory
 // - checked every time the candidate opens the resume-upload area, so
 // leaving mid-interview and coming back later (or from another device)
 // doesn't lose their place.
 async function checkForResumeDraft() {
   cancelResumeVoiceInput();
+  abandonResumeRequests();
   resumeDraftPrompt.hidden = true;
   resumeUploadState.hidden = true;
   resumeQuestionsState.hidden = true;
@@ -214,7 +262,7 @@ async function checkForResumeDraft() {
       document.getElementById("draft-updated-at").textContent = currentDraft.updated_at
         ? new Date(currentDraft.updated_at).toLocaleString()
         : "earlier";
-      resumeDraftPrompt.hidden = false;
+      showDraftPrompt(currentDraft);
     } else {
       resumeUploadState.hidden = false;
     }
@@ -226,11 +274,17 @@ async function checkForResumeDraft() {
 }
 
 function loadDraftIntoState(draft) {
+  if (draftNeedsRestart(draft)) {
+    showDraftPrompt(draft);
+    return;
+  }
+  // Read before roundNumber changes below: answers this page already holds for the same round are kept.
+  const keepHeldAnswers = pageHoldsEvidenceFor(draft);
   resumeState.roles = draft.roles || [];
   resumeState.education = draft.education || [];
   resumeState.certifications = draft.certifications || [];
   resumeState.categories = draft.categories || [];
-  resumeState.history = draft.history || [];
+  resumeState.history = keepHeldAnswers ? resumeState.history : (draft.history || []);
   resumeState.discoveredFacts = draft.discovered_facts || [];
   resumeState.skills = [];  // not kept in the saved draft; re-import to see skills again
   resumeState.roundNumber = draft.round_number || 1;
@@ -254,6 +308,7 @@ document.getElementById("resume-draft-continue-btn").addEventListener("click", (
 document.getElementById("resume-draft-discard-btn").addEventListener("click", async () => {
   await authedFetch("/api/career/resume-draft", { method: "DELETE" });
   currentDraft = null;
+  resetResumeFlow();
   resumeDraftPrompt.hidden = true;
   resumeUploadState.hidden = false;
 });
@@ -274,6 +329,8 @@ resumeUploadForm.addEventListener("submit", async (e) => {
     return;
   }
 
+  // A new upload starts a new interview: any round still in flight from the old one is abandoned.
+  resetResumeFlow();
   const formData = new FormData();
   formData.append("resume_file", uploadFile);
 
@@ -491,13 +548,19 @@ function collectResumeAnswers() {
 }
 
 async function submitResumeAnswers(forceFinish) {
+  // A round already being analyzed is not sent again: a repeated click or key press does nothing.
+  if (resumeSubmitInFlight) return;
   // Sending answers ends any listening first. Text already heard is in the answer box; anything still pending is dropped.
   cancelResumeVoiceInput();
   const questionsError = document.getElementById("resume-questions-error");
   questionsError.hidden = true;
 
+  // The outgoing history is a copy. The page's own history changes only after the AI answers, so a failed call leaves it
+  // as it was and the retry sends each answer once.
   const answered = collectResumeAnswers();
-  resumeState.history.push(...answered);
+  const outgoingHistory = [...resumeState.history, ...answered];
+  const flowId = resumeFlowId;
+  resumeSubmitInFlight = true;
 
   resumeQuestionsState.hidden = true;
   resumeLoadingState.hidden = false;
@@ -515,7 +578,7 @@ async function submitResumeAnswers(forceFinish) {
       body: JSON.stringify({
         resume_data: { roles: resumeState.roles },
         categories: resumeState.categories,
-        history: resumeState.history,
+        history: outgoingHistory,
         force_finish: effectiveForceFinish,
         round_number: resumeState.roundNumber,
       }),
@@ -525,6 +588,7 @@ async function submitResumeAnswers(forceFinish) {
       throw new Error(formatErrorDetail(err.detail, `Request failed (${res.status})`));
     }
     const data = await res.json();
+    if (flowId !== resumeFlowId) return; // the interview was reset or the draft was read again while this round ran
 
     stopProcessingState(resumeLoadingState);
     resumeLoadingState.hidden = true;
@@ -542,16 +606,20 @@ async function submitResumeAnswers(forceFinish) {
       renderResumeReview();
       resumeReviewState.hidden = false;
     } else {
+      resumeState.history = outgoingHistory;  // committed only now that the AI has answered
       currentResumeQuestions = data.questions || [];
       resumeState.roundNumber += 1;
       renderResumeQuestionsBatch(currentResumeQuestions);
       resumeQuestionsState.hidden = false;
     }
   } catch (err) {
+    if (flowId !== resumeFlowId) return; // an abandoned round reports nothing onto the page
     stopProcessingState(resumeLoadingState);
     resumeLoadingState.hidden = true;
     resumeQuestionsState.hidden = false;
     showResumeError(questionsError, err.message || "Something went wrong. Please try again.");
+  } finally {
+    if (flowId === resumeFlowId) resumeSubmitInFlight = false;
   }
 }
 

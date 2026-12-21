@@ -10,7 +10,7 @@
 
 ## 1. Summary
 
-- A typed or spoken answer lives in the browser page while the interview is in progress. Answers from earlier rounds stay on the page so the next question can use them.
+- A typed or spoken answer lives in the browser page while the interview is in progress. Answers from earlier rounds stay on the page so the next question can use them. After a page reload they are gone, because the server keeps no raw answers; a saved round two or later then offers Start over rather than Continue.
 - When the analysis produces suggested skills and experience for review (the review step), the raw answers are removed from the page. The server also stops keeping raw answer history at that point.
 - Each "Send answers and continue" sends the answers so far to our server, which sends them to the AI provider (Anthropic) for analysis.
 - The structured results kept for review are the pending questions and suggested facts. They are removed when the member saves, discards, or they expire.
@@ -23,14 +23,14 @@
 | Step | Where | What is held | Persists? |
 |---|---|---|---|
 | Speak or type an answer | `voiceAnswer.js` (`appendTranscript`), `resumeReview.js` textarea | The text, in the page | No: lost on page reload or navigation |
-| Send answers and continue | `resumeReview.js` `submitResumeAnswers` (about line 467): `resumeState.history.push(...answered)`; POST `/api/career/resume-discover` with `history` (about line 485) | All answers so far, in page memory, then in the request body | Request body: no |
+| Send answers and continue | `resumeReview.js` `submitResumeAnswers`: builds `outgoingHistory` as a copy of the page's answers plus this round's answers; POST `/api/career/resume-discover` with `history: outgoingHistory`. The page's own history changes only after the AI answers, so a failed call leaves it unchanged and a retry sends each answer once. A round already in flight is not sent again, and a reply that arrives after Start over or a re-read of the draft is ignored | All answers so far, in page memory, then in the request body | Request body: no |
 | Server receives request | `routes.py` `resume_discover` (about line 691): checks the draft is live (409 if not) before any AI call | The request | No (logs: see section 3) |
 | AI analysis | `elevate.py` `discover` (line 388) builds the prompt including `history_text`; `_call_with_retry` (line 331) calls the Anthropic Messages API with model `CT_MODEL` (default `claude-sonnet-5`, `render.yaml`) | The prompt, including the answers | At the provider: see section 4 |
 | Server stores an intermediate round | `routes.py` `resume_discover` after the AI call: `draft.history = []`; stores `pending_questions`, `round_number`, `categories` | Questions still to ask | Yes, in the draft row, until save, discard or expiry |
 | Review step (analysis returned suggestions, stage confirm) | Server: stores `discovered_facts` (suggestions) and `history = []`. Page: `resumeReview.js` confirm branch sets `resumeState.history = []`, `currentResumeQuestions = []`, and removes the answer boxes. Suggestions are kept | Suggestions only | Yes, suggestions only, in the draft row and the page |
 | Member reviews suggestions | `resumeReview.js` review card (`renderResumeReview`) | The suggested facts | In page memory and the draft |
 | Member presses Save | `resumeReview.js` `resume-save-btn` handler; POST `/api/career/resume-save` | Roles and facts the member approved | Profile rows written; draft deleted; page state cleared |
-| Resume the draft later | GET `/api/career/resume-draft` returns the draft; `resumeReview.js` (about line 232) restores `history`, which is empty after analysis | Structured results | Same as the draft |
+| Resume the draft later | GET `/api/career/resume-draft` returns the draft. `resumeReview.js` `showDraftPrompt` offers Continue only when the page can carry the interview on. When questions are waiting after round one and the page no longer holds the earlier answers (for example, after a reload), the prompt shows a restart note and no Continue. Only the member's Start over (DELETE) ends that draft; nothing is deleted or sent automatically. Round one, the review step, and a same-session round with its answers still on the page continue as before | Structured results | Same as the draft |
 | Discard | DELETE `/api/career/resume-draft` | | Draft row deleted |
 
 Browser storage: no interview answer is written to `localStorage`, `sessionStorage` or IndexedDB. Checked by a source-text search of `resumeReview.js` and `voiceAnswer.js`. `sessionStorage` is used only for the applications view preference and sign-in tokens.
@@ -108,7 +108,7 @@ Frontend, `backend/tests/frontend/voice_answer.test.js`:
 - SOURCE-TEXT ASSERTION: the disclosure text has the required parts and not the old wording; `resumeReview.js` and `voiceAnswer.js` contain no browser-storage calls.
 
 They do NOT prove:
-- What the browser's memory or the page's DOM holds after the member leaves or reloads the page (not run in a browser).
+- What the browser's memory or the page's DOM holds after the member leaves or reloads the page. The frontend tests above do not run a browser. A synthetic Playwright run on the PR #74 review branch (mocked interview endpoints, real local sign-in harness, widths 1280, 768 and 390) checked the restart note, Start over by keyboard, the failed-round retry and the repeated-submit guard. It did not use a real microphone, a real AI response, or switch accounts in one tab.
 - Anything about the AI provider's actual retention for our account (section 4).
 - Behaviour on PostgreSQL (the PostgreSQL test modules were not run).
 - Anything about the hosting platform's logs.
