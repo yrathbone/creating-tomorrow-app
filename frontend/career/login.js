@@ -855,6 +855,7 @@ document.getElementById("nav-signout").addEventListener("click", async (e) => {
 });
 
 function showLoginForm(message) {
+  if (window.careerPrefsApi) window.careerPrefsApi.reset(); // My Career Preferences: never carried into a signed-out page
   document.body.classList.remove("dashboard-v4");
   document.getElementById("session-check").hidden = true;
   document.getElementById("nav-signout").hidden = true;

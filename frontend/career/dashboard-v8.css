@@ -515,3 +515,30 @@ body.chrome-v6.dashboard-v4 .scan-tracked { margin: 0; font-size: 0.86rem; font-
    squeezing their text onto several lines or pushing Delete off the card. */
 body.chrome-v6.dashboard-v4 #scan-history-list .vcard-actions { flex-wrap: wrap; justify-content: flex-start; }
 body.chrome-v6.dashboard-v4 #scan-history-list .vcard-actions button { white-space: nowrap; min-height: 40px; padding: 0.3rem 0.7rem; font-size: 0.86rem; }
+
+/* My Career Preferences (dashboard card and job comparison block). Phone width first; wraps at 200% zoom. */
+body.chrome-v6.dashboard-v4 .cp-intro { margin: 0.4rem 0 0.2rem; }
+body.chrome-v6.dashboard-v4 .cp-summary-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem 0.75rem; margin: 0.4rem 0; }
+body.chrome-v6.dashboard-v4 .cp-summary-list dt { font-weight: 600; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .cp-summary-list dd { margin: 0 0 0.35rem; overflow-wrap: anywhere; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 #career-prefs-form { margin-top: 0.6rem; }
+body.chrome-v6.dashboard-v4 .cp-group { border: 1px solid var(--v4-line); border-radius: 10px; padding: 0.75rem; margin: 0 0 0.9rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 .cp-group legend { font-weight: 700; padding: 0 0.3rem; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .cp-row { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: flex-end; margin-bottom: 0.6rem; }
+body.chrome-v6.dashboard-v4 .cp-row > .field { flex: 1 1 11rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 .cp-row > .cp-level { flex: 0 1 10rem; }
+body.chrome-v6.dashboard-v4 .cp-row select { width: 100%; max-width: 100%; min-height: 2.6rem; }
+body.chrome-v6.dashboard-v4 .cp-check { display: flex; align-items: center; gap: 0.4rem; min-height: 2.6rem; }
+body.chrome-v6.dashboard-v4 .cp-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+body.chrome-v6.dashboard-v4 .cp-actions button { min-height: 2.6rem; margin: 0; }
+body.chrome-v6.dashboard-v4 .cp-fit { margin: 1rem 0; }
+body.chrome-v6.dashboard-v4 .cp-conflicts { font-weight: 700; color: var(--v4-ink); border-left: 4px solid var(--v4-gold); padding: 0.4rem 0.6rem; }
+body.chrome-v6.dashboard-v4 .cp-fit-list { list-style: none; padding: 0; margin: 0.5rem 0; }
+body.chrome-v6.dashboard-v4 .cp-fit-row { border-top: 1px solid var(--v4-line); padding: 0.5rem 0; overflow-wrap: anywhere; }
+body.chrome-v6.dashboard-v4 .cp-fit-row p { margin: 0.2rem 0; }
+body.chrome-v6.dashboard-v4 .cp-fit-conflict strong { color: var(--v4-ink); text-decoration: underline; text-decoration-thickness: 2px; }
+@media (max-width: 420px) {
+  body.chrome-v6.dashboard-v4 .cp-group { padding: 0.6rem; }
+  body.chrome-v6.dashboard-v4 .cp-row > .field, body.chrome-v6.dashboard-v4 .cp-row > .cp-level { flex-basis: 100%; }
+  body.chrome-v6.dashboard-v4 .cp-actions button { flex: 1 1 100%; }
+}
