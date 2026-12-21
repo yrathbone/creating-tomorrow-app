@@ -92,15 +92,28 @@ function endSessionFor(options) {
   options.onSessionEnded();
 }
 
+// Thrown when a caller's canSend check refuses: nothing was sent, and the message says what to do next.
+function sendRefusedError() {
+  const err = new Error("Nothing was sent. Sign in again to continue.");
+  err.sendRefused = true;
+  return err;
+}
+
 async function authedFetch(path, options = {}) {
-  // The hook is ours, not the server's: keep it out of the request itself.
+  // The hook and the send check are ours, not the server's: keep them out of the request itself.
   const fetchOptions = Object.assign({}, options);
   delete fetchOptions.onSessionEnded;
+  delete fetchOptions.canSend;
+  // A caller can refuse to send (canSend returns false). It is checked before the session is read and again right before each
+  // request, because the session can change while the page waits for it (a sign-in on the same page).
+  const refused = () => typeof options.canSend === "function" && !options.canSend();
   const send = (token) => {
+    if (refused()) throw sendRefusedError();
     const headers = Object.assign({}, fetchOptions.headers, { Authorization: "Bearer " + token });
     return fetch(path, Object.assign({}, fetchOptions, { headers }));
   };
 
+  if (refused()) throw sendRefusedError();
   let token;
   try {
     token = (await getValidSession()).getAccessToken().getJwtToken();

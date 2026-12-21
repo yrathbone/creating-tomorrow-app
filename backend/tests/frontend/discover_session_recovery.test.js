@@ -98,10 +98,12 @@ test("login.js: a network hiccup is not an ended session: the hook is not called
   assert.strictEqual(log.cleared, 0);
 });
 
-test("login.js: the hook is opt-in per call and the Discover compare is the only caller that passes it", () => {
+test("login.js: the hook is opt-in per call; the Discover compare holds its text, and the sign-in check passes a hook that does nothing", () => {
   assert.match(loginJs, /function endSessionFor\(options\) \{\s*if \(typeof options\.onSessionEnded !== "function"\) \{\s*endSessionAndShowLogin\(\);/);
   const callers = jobMatchJs.match(/onSessionEnded:/g) || [];
-  assert.strictEqual(callers.length, 1, "only the Discover compare passes onSessionEnded");
+  // Issue #473: the sign-in verification also passes a hook, one that keeps the sign-in form in place and reloads nothing.
+  assert.strictEqual(callers.length, 2, "the Discover compare and the sign-in check pass onSessionEnded");
+  assert.match(jobMatchJs, /authedFetch\("\/api\/career\/me", \{ onSessionEnded: \(\) => \{\} \}\)/);
   assert.match(jobMatchJs, /authedFetch\("\/api\/career\/job-compare", \{[\s\S]*?onSessionEnded: \(\) => showDiscoverResignIn\(accountAtSubmit\),/);
   assert.ok(!/onSessionEnded/.test(read("js", "resumeReview.js") + read("js", "generalResume.js")), "other tools keep the reload");
 });
@@ -252,7 +254,7 @@ test("Discover: a second press while a sign-in is in flight is ignored (one requ
   assert.strictEqual(w.log.reloads, 0);
 });
 
-test("Discover: a first sign-in that needs a new password does not finish here, and keeps the text", async () => {
+test("Discover: a first sign-in that needs a new password does not finish here, and the text is cleared as the message says (#473)", async () => {
   const w = discoverWorld({ signInImpl: async () => ({ newPasswordRequired: true, completeNewPassword() {} }), meImpl: async () => ({ ok: true, json: async () => ({ id: 42 }) }) });
   await submitCompare(w);
   await flush();
@@ -260,7 +262,8 @@ test("Discover: a first sign-in that needs a new password does not finish here, 
   assert.strictEqual(w.log.reloads, 0);
   assert.strictEqual(w.sandbox.currentAccessToken, null);
   assert.match(w.getEl("job-resignin-error").textContent, /new password first/);
-  assert.strictEqual(w.getEl("job-description-input").value, POSTING);
+  // The account is not verified yet, so the text is not kept: the message already says "will not be kept".
+  assert.strictEqual(w.getEl("job-description-input").value, "", "text cleared, not kept for an unverified account");
 });
 
 test("Discover: the card never writes member text to browser storage (only the notice key is used)", () => {
