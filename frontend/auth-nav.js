@@ -36,6 +36,10 @@ hint is stale, the link simply lands on the normal login form.
       var hide = document.createElement("style");
       hide.textContent = ".hero-signin { display: none; }";
       document.head.appendChild(hide);
+      // Spotlight's back link: the dashboard wording (same page) once a session hint is present, instead of the sign-in wording.
+      var back = document.createElement("style");
+      back.textContent = ".back-link-out { display: none; } body.chrome-v6:not(.dashboard-v4) .back-link-in { display: inline; }";
+      document.head.appendChild(back);
     }
   } catch (e) { /* sessionStorage unavailable: keep "Sign In" */ }
 })();

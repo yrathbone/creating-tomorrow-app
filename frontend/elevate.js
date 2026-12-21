@@ -86,7 +86,7 @@ uploadForm.addEventListener("submit", async (e) => {
     const res = await fetch("/api/elevate-start", { method: "POST", body: formData });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Request failed (${res.status})`);
+      throw new Error(CTMemberError.messageFor(res.status, err.detail));
     }
     const data = await res.json();
 
@@ -206,7 +206,7 @@ async function submitAnswers(forceFinish) {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Request failed (${res.status})`);
+      throw new Error(CTMemberError.messageFor(res.status, err.detail));
     }
     const data = await res.json();
 
@@ -311,7 +311,7 @@ async function runFinalize() {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Request failed (${res.status})`);
+      throw new Error(CTMemberError.messageFor(res.status, err.detail));
     }
     const data = await res.json();
 
@@ -356,7 +356,7 @@ document.getElementById("generate-btn").addEventListener("click", async () => {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Request failed (${res.status})`);
+      throw new Error(CTMemberError.messageFor(res.status, err.detail));
     }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);

@@ -243,3 +243,18 @@ body.chrome-v6:not(.dashboard-v4) input:not([type="checkbox"]):not([type="radio"
 body.chrome-v6:not(.dashboard-v4) textarea { font-size: 1rem; }
 body.chrome-v6:not(.dashboard-v4) select { font-size: 1rem; }
 
+
+/* ---------- assignment 419: skip link and focus target (every audited public page) ----------
+   The link is off screen until a keyboard user tabs to it, then it sits at the top of the page above the header.
+   The target <main> takes focus when the link is used, so the next Tab starts inside the page content. */
+body.chrome-v6:not(.dashboard-v4) .skip-link { position: absolute; left: 16px; top: -100px; z-index: 1000; padding: 0.6rem 1rem; background: Canvas; color: var(--c6-blue); font-weight: 700; font-size: 1rem; text-decoration: underline; border: 3px solid var(--c6-blue); border-radius: 6px; }
+body.chrome-v6:not(.dashboard-v4) .skip-link:focus, body.chrome-v6:not(.dashboard-v4) .skip-link:focus-visible { top: 12px; outline: 3px solid Highlight; outline-offset: 2px; }
+body.chrome-v6:not(.dashboard-v4) main[tabindex="-1"]:focus, body.chrome-v6:not(.dashboard-v4) div[tabindex="-1"]:focus { outline: none; }
+
+/* ---------- assignment 419: Spotlight heading gold on the white page. The shared gold is 2.24:1 on white; the public pages' own text gold (--gold-text) is 4.44:1,
+   which passes WCAG 1.4.3 for this large heading (3:1). ---------- */
+body.chrome-v6:not(.dashboard-v4).spotlight-page .page-header h1 .gold-text { color: var(--gold-text); }
+
+/* ---------- assignment 419: Spotlight back link. Signed out it names where it leads (sign-in); auth-nav.js appends the same selector with
+   display: inline when a session hint is present, and being later in the cascade it wins. ---------- */
+body.chrome-v6:not(.dashboard-v4) .back-link-in { display: none; }
