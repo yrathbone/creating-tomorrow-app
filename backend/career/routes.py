@@ -1732,12 +1732,26 @@ MAX_LINKEDIN_RESUME_BYTES = 5 * 1024 * 1024
 
 
 def _has_saved_facts(db: Session, profile: CareerProfile) -> bool:
-    """True when at least one role, education entry, certification, skill or language is saved. The profile text always has
-    its section headings, so it can't be used to tell an empty profile from a full one."""
+    """True when at least one role, education entry, certification, skill or language is saved, or a volunteer or military service
+    the member chose to include for LinkedIn. The profile text always has its section headings, so it can't be used to tell an
+    empty profile from a full one."""
     for model in (Experience, Education, Certification, Skill, Language):
         if db.query(model.id).filter_by(career_profile_id=profile.id).first() is not None:
             return True
-    return False
+    return _has_linkedin_service(db, profile, VolunteerService) or _has_linkedin_service(db, profile, MilitaryService)
+
+
+def _has_linkedin_service(db: Session, profile: CareerProfile, model) -> bool:
+    """An opted-in volunteer or military record counts only when include_in_linkedin is on, the same condition the draft uses.
+    Before its migration is applied the table is missing: that is logged and counts as no records, never as a crash."""
+    try:
+        return db.query(model.id).filter_by(career_profile_id=profile.id, include_in_linkedin=True).first() is not None
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        logger.error("LinkedIn draft: %s table missing (run `alembic upgrade head`): %s", model.__tablename__, e.__class__.__name__)
+        return False
 
 
 @router.post("/linkedin-build", dependencies=AI_ROUTE_GUARDS)
