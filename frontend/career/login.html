@@ -339,6 +339,7 @@
             <div class="cp-id-text">
               <strong id="cp-name">Your name</strong>
               <span id="cp-contact">Add your contact line</span>
+              <span class="cp-headline" id="cp-headline" hidden></span>
               <span class="cp-links" id="cp-links" hidden></span>
             </div>
           </div>
@@ -396,6 +397,29 @@
             <button type="submit" id="profile-basics-save-btn">Save</button>
             <button type="button" id="profile-basics-cancel-btn" class="btn-secondary">Cancel</button>
             <span class="hint" id="profile-basics-msg" role="status" hidden></span>
+          </div>
+        </form>
+        <form id="profile-summary-form" class="mc-identity profile-summary-form" autocomplete="off" hidden>
+          <div class="mc-identity-text">
+            <h3 id="profile-summary-heading">Your Headline and Summary</h3>
+            <p class="hint">Optional. Only you write these. They are saved on their own, so saving your name or header does not change them.</p>
+          </div>
+          <div class="mc-identity-section">
+            <label class="field" for="profile-headline"><span>Professional headline</span>
+              <input type="text" id="profile-headline" maxlength="120" aria-describedby="profile-headline-hint" placeholder="For example, Data analyst" />
+            </label>
+            <p class="hint" id="profile-headline-hint">One line, up to 120 characters.</p>
+          </div>
+          <div class="mc-identity-section">
+            <label class="field" for="profile-summary"><span>Professional summary</span>
+              <textarea id="profile-summary" rows="5" maxlength="1000" aria-describedby="profile-summary-hint"></textarea>
+            </label>
+            <p class="hint" id="profile-summary-hint">Up to 1000 characters. Line breaks are kept. A blank field keeps what is saved; Clear removes both.</p>
+          </div>
+          <div class="mc-identity-actions">
+            <button type="button" id="profile-summary-save-btn">Save headline and summary</button>
+            <button type="button" id="profile-summary-clear-btn" class="btn-secondary">Clear headline and summary</button>
+            <span class="hint" id="profile-summary-msg" role="status" hidden></span>
           </div>
         </form>
       </section>
