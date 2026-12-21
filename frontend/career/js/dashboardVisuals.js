@@ -59,6 +59,22 @@ function renderProfileStatus() {
   const contactEl = document.getElementById("cp-contact");
   contactEl.textContent = contact || "Add a contact line";
   contactEl.classList.toggle("is-empty", !contact);
+  // the saved links sit under the contact line as small links (the server only keeps web addresses)
+  const linksEl = document.getElementById("cp-links");
+  if (linksEl) {
+    const links = (typeof profileBasics !== "undefined" && profileBasics.links) || [];
+    linksEl.textContent = "";
+    for (const link of links) {
+      const kindName = PROFILE_LINK_KINDS.find((k) => k[0] === link.kind);
+      const anchor = document.createElement("a");
+      anchor.href = link.url;
+      anchor.target = "_blank";
+      anchor.rel = "noopener";
+      anchor.textContent = link.kind === "other" && link.label ? link.label : (kindName ? kindName[1] : "Link");
+      linksEl.appendChild(anchor);
+    }
+    linksEl.hidden = links.length === 0;
+  }
   document.getElementById("cp-avatar").textContent = profileInitial(name);
   const count = (v) => (typeof v !== "undefined" ? v.length : 0);
   document.getElementById("cp-evidence").textContent = careerEvidenceSummary({
@@ -94,7 +110,7 @@ function renderCareerProgress() {
   const lit = careerProgressFill(summary.doneCount, steps.length);
   Array.from(bar.children).forEach((cell, i) => cell.classList.toggle("done", !!lit[i]));
   sub.textContent = summary.text;
-  bar.setAttribute("aria-label", "Career foundation: " + summary.doneCount + " of " + summary.total + " steps started");
+  bar.setAttribute("aria-label", "Career Foundation: " + summary.doneCount + " of " + summary.total + " steps started");
   const box = document.getElementById("career-progress");
   if (box) box.classList.toggle("complete", summary.complete);
 }

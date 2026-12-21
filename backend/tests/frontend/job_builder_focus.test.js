@@ -90,7 +90,7 @@ test("the job card has a persistent polite status region and a heading that scri
   assert.match(region[0], /aria-atomic="true"/);
   assert.doesNotMatch(region[0], /\bhidden\b|role="alert"|aria-live="assertive"/);
   assert.match(html, /<h2 id="job-card-heading" tabindex="-1">Discover Your Fit<\/h2>/);
-  const card = html.slice(html.indexOf('class="card span-2 job-card"'), html.indexOf('id="general-resume-card"'));
+  const card = html.slice(html.indexOf('class="card span-2 job-card"'), html.indexOf('class="card span-2 opportunities-card"'));
   assert.ok(card.indexOf("job-status") < card.indexOf('id="job-target-empty"'), "the region must sit outside the panels that are shown and hidden");
 });
 
@@ -285,7 +285,10 @@ test("history lists: Delete, Bring back and Make default return focus to a headi
   const src = read("js", "history.js");
   assert.match(src, /function focusHistoryHeading\(id\) \{[\s\S]*?heading\.focus\(\{ preventScroll: true \}\)/);
   const resumeDelete = src.slice(src.indexOf('"/api/career/resume-versions/" + entry.id, { method: "DELETE" }'));
-  assert.match(resumeDelete.slice(0, 200), /await loadResumeVersions\(\);\s*focusHistoryHeading\("panel-resumes-heading"\);/);
+  assert.match(resumeDelete.slice(0, 900), /await loadResumeVersions\(resumeOffset\);[^\n]*\s*focusHistoryHeading\("panel-resumes-heading"\);/);
+  // a refused delete is shown on the card, not swallowed, and the success path only runs after the server says ok
+  assert.match(resumeDelete.slice(0, 900), /if \(!res\.ok\) \{[\s\S]*?refuse\(formatErrorDetail\(body\.detail,/);
+  assert.match(src, /function showResumeCardError\(card, text\) \{[\s\S]*?role", "alert"\)/);
   const scanDelete = src.slice(src.indexOf('"/api/career/scan-history/" + entry.id, { method: "DELETE" }'));
   assert.match(scanDelete.slice(0, 200), /await loadScanHistory\(\);\s*focusHistoryHeading\("panel-history-heading"\);/);
   assert.match(src, /restoreCurrentJobTarget\(\);\s*focusHistoryHeading\("panel-history-heading"\);/);

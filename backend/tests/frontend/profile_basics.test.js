@@ -68,13 +68,14 @@ test("missing inputs are tolerated", async () => {
   assert.doesNotThrow(() => sandbox.prefillResumeHeader(null, null));
 });
 
-test("both resume flows are wired to the stored values and still read the same inputs to build", () => {
+test("both resume flows are wired to the saved header and still build from what is in it", () => {
   const general = fs.readFileSync(path.join(FRONTEND, "generalResume.js"), "utf8");
   const job = fs.readFileSync(path.join(FRONTEND, "jobMatch.js"), "utf8");
-  assert.match(general, /prefillResumeHeader\(document\.getElementById\("general-resume-name"\), document\.getElementById\("general-resume-contact"\)\)/);
+  assert.doesNotMatch(general, /general-resume-(name|contact)/); // the Showcase form no longer has its own name or contact fields
   assert.match(job, /prefillResumeHeader\(document\.getElementById\("job-build-name"\), document\.getElementById\("job-build-contact"\)\)/);
-  // unchanged generation behavior: the request still sends whatever is in the inputs
-  assert.match(general, /const name = document\.getElementById\("general-resume-name"\)\.value\.trim\(\);/);
+  // the general build reads the saved header, the one place the name and contact details live
+  assert.match(general, /const name = \(profileBasics\.display_name \|\| ""\)\.trim\(\);/);
+  assert.match(general, /const contact = \(headerContactText\(profileBasics\) \|\| ""\)\.trim\(\);/);
   assert.match(general, /body: JSON\.stringify\(\{ name, contact \}\)/);
   assert.match(job, /const name = document\.getElementById\("job-build-name"\)\.value\.trim\(\);/);
   const page = fs.readFileSync(path.join(FRONTEND, "..", "login.html"), "utf8");

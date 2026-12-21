@@ -187,7 +187,7 @@ def build_profile_copy_bytes(data: dict, name: str | None = None, contact: str |
                         run.font.size = Pt(9.5)
 
     approved_docs = data.get("approved_documents") or []
-    _heading(doc, "Approved résumé documents for saved jobs")
+    _heading(doc, "Approved resume documents for saved jobs")
     if not approved_docs:
         _none_yet(doc, "approved documents")
     for d in approved_docs:
@@ -197,7 +197,7 @@ def build_profile_copy_bytes(data: dict, name: str | None = None, contact: str |
         r = p.add_run(_join([d.get("job_title") or "Saved job"], ": "))
         r.bold = True
         _small(doc, "Approved " + pretty_date(d.get("created_at")) + " (layout: " + str(d.get("layout") or "classic") + ").", keep=True)
-        _small(doc, "This is the exact file you approved for this job. It does not change when your résumé or layout changes. "
+        _small(doc, "This is the exact file you approved for this job. It does not change when your resume or layout changes. "
                     "Reference " + str(d.get("content_sha256") or "")[:12] + ".", after=6)
 
     scans = data.get("scan_history") or []

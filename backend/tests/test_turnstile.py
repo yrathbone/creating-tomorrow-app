@@ -64,6 +64,12 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(self.verify_with({"success": True, "hostname": "someone-elses-site.example"}), (False, "invalid"))
         self.assertEqual(self.verify_with(["not", "a", "dict"]), (False, "invalid"))
 
+    def test_a_success_with_no_hostname_is_refused(self):
+        # Without a hostname the answer does not prove the token came from our pages (regression: #238 / #338).
+        self.assertEqual(self.verify_with({"success": True}), (False, "invalid"))
+        self.assertEqual(self.verify_with({"success": True, "hostname": ""}), (False, "invalid"))
+        self.assertEqual(self.verify_with({"success": True, "hostname": None}), (False, "invalid"))
+
     def test_an_unreachable_cloudflare_never_opens_the_door(self):
         self.assertEqual(self.verify_with(error=OSError("network down")), (False, "unreachable"))
 
@@ -101,7 +107,7 @@ class GateTests(unittest.TestCase):
             for path in PUBLIC_AI:
                 res = self.post(path)
                 self.assertEqual(res.status_code, 403, path)
-                self.assertIn("confirm that you're a person", res.json()["detail"])
+                self.assertIn("confirm that you’re a person", res.json()["detail"])
 
     def test_a_bad_token_is_refused_and_a_good_one_goes_through_to_the_tool(self):
         with mock.patch.dict(os.environ, KEYS):
@@ -159,9 +165,9 @@ class ConfigAndHealthTests(unittest.TestCase):
 
     def test_the_health_page_says_on_or_off_and_shows_no_key(self):
         with mock.patch.object(main, "check_ai_key", lambda: "ok"):
-            with mock.patch.dict(os.environ, KEYS):
+            with mock.patch.dict(os.environ, {**KEYS, "CT_HEALTH_DETAIL": "1"}):
                 on = self.client.get("/api/health")
-            with mock.patch.dict(os.environ, {"TURNSTILE_SITE_KEY": "", "TURNSTILE_SECRET_KEY": ""}):
+            with mock.patch.dict(os.environ, {"TURNSTILE_SITE_KEY": "", "TURNSTILE_SECRET_KEY": "", "CT_HEALTH_DETAIL": "1"}):
                 off = self.client.get("/api/health")
         self.assertEqual(on.json()["bot_check"], "on")
         self.assertEqual(off.json()["bot_check"], "off")

@@ -118,9 +118,9 @@ class D_ThroughThePipeline(unittest.TestCase):
         self.assertIn("year-long project-based curriculum", word)  # the verified accomplishments are in the file
         notice = result["truth_notice"]
         self.assertEqual(notice["held"][0]["text"], "Oversaw the science department budget.")
-        self.assertIn("We held 1 line out of your résumé until you confirm it.", notice["held_message"])
+        self.assertIn("We held 1 line out of your resume until you confirm it.", notice["held_message"])
         self.assertIn("not in your Word file yet", notice["held_message"])
-        self.assertIn("tell us more about what you did in the interview, then rebuild your résumé", notice["held_message"])
+        self.assertIn("tell us more about what you did in the interview, then rebuild your resume", notice["held_message"])
 
     def test_held_lines_are_counted_apart_from_left_out_statements_and_once_each(self):
         sentence = {"where": "summary", "text": "Skilled in video editing.", "reason": "unsupported claim"}

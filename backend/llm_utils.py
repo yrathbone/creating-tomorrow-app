@@ -74,5 +74,5 @@ def extract_json_object(text: str) -> dict:
     start = text.find("{")
     end = text.rfind("}")
     if start == -1 or end == -1 or end < start:
-        raise ValueError("No JSON object found in the model's response text.")
+        raise ValueError("No JSON object found in the model’s response text.")
     return json.loads(text[start : end + 1])

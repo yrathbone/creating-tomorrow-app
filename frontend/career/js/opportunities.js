@@ -1,5 +1,5 @@
 // My Opportunities (C-52 MVP-0): the saved-links card. Add a job link by hand, see the saved links, check that a
-// posting is still open, set a follow-up date, dismiss / restore / report a link, compare it, approve a résumé for it,
+// posting is still open, set a follow-up date, dismiss / restore / report a link, compare it, approve a resume for it,
 // and remove it. The server never fetches a link. Nothing here scrapes, alerts, emails or applies for a job.
 // Relies on authedFetch() and formatErrorDetail() from login.js.
 // Feature switch: the server answers 404 while CT_OPPORTUNITIES_ENABLED is off, and the card stays hidden.
@@ -238,11 +238,11 @@ function buildOpportunityItem(item, followUpDraft) {
     li.appendChild(approval);
   }
   if (item.approved_document) {
-    // The stored file the member approved. It is not your current résumé: it does not change when your layout or résumé changes.
+    // The stored file the member approved. It is not your current resume: it does not change when your layout or resume changes.
     const doc = document.createElement("p");
     doc.className = "hint";
     doc.textContent = "Approved document saved on " + (item.approved_document.saved_on || "an earlier date") +
-      " (layout: " + item.approved_document.layout + "). This is the exact file you approved for this job. It does not change when your résumé or layout changes.";
+      " (layout: " + item.approved_document.layout + "). This is the exact file you approved for this job. It does not change when your resume or layout changes.";
     li.appendChild(doc);
   }
   if (item.application_id) {
@@ -363,7 +363,7 @@ function compareSavedOpportunity(id) {
   startJobFromOpportunity(item);
 }
 
-// Records the approval of one résumé version on this saved link. The request carries only the version id: the server
+// Records the approval of one resume version on this saved link. The request carries only the version id: the server
 // changes only the approval, so a copy of the link that is out of date cannot overwrite newer details.
 async function approveOpportunityResume(id, versionId) {
   const item = allOpportunities.find((o) => o.id === id);
@@ -380,7 +380,7 @@ async function approveOpportunityResume(id, versionId) {
   return "Approved. This resume is now the approved version for this saved job.";
 }
 
-// Downloads the stored approved file for this saved job (not a re-rendered copy of the current résumé).
+// Downloads the stored approved file for this saved job (not a re-rendered copy of the current resume).
 async function downloadApprovedDocument(item) {
   const res = await authedFetch("/api/career/opportunities/" + item.id + "/approved-document");
   if (!res.ok) {

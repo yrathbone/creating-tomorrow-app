@@ -81,7 +81,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from extractor import extract_text_async
@@ -110,7 +110,16 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="Creating Tomorrow API", lifespan=lifespan)
+# The interactive API pages and the route list are off unless CT_API_DOCS=1 is set (for a developer's own machine).
+# They name every route, so they are not published on the live site or on staging by default.
+_API_DOCS_ON = os.environ.get("CT_API_DOCS") == "1"
+app = FastAPI(
+    title="Creating Tomorrow API",
+    lifespan=lifespan,
+    docs_url="/docs" if _API_DOCS_ON else None,
+    redoc_url="/redoc" if _API_DOCS_ON else None,
+    openapi_url="/openapi.json" if _API_DOCS_ON else None,
+)
 app.include_router(career_router, prefix="/api/career")
 app.include_router(opportunities_router, prefix="/api/career")
 
@@ -328,7 +337,7 @@ class ElevateDiscoverRequest(BaseModel):
     categories: BoundedList = []
     history: BoundedList = []
     force_finish: bool = False
-    round_number: int = 1
+    round_number: int = Field(1, ge=1, le=50)  # Q2: stays inside the database integer; real interviews use a few rounds
 
 
 @app.post("/api/elevate-discover")
@@ -390,7 +399,7 @@ async def api_profile_review(
         if screenshot.content_type not in ALLOWED_IMAGE_TYPES:
             raise HTTPException(
                 status_code=400,
-                detail=f"That file type isn't supported yet. Please upload PNG, JPG, or WEBP screenshots.",
+                detail=f"That file type isn’t supported yet. Please upload PNG, JPG, or WEBP screenshots.",
             )
         image_bytes = await screenshot.read()
         if len(image_bytes) > MAX_IMAGE_BYTES:
@@ -598,6 +607,11 @@ async def health(request: Request):
             database_status = "connected"
         except Exception as e:
             database_status = f"error: {type(e).__name__}"
+
+    # The public answer is status and database state only. The configuration details below (key presence, bot check,
+    # pause state, how visitors are told apart) are for the founder's own checks, so they appear only with CT_HEALTH_DETAIL=1.
+    if os.environ.get("CT_HEALTH_DETAIL") != "1":
+        return {"status": "ok", "database": database_status}
 
     return {
         "status": "ok",

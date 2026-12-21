@@ -26,6 +26,7 @@ AI_ROUTES = {
     "/job-build-resume": ({"json": {"job_description": JOB_TEXT, "name": "N", "contact": "c@example.com"}}, "build_checked_resume"),
     "/build-general-resume": ({"json": {"name": "N", "contact": "c@example.com"}}, "build_general_resume"),
     "/skill-scan": ({}, "start_skill_scan"),
+    "/linkedin-build": ({"data": {"use_resume": "false"}}, "build_linkedin_draft"),
 }
 
 

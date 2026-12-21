@@ -22,7 +22,7 @@ MAX_TOKEN_LENGTH = 2048          # Cloudflare's documented maximum
 VERIFY_TIMEOUT_SECONDS = 5
 DEFAULT_HOSTNAMES = "creatingtomorrow.net,www.creatingtomorrow.net"
 
-FAILED_MESSAGE = ("We couldn't confirm that you're a person. Please reload the page and try again. "
+FAILED_MESSAGE = ("We couldn’t confirm that you’re a person. Please reload the page and try again. "
                   "If you use a privacy or ad blocker, please allow challenges.cloudflare.com for this site.")
 UNAVAILABLE_MESSAGE = "The check that keeps bots out is not answering right now. Please try again in a minute."
 
@@ -66,8 +66,8 @@ def verify(token: str) -> tuple[bool, str]:
     if not isinstance(result, dict) or result.get("success") is not True:
         return False, "invalid"
     hostname = str(result.get("hostname") or "").lower()
-    if hostname and hostname not in _allowed_hostnames():
-        return False, "invalid"      # a token earned on some other website
+    if hostname not in _allowed_hostnames():   # a missing hostname is not proof the token came from our pages
+        return False, "invalid"      # a token earned on some other website, or with no website named
     return True, "ok"
 
 

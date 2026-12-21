@@ -59,16 +59,16 @@ test("language requests carry only a trimmed name and proficiency", () => {
 
 test("the dashboard keeps every existing tile, id and card and adds Languages, the header form and the progress strip", () => {
   const html = read("career", "login.html");
-  assert.match(html, /<h2>My Career<\/h2>/);
+  assert.match(html, /<h2>My Career Profile<\/h2>/);
   assert.doesNotMatch(html, /<h2>Your Career Profile<\/h2>/);
   assert.match(html, /class="nav-active">My Career<\/a>/);
   for (const id of ["career-stat-row", "snapshot-panels", "panel-roles", "panel-education", "panel-certifications", "panel-skills", "panel-languages",
                     "experience-detail-list", "education-detail-list", "certification-detail-list", "skill-detail-list", "export-profile-btn",
-                    "profile-basics-form", "profile-display-name", "profile-contact-line", "language-form", "language-detail-list",
+                    "profile-basics-form", "profile-display-name", "profile-city", "profile-phone", "profile-email", "language-form", "language-detail-list",
                     "career-progress", "career-progress-bar", "career-progress-sub",
                     "career-profile-status", "cp-name", "cp-contact", "cp-evidence", "edit-profile-btn", "profile-basics-cancel-btn",
                     // hero actions, cards and flows the scripts rely on
-                    "upload-resume-btn", "general-resume-hero-btn",
+                    "upload-resume-btn",
                     "job-target-add-btn", "job-resume-last-btn", "general-resume-start-btn", "general-resume-card", "activity-stat-row", "activity-panels",
                     "panel-history", "panel-resumes", "panel-applications", "career-profile-editor", "nav-signout"]) {
     assert.ok(html.includes('id="' + id + '"'), "missing id " + id);
@@ -140,7 +140,7 @@ test("the status strip summarizes evidence and the avatar initial from loaded da
 test("the resume-header form is no longer permanently shown: it is hidden until Edit profile, and the Job Target keeps both of its actions", () => {
   const html = read("career", "login.html");
   assert.match(html, /<form id="profile-basics-form"[^>]*\bhidden\b/);
-  const form = html.indexOf('id="profile-basics-form"'), grid = html.indexOf('class="dashboard-grid"'), card = html.indexOf('<h2>My Career</h2>');
+  const form = html.indexOf('id="profile-basics-form"'), grid = html.indexOf('class="dashboard-grid"'), card = html.indexOf('<h2>My Career Profile</h2>');
   assert.ok(html.indexOf('id="career-profile-status"') < grid, "status strip sits above the card grid");
   assert.ok(form < grid && form < card, "the form is no longer inside the My Career card");
   assert.match(html, /id="job-target-add-btn"/);

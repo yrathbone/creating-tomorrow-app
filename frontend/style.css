@@ -1694,7 +1694,7 @@ footer.site-footer-v2 {
   text-decoration: none;
 }
 
-.ats-header { margin-bottom: 40px; }
+.ats-header { margin-bottom: 40px; text-align: center; }
 
 .ats-category {
   margin: 0 0 14px;
@@ -1710,7 +1710,7 @@ footer.site-footer-v2 {
   width: 32px;
   height: 3px;
   background: #e2a126;
-  margin-bottom: 18px;
+  margin: 0 auto 18px;
 }
 
 .ats-header h1 {
@@ -1718,13 +1718,15 @@ footer.site-footer-v2 {
   font-size: var(--fs-h1);
   font-weight: 700;
   line-height: 1.1;
+  color: #003395;
   color: #101318;
   font-family: var(--font-serif);
   letter-spacing: -0.02em;
 }
 
 .ats-subtitle {
-  margin: 0 0 12px;
+  margin: 0 auto 12px;
+  max-width: 36rem;
   font-size: 21px;
   line-height: 1.5;
   color: #404957;
@@ -1737,29 +1739,29 @@ footer.site-footer-v2 {
 }
 
 .ats-body {
-  font-size: 17px;
+  font-size: 16px;
   line-height: 1.75;
-  color: #303844;
+  color: #101318;
 }
 
 @media (min-width: 640px) {
-  .ats-body { font-size: 17.5px; }
+  .ats-body { font-size: 16px; }
 }
 
 .ats-body > p { margin: 0 0 24px; }
 
 .ats-body h2 {
   margin: 54px 0 22px;
-  font-size: var(--fs-h2);
+  font-size: 24px;
   font-weight: 700;
   line-height: 1.2;
-  color: #101318;
+  color: #003395;
   font-family: var(--font-serif);
   letter-spacing: -0.015em;
 }
 
 @media (min-width: 640px) {
-  .ats-body h2 { font-size: 30px; margin-top: 60px; }
+  .ats-body h2 { font-size: 24px; margin-top: 60px; }
 }
 
 .ats-body h3 {
@@ -1893,9 +1895,9 @@ footer.site-footer-v2 {
 
 .ats-takeaway > p {
   margin: 0 0 24px;
-  font-size: 17.5px;
+  font-size: 16px;
   line-height: 1.6;
-  color: #303844;
+  color: #101318;
 }
 
 .ats-takeaway-list { list-style: none; padding: 0; margin: 0 0 32px; }
@@ -1998,6 +2000,8 @@ footer.site-footer-v2 {
   margin: 0 auto 2.5rem;
   padding: 0 1.5rem;
 }
+/* the approved ATS guide: the closing box has no tinted background, like the rest of the site */
+#ats-article-main .ats-final-cta .final-cta-inner { background: none; }
 
 .ats-next-link {
   display: block;
@@ -2014,6 +2018,14 @@ footer.site-footer-v2 {
 @media (max-width: 639px) {
   .ats-article { padding: 2rem 1.25rem 1.5rem; }
 }
+
+/* Article step row (replaces the old SVG flow diagrams; text stays readable at phone width) */
+.ats-steps { list-style: none; margin: 20px 0 6px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.ats-steps li { display: flex; flex-direction: column; gap: 8px; padding: 16px; background: #eef4ff; border: 1px solid #cfe0fb; border-radius: 12px; font-size: 16px; line-height: 1.4; color: #0b1f4d; }
+.ats-step-n { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: #0847c7; color: #fff; font-size: 13px; font-weight: 700; }
+.ats-steps-note { font-size: 0.85rem; color: #5b6472; margin: 8px 0 24px; }
+.ats-takeaway-art { margin: 0 0 24px; }
+.ats-takeaway-art img, .ats-takeaway-art svg { display: block; width: 100%; max-width: 360px; height: auto; margin: 0 auto; border-radius: 14px; }
 
 /* ===== Additional shared components (used by the calling-card article) ===== */
 
@@ -2527,7 +2539,7 @@ footer.site-footer-v2 {
   max-width: 640px;
   margin: 56px auto 0;
   padding-top: 40px;
-  border-top: 1px solid #e4e8ef;
+  border-top: 1px solid #f1d68a;
   text-align: center;
   font-size: 21px;
   font-style: italic;
@@ -3431,3 +3443,19 @@ button.link-button {
 }
 button.link-button:hover { opacity: 1; text-decoration-thickness: 2px; }
 button.link-button:focus-visible { outline: 3px solid rgba(10, 53, 168, 0.3); outline-offset: 2px; border-radius: 3px; }
+
+/* Career Basics article update (22 Nov 2026): hero image, workflow figure and quote blocks. */
+.ats-hero, .ats-workflow { margin: 0 0 28px; }
+.ats-hero img, .ats-workflow img { display: block; width: 100%; height: auto; max-width: 100%; border-radius: 12px; border: 1px solid var(--border); }
+.ats-workflow { margin: 20px 0; }
+.ats-workflow figcaption { font-size: .85rem; color: var(--muted); margin-top: 6px; }
+.ats-quote { margin: 32px 0; padding: 22px 0; border: 0; border-top: 1px solid #f1d68a; border-bottom: 1px solid #f1d68a; background: none; border-radius: 0; text-align: center; }
+.ats-quote p { margin: 0 0 8px; font-size: 1.0625rem; font-style: italic; color: var(--muted); }
+.ats-quote cite { display: block; font-style: normal; color: var(--muted); font-size: .9rem; }
+/* the resume and LinkedIn guides: source quotes get more air above and below, so they stand apart from the text */
+#linkedin-article-main .ats-quote, #calling-card-article-main .ats-quote { margin: 52px 0; padding: 30px 0; }
+/* the resume guide's closing box has no tinted background, like the rest of the site */
+#calling-card-article-main .ats-final-cta .final-cta-inner { background: none; }
+/* all four guides: the takeaway and closing boxes sit on the page background, like the rest of the site */
+.ats-article .ats-takeaway { background: none; }
+.ats-article .final-cta-inner { background: none; }

@@ -211,7 +211,7 @@ def _call_with_retry(label: str, system_prompt: str, user_prompt: str, tools: li
             )
         except anthropic.APIError as e:
             _diagnose("provider_error " + describe_provider_error(e))
-            raise ScratchError("We couldn't complete this right now. Please try again.") from e
+            raise ScratchError("We couldn’t complete this right now. Please try again.") from e
 
         log_usage(label, response)
         try:
@@ -219,7 +219,7 @@ def _call_with_retry(label: str, system_prompt: str, user_prompt: str, tools: li
         except ValueError as e:
             _diagnose(str(e))
 
-    raise ScratchError("We couldn't complete this right now. Please try again.")
+    raise ScratchError("We couldn’t complete this right now. Please try again.")
 
 
 def draft_entry(entry_type: str, title: str, organization: str, dates: str, description: str) -> dict:

@@ -79,10 +79,24 @@ body.pages-v4 .pv-head p { margin: 0 auto; max-width: 40rem; font-size: var(--fs
 body.pages-v4 .pv-sub { margin: 0.1rem 0 1.5rem; color: var(--muted); font-size: 1.05rem; }
 body.pages-v4 .pv-band .hv-h2, body.pages-v4 .pv-band h2 { margin: 0 0 0.4rem; font-family: var(--font-serif); font-size: var(--fs-h2); font-weight: 700; color: var(--navy); }
 body.pages-v4 .pv-guides { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; display: grid; }
-body.pages-v4 .pv-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; display: grid; flex-direction: initial; }
-@media (max-width: 900px) { body.pages-v4 .pv-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); } body.pages-v4 .pv-panel > .pv-band { padding: 2.5rem 1.25rem; } }
-@media (max-width: 700px) { body.pages-v4 .pv-guides { grid-template-columns: 1fr; } }
-@media (max-width: 480px) { body.pages-v4 .pv-tools { grid-template-columns: 1fr; } }
+body.pages-v4 .pv-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; display: grid; flex-direction: initial; }
+@media (max-width: 900px) { body.pages-v4 .pv-panel > .pv-band { padding: 2.5rem 1.25rem; } }
+@media (max-width: 700px) { body.pages-v4 .pv-guides, body.pages-v4 .pv-tools { grid-template-columns: 1fr; } }
+/* Phone: a gold line between the Learn header and the first lesson picture. */
+@media (max-width: 700px) { body.pages-v4 .pv-head-learn::after { content: ""; display: block; height: 1.5px; margin-top: 1.25rem; background: var(--gold); } }
+/* Phone (700px and under): the stacked cards get the same gold separators and blue closing line as the desktop grid. */
+@media (max-width: 700px) {
+  body.pages-v4 .pv-guides > .hv-guide, body.pages-v4 .pv-tools > * { position: relative; }
+  body.pages-v4 .pv-guides > .hv-guide + .hv-guide::before,
+  body.pages-v4 .pv-tools > * + *::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-0.625rem - 0.75px); height: 1.5px; background: var(--gold); }
+  body.pages-v4 .pv-guides::after { content: ""; grid-column: 1 / -1; height: 1.5px; margin-top: 1.5rem; background: var(--gold); }
+  body.pages-v4 #step-mode .pv-tools::after { content: ""; grid-column: 1 / -1; height: 1.5px; margin-top: 1.5rem; background: var(--gold); }
+  body.pages-v4 .pv-guides-learn::after { background: var(--gold); }
+}
+/* Career Tools, as on Learn: two columns, with the fifth tool centred under them (the same grid and gaps as Learn). */
+@media (min-width: 701px) {
+  body.pages-v4 .pv-tools > :nth-child(5) { grid-column: 1 / -1; justify-self: center; width: calc(50% - 0.625rem); }
+}
 
 /* ---------- Cards: white, a hairline, no shadow (guide tiles, tool tiles, the Career Tools buttons) ---------- */
 body.pages-v4 .hv-guide, body.pages-v4 .hv-tool, body.pages-v4 .mode-btn.hv-tool {
@@ -228,6 +242,7 @@ body.pages-v4 .about-hero h1 { font-size: var(--fs-h2); max-width: 24em; margin-
 body.pages-v4 { overflow-x: clip; }
 body.pages-v4 #step-mode.pv-panel { position: relative; left: 50%; transform: translateX(-50%); width: min(var(--wrap), 100vw); max-width: none; background: none; border: 0; padding: 0; margin-top: 0; }
 body.pages-v4 #step-mode.pv-panel > .mode-choices, body.pages-v4 #step-mode .pv-tools { padding: 0 1.5rem; box-sizing: border-box; }
+@media (max-width: 900px) { body.pages-v4 #step-mode.pv-panel > .mode-choices, body.pages-v4 #step-mode .pv-tools { padding: 0 1.25rem; } }
 body.pages-v4 #step-mode.pv-panel .pv-tools { margin-top: 0.5rem; }
 
 /* the small icon chip beside a section heading belongs to the old homepage look */
@@ -241,7 +256,7 @@ body.pages-v4.spotlight-page .input-option-toggle strong { color: var(--navy); }
 
 /* ---------- Footer: the homepage's ---------- */
 body.pages-v4 .h5-wrap { width: 100%; max-width: calc(var(--wrap) + 3rem); margin: 0 auto; padding: 0 1.5rem; }
-body.pages-v4 footer.h5-footer { margin-top: 3rem; padding: 3rem 0 2.25rem; background: #ffffff; border-top: 1px solid var(--line); text-align: left; color: var(--muted); }
+body.pages-v4 footer.h5-footer { margin-top: 3rem; padding: 1.75rem 0 2.25rem; background: #ffffff; border-top: 1px solid var(--line); text-align: left; color: var(--muted); }
 body.pages-v4 .h5-footer-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.5rem 2.5rem; }
 body.pages-v4 .h5-footer-brand p { margin: 0.35rem 0 0; font-size: 0.9rem; color: var(--muted); text-align: left; max-width: none; }
 body.pages-v4 .h5-footer .nav-logo img { height: 36px; }
@@ -258,7 +273,7 @@ body.pages-v4 .h5-footer-copy { margin: 0.6rem 0 0; max-width: none; font-size: 
 /* ---------- Guide articles (article.html rich templates): v5 colours ---------- */
 body.pages-v4 .ats-back-link, body.pages-v4 .ats-category, body.pages-v4 .ats-compare-clear .ats-compare-label { color: var(--blue); }
 body.pages-v4 .ats-header-accent { background: var(--gold); }
-body.pages-v4 .ats-header h1, body.pages-v4 .ats-body h2 { color: var(--navy); }
+body.pages-v4 .ats-header h1, body.pages-v4 .ats-body h2 { color: #003395; }
 body.pages-v4 .ats-subtitle, body.pages-v4 .ats-readtime { color: var(--muted); }
 body.pages-v4 .ats-callout { background: var(--pale); border: 1px solid var(--line); border-radius: 14px; box-shadow: none; }
 body.pages-v4 .ats-callout-summary { background: var(--tint-blue); border-color: #cfe0fb; }
@@ -267,4 +282,106 @@ body.pages-v4 .ats-compare-clear { background: var(--tint-gold); }
 
 @media (prefers-reduced-motion: reduce) {
   body:where(.pages-v4) button, body.pages-v4 .hv-guide, body.pages-v4 .hv-tool { transition: none; }
+}
+
+/* Public type scale: Learn, Videos and the Career Basics articles. Matches Home. Scoped to the chrome-v6 public pages. */
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.pv-main .pv-head p { font-size: 20px; }
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.pv-main .pv-sub { font-size: 16px; }
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.pv-main .pv-head .pv-sub { font-size: 16px; margin: 0.75rem auto 0; }
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.pv-main .hv-guide b { font-size: 18px; }
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.pv-main .hv-vdesc,
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.pv-main .hv-vfoot { font-size: 16px; }
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.pv-main .hv-vtype { font-size: 14px; }
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.ats-article .ats-subtitle { font-size: 20px; }
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7):has(#video-list) header.page-header .tagline { font-size: 20px; }
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7):has(#video-list) #video-list strong { font-size: 18px; }
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7):has(#video-list) #video-list span { font-size: 16px; }
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7):has(#video-list) #video-list span.coming-soon { font-size: 14px; }
+@media (min-width: 641px) {
+  body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.pv-main .pv-head h1 { font-size: 36px; }
+  body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.pv-main .pv-band .hv-h2 { font-size: 28px; }
+  body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7):has(#video-list) header.page-header h1 { font-size: 36px; }
+  body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.ats-article h1 { font-size: 36px; }
+  body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.ats-article h2 { font-size: 24px; }
+}
+@media (max-width: 640px) {
+  body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.pv-main .pv-head h1 { font-size: 30px; }
+  body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7):has(#video-list) header.page-header h1 { font-size: 30px; }
+  body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) main.ats-article h1 { font-size: 30px; }
+}
+/* Videos: the privacy link under the page title is centred and underlined, with the word Privacy only. */
+body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7):has(#video-list) header.page-header .privacy-under-hero { display: block; text-align: center; font-size: 0.875rem; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Improve Your Resume entry page: two labelled choices side by side, one column on phones. */
+body.pages-v4.chrome-v6:not(.dashboard-v4) .improve-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; padding: 0 1.5rem; box-sizing: border-box; }
+@media (max-width: 640px) { body.pages-v4.chrome-v6:not(.dashboard-v4) .improve-choices { grid-template-columns: 1fr; padding: 0; } }
+
+/* Separators between cards, as on the Home page. Each line starts and ends at the picture edges, and the
+   crossings meet exactly: the gap between cards is 1.25rem, the side padding is 1.4rem, the top padding is
+   1.5rem, the bottom padding is 1.3rem, and each card has a 1px border (positions are measured from the padding box). */
+@media (min-width: 701px) {
+  body.pages-v4 .pv-guides > .hv-guide { position: relative; }
+  /* Learn: a vertical line between the two columns, running through both rows */
+  body.pages-v4 .pv-guides > .hv-guide:nth-child(2)::before,
+  body.pages-v4 .pv-guides > .hv-guide:nth-child(4)::before { content: ""; position: absolute; left: calc(-0.625rem - 1.75px); width: 1.5px; background: var(--gold); }
+  body.pages-v4 .pv-guides > .hv-guide:nth-child(2)::before { top: 1.5rem; bottom: calc(-0.625rem - 1.75px); }
+  body.pages-v4 .pv-guides > .hv-guide:nth-child(4)::before { top: calc(-0.625rem - 1.75px); bottom: 1.3rem; }
+  /* Learn: one horizontal line across the top row, from the first picture edge to the last */
+  body.pages-v4 .pv-guides > .hv-guide:nth-child(1)::after,
+  body.pages-v4 .pv-guides > .hv-guide:nth-child(2)::after { content: ""; position: absolute; left: 1.4rem; bottom: calc(-0.625rem - 1.75px); height: 1.5px; background: var(--gold); }
+  body.pages-v4 .pv-guides > .hv-guide:nth-child(1)::after { right: calc(-2.65rem - 2px); }
+  body.pages-v4 .pv-guides > .hv-guide:nth-child(2)::after { right: 1.4rem; }
+}
+@media (min-width: 701px) {
+  body.pages-v4 .pv-tools > * { position: relative; }
+  /* Career Tools, as on Learn: a vertical line between the two columns, through both rows and into the gap below the second row */
+  body.pages-v4 .pv-tools > :nth-child(2)::before,
+  body.pages-v4 .pv-tools > :nth-child(4)::before { content: ""; position: absolute; left: calc(-0.625rem - 1.75px); width: 1.5px; background: var(--gold); }
+  body.pages-v4 .pv-tools > :nth-child(2)::before { top: 1.5rem; bottom: calc(-0.625rem - 1.75px); }
+  body.pages-v4 .pv-tools > :nth-child(4)::before { top: calc(-0.625rem - 1.75px); bottom: calc(-0.625rem - 1.75px); }
+  /* One horizontal line in each gap between rows, from the first picture edge to the last */
+  body.pages-v4 .pv-tools > :nth-child(1)::after,
+  body.pages-v4 .pv-tools > :nth-child(2)::after,
+  body.pages-v4 .pv-tools > :nth-child(3)::after,
+  body.pages-v4 .pv-tools > :nth-child(4)::after { content: ""; position: absolute; left: 1.4rem; bottom: calc(-0.625rem - 1.75px); height: 1.5px; background: var(--gold); }
+  body.pages-v4 .pv-tools > :nth-child(1)::after,
+  body.pages-v4 .pv-tools > :nth-child(3)::after { right: calc(-2.65rem - 2px); }
+  body.pages-v4 .pv-tools > :nth-child(2)::after,
+  body.pages-v4 .pv-tools > :nth-child(4)::after { right: 1.4rem; }
+}
+
+/* Desktop page rhythm: a tighter header and band, so the whole page reads at a glance. */
+@media (min-width: 901px) {
+  body.pages-v4 .pv-head { padding: 2rem 1.5rem 1.25rem; }
+  body.pages-v4 .pv-panel > .pv-band { padding: 2rem 1.5rem 2.25rem; }
+  body.pages-v4 #step-mode.pv-panel .pv-tools { margin-top: 2rem; }
+  body.pages-v4 #step-mode.pv-panel { padding-bottom: 1rem; }
+  body.pages-v4 .page-header { padding: 2rem 1.25rem 1.25rem; }
+  body.pages-v4 main:has(> #step-mode) { padding-top: 0; }
+  body.pages-v4 main.pv-main, body.pages-v4 main:has(> #step-mode) { padding-bottom: 1rem; }
+  body.pages-v4 .pv-panel > .pv-band { padding-bottom: 1rem; }
+  body.pages-v4 main.pv-main + footer.h5-footer, body.pages-v4 main:has(> #step-mode) + footer.h5-footer { margin-top: 1rem; }
+}
+/* A blue closing line between the last cards and the footer, as on the Home page. */
+@media (min-width: 701px) {
+  body.pages-v4 .pv-guides::after { content: ""; grid-column: 1 / -1; height: 1.5px; margin-top: 1.5rem; background: var(--gold); }
+  body.pages-v4 .pv-guides-learn::after { background: var(--gold); }
+}
+@media (min-width: 701px) {
+  body.pages-v4 #step-mode .pv-tools::after { content: ""; grid-column: 1 / -1; height: 1.5px; margin-top: 1.5rem; background: var(--gold); }
+}
+/* Career Tools page: every line gold, and a gold line between the header and the tools (phone). */
+@media (max-width: 700px) {
+  body.pages-v4 .tools-header::after { content: ""; display: block; height: 1.5px; margin-top: 1.25rem; background: var(--gold); }
+}
+
+/* Videos on the Learn grid: the same picture box as the guides, with a play mark until the video is ready */
+body.pages-v4.chrome-v6:not(.dashboard-v4) .pv-img.pv-img-video { display: flex; align-items: center; justify-content: center; background: var(--tint-blue); color: var(--blue); }
+body.pages-v4 .pv-img-video .pv-play { display: inline-flex; align-items: center; justify-content: center; width: 56px; height: 56px; border-radius: 50%; background: #ffffff; box-shadow: 0 6px 18px -8px rgba(11, 36, 84, 0.35); }
+body.pages-v4 .pv-img-video iframe { width: 100%; height: 100%; border: 0; display: block; }
+body.pages-v4 #video-list .hv-guide { cursor: default; }
+
+/* The About heading is the same size as the Learn and Home headings on desktop */
+@media (min-width: 641px) {
+  body.pages-v4.chrome-v6:not(.dashboard-v4):not(.home-v7) .about-hero h1 { font-size: 36px; }
 }

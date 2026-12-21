@@ -1242,7 +1242,7 @@ document.getElementById("job-applied-save-btn").addEventListener("click", async 
   saveBtn.disabled = true;
   try {
     if (jobState.opportunityId) {
-      // C-52: a comparison started from a saved link is recorded through that link, which checks the approved résumé.
+      // C-52: a comparison started from a saved link is recorded through that link, which checks the approved resume.
       await recordSavedJobApplication(jobState.opportunityId, document.getElementById("job-applied-date").value || null);
       document.getElementById("job-applied-form").hidden = true;
       msg.textContent = "Recorded for this saved job. It is now in your tracker, and you can add a follow-up date on the saved link.";
@@ -1286,6 +1286,7 @@ document.getElementById("job-download-btn").addEventListener("click", async () =
       throw new Error(formatErrorDetail(err.detail, `Request failed (${res.status})`));
     }
     saveResumeBlob(await res.blob(), resumeFileName(jobState.tailoredResumeData.name, jobState.jobTitle));
+    if (jobState.resumeVersionId) markResumeDownloaded(jobState.resumeVersionId);
   } catch (err) {
     // the message sits under the button; nothing on the page is cleared, so the same button can simply be pressed again
     showResumeDownloadMessage(messageEl, resumeDownloadErrorText(err));
@@ -1293,6 +1294,21 @@ document.getElementById("job-download-btn").addEventListener("click", async () =
     button.disabled = false;
   }
 });
+
+// Tells the server that a saved resume reached the browser, then refreshes the dashboard so a finished job leaves the
+// Continue Your Application line at once. If the confirmation fails, the job stays on the line until the next download.
+async function markResumeDownloaded(id) {
+  try {
+    const res = await authedFetch("/api/career/resume-versions/" + id + "/downloaded", { method: "POST" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const entry = (typeof allResumeVersions !== "undefined" ? allResumeVersions : []).find((r) => r.id === id);
+    if (entry) entry.downloaded_at = data.downloaded_at;
+    if (typeof updateDashboardSummary === "function") updateDashboardSummary();
+  } catch (_) {
+    // the job stays on the line until a later download is confirmed
+  }
+}
 
 function resetJobTarget() {
   jobState.jobDescription = "";
@@ -1429,7 +1445,7 @@ document.getElementById("job-opportunity-approve-btn").addEventListener("click",
   status.textContent = message;
 });
 
-// Records the application for a saved job through the saved-link route. The server refuses it unless a résumé is approved
+// Records the application for a saved job through the saved-link route. The server refuses it unless a resume is approved
 // for that job and the approval is still current; the check here only gives a clearer message earlier.
 async function recordSavedJobApplication(opportunityId, appliedOn) {
   // Read the link again first, so the check uses the approval as it is now (another tab may have changed it).
@@ -1437,7 +1453,7 @@ async function recordSavedJobApplication(opportunityId, appliedOn) {
   const items = typeof allOpportunities !== "undefined" ? allOpportunities : [];
   const item = items.find((o) => o.id === opportunityId);
   if (item && (!item.approval || item.approval.status !== "current")) {
-    throw new Error("Approve the résumé for this saved job before you record the application.");
+    throw new Error("Approve the resume for this saved job before you record the application.");
   }
   const res = await authedFetch("/api/career/opportunities/" + opportunityId + "/record-application", {
     method: "POST",

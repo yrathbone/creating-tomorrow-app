@@ -25,7 +25,8 @@ test("the signed-in dashboard has 16px fields too, and file, checkbox and radio 
 test("dashboard header links, brand link, main buttons and button-style links are at least 44px tall; count tiles and inline link buttons are excluded", () => {
   assert.match(v8, /body\.chrome-v6\.dashboard-v4 \.nav-links a \{[^}]*min-height: 44px; \}/);
   assert.match(v8, /body\.chrome-v6\.dashboard-v4 \.nav-logo \{[^}]*min-height: 44px; \}/);
-  assert.match(v8, /body\.chrome-v6\.dashboard-v4 main button:not\(\.stat-card\):not\(\.link-button\) \{ min-height: 44px !important; \}/);
+  // Add a link and Remove are the one exception: they match the height of the phone boxes beside them.
+  assert.match(v8, /body\.chrome-v6\.dashboard-v4 main button:not\(\.stat-card\):not\(\.link-button\):not\(\.profile-link-remove\):not\(#profile-link-add-btn\) \{ min-height: 44px !important; \}/);
   assert.match(v8, /body\.chrome-v6\.dashboard-v4 main a\.btn-secondary \{[^}]*min-height: 44px !important; \}/);
 });
 
@@ -37,7 +38,7 @@ test("the older per-page title sizes are still in pages-v4.css, but one standard
   const pages = read("pages-v4.css");
   assert.match(pages, /body\.pages-v4\.spotlight-page \.page-header h1 \{ font-size: var\(--fs-h2\); \}/); // superseded, not removed
   const block = chrome.slice(chrome.indexOf("one standard size scale on every inner page"), chrome.indexOf("one type scale on the public pages"));
-  assert.match(block, /--c6-title: clamp\(1\.75rem, 1\.3rem \+ 1\.6vw, 2\.5rem\)/);
+  assert.match(block, /--c6-title: clamp\(1\.75rem, 1\.3rem \+ 1\.6vw, 2\.25rem\)/);
   for (const sel of [".page-header h1", ".pv-head h1", ".doc-hero h1", ".about-hero h1", ".ats-header h1", ".h5-notfound h1"]) {
     assert.ok(block.includes("body.chrome-v6:not(.dashboard-v4):not(.home-v7) " + sel), sel + " uses the standard title");
   }

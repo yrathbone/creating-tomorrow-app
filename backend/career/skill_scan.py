@@ -127,7 +127,7 @@ def start_skill_scan(profile_text: str) -> dict:
             )
         except anthropic.APIError as e:
             _diagnose("provider_error " + describe_provider_error(e))
-            raise SkillScanError("We couldn't run that scan right now. Please try again.") from e
+            raise SkillScanError("We couldn’t run that scan right now. Please try again.") from e
 
         log_usage("career_skill_scan", response)
         try:
@@ -135,4 +135,4 @@ def start_skill_scan(profile_text: str) -> dict:
         except ValueError as e:
             _diagnose(str(e))
 
-    raise SkillScanError("We couldn't run that scan right now. Please try again.")
+    raise SkillScanError("We couldn’t run that scan right now. Please try again.")

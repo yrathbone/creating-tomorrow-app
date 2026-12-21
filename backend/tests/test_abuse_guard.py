@@ -16,7 +16,7 @@ from career.routes import router as career_router
 PUBLIC_AI = ["/api/analyze", "/api/refine", "/api/elevate-start", "/api/elevate-discover", "/api/elevate-finalize",
              "/api/profile-review", "/api/prepare", "/api/scratch-entry", "/api/scratch-finalize"]
 SIGNED_IN_AI = ["/skills-tidy-suggest", "/resume-start", "/resume-discover", "/job-compare", "/job-keyword-check",
-                "/job-discover", "/job-build-resume", "/build-general-resume", "/skill-scan"]
+                "/job-discover", "/job-build-resume", "/build-general-resume", "/skill-scan", "/linkedin-build"]
 CF = {"CF-Ray": "abc123-ORD", "CF-Connecting-IP": "203.0.113.7"}
 
 

@@ -9,6 +9,10 @@ body.chrome-v6.dashboard-v4 {
   --c6-blue: #003395;
   --c6-blue-deep: #002a7a;
   --c6-gold: #ffb000;
+  --v4-green: #1f7a3f;
+  --v4-green-deep: #16602f;
+  --v4-on-green: #ffffff;
+  --v4-on-blue: #ffffff;
   --c6-gold-hover: #e69f00;
   --c6-gold-footer: #e5a100;
   --c6-crimson: #c8102e;
@@ -50,63 +54,15 @@ body.chrome-v6.dashboard-v4 .site-nav button:focus-visible { outline: 3px solid 
 body.chrome-v6.dashboard-v4 .nav-links a.nav-signout { background: var(--c6-gold); border-color: var(--c6-gold); color: #071c42; border-radius: 10px; }
 body.chrome-v6.dashboard-v4 .nav-links a.nav-signout:hover { background: var(--c6-gold-hover); border-color: var(--c6-gold-hover); color: #071c42; }
 
-/* ---------- footer: layout ---------- */
-body.chrome-v6.dashboard-v4 footer.h5-footer { padding-bottom: 0; border-top: 0; }
-body.chrome-v6.dashboard-v4 footer.h5-footer::after { content: ""; display: block; height: 3.25rem; margin-top: 2.25rem; background: var(--c6-blue); }
-body.chrome-v6.dashboard-v4 .h5-footer .h5-wrap { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "nav legal" "privacy privacy" "copy brand"; align-items: center; column-gap: 2.5rem; row-gap: 1.5rem; }
-body.chrome-v6.dashboard-v4 .h5-footer .h5-wrap:not(:has(.h5-footer-privacy)) { grid-template-areas: "nav legal" "copy brand"; }
-body.chrome-v6.dashboard-v4 .h5-footer-row { display: contents; }
-body.chrome-v6.dashboard-v4 .h5-footer-nav { grid-area: nav; }
-body.chrome-v6.dashboard-v4 .h5-footer .footer-links { grid-area: legal; justify-self: end; }
-body.chrome-v6.dashboard-v4 .h5-footer-copy { grid-area: copy; margin: 0; max-width: none; }
-body.chrome-v6.dashboard-v4 .h5-footer-brand { grid-area: brand; justify-self: end; }
-/* the privacy sentence uses the full footer width, so on a desktop it stays on one line (on a phone it wraps as it must) */
-body.chrome-v6.dashboard-v4 .h5-footer-privacy { grid-area: privacy; justify-self: center; max-width: none; margin: 0.75rem 0 0.25rem; text-align: center; color: #000000; }
-/* free-tools wording: the first words are underlined, which sets that promise apart from the signed-in side, where data is saved */
-body.chrome-v6.dashboard-v4 .h5-footer-privacy .h5-nosave { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
 
-/* ---------- footer: colours ---------- */
-body.chrome-v6.dashboard-v4 .h5-footer .nav-wordmark-title { color: var(--c6-blue); }
-body.chrome-v6.dashboard-v4 .h5-footer .nav-wordmark-gold { color: var(--c6-gold-footer); }
-/* only Privacy and Terms (and the & between them) are crimson */
-body.chrome-v6.dashboard-v4 .h5-footer .footer-links a:nth-of-type(-n+2) { color: var(--c6-crimson); }
-body.chrome-v6.dashboard-v4 .h5-footer .footer-links a:nth-of-type(-n+2):hover { color: var(--c6-crimson-deep); }
-body.chrome-v6.dashboard-v4 .h5-footer .footer-links .h5-amp { color: var(--c6-crimson); }
-
-/* ---------- phone ---------- */
-@media (max-width: 1000px) {
-  body.chrome-v6.dashboard-v4 .h5-footer .h5-wrap,
-  body.chrome-v6.dashboard-v4 .h5-footer .h5-wrap:not(:has(.h5-footer-privacy)) { grid-template-columns: 1fr; grid-template-areas: "brand" "nav" "legal" "privacy" "copy"; row-gap: 1.1rem; }
-  body.chrome-v6.dashboard-v4 .h5-footer .footer-links,
-  body.chrome-v6.dashboard-v4 .h5-footer-brand { justify-self: start; }
-  body.chrome-v6.dashboard-v4 .h5-footer-privacy { justify-self: start; text-align: left; margin: 0.5rem 0 0; }
-}
-/* ---------- footer links: tap targets of at least 44px (WCAG 2.5.5), without changing how the text looks ---------- */
-body.chrome-v6.dashboard-v4 .h5-footer .h5-footer-nav a,
-body.chrome-v6.dashboard-v4 .h5-footer .footer-links a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; padding: 0 0.25rem; }
-body.chrome-v6.dashboard-v4 .h5-footer .footer-links { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.4rem; }
-body.chrome-v6.dashboard-v4 .h5-footer .h5-footer-nav { gap: 0 1.2rem; }
 
 /* ---------- no bold: the same rule as the public pages (regular text, medium buttons and nav, bold logo lettering) ---------- */
 body.chrome-v6.dashboard-v4 * { font-weight: 400 !important; }
 body.chrome-v6.dashboard-v4 button, body.chrome-v6.dashboard-v4 .btn-primary, body.chrome-v6.dashboard-v4 .btn-secondary,
 body.chrome-v6.dashboard-v4 .btn-green, body.chrome-v6.dashboard-v4 .btn-crimson, body.chrome-v6.dashboard-v4 .btn-danger,
-body.chrome-v6.dashboard-v4 .nav-links a, body.chrome-v6.dashboard-v4 .next-step-btn { font-weight: 500 !important; }
+body.chrome-v6.dashboard-v4 .nav-links a { font-weight: 500 !important; }
 body.chrome-v6.dashboard-v4 p b, body.chrome-v6.dashboard-v4 p strong, body.chrome-v6.dashboard-v4 li b, body.chrome-v6.dashboard-v4 li strong { font-weight: 500 !important; }
 body.chrome-v6.dashboard-v4 .nav-wordmark, body.chrome-v6.dashboard-v4 .nav-wordmark * { font-weight: 700 !important; }
-
-/* ---------- "Your next step": a calm white band (no yellow wash or gold edge) with a smaller supporting sentence ---------- */
-body.chrome-v6.dashboard-v4 .next-step { background: #ffffff; background-image: none; box-shadow: none; border-bottom: 1px solid var(--v4-line-soft); }
-body.chrome-v6.dashboard-v4 .next-step p#next-step-text { font-size: 0.84rem; line-height: 1.4; }
-
-/* ---------- the next-step band can carry a second button (Continue comparison beside Open my applications) ---------- */
-body.chrome-v6.dashboard-v4 .next-step-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
-body.chrome-v6.dashboard-v4 .next-step-btn-secondary { background: #ffffff; color: var(--v4-blue); border: 2px solid var(--v4-blue); box-shadow: none; }
-body.chrome-v6.dashboard-v4 .next-step-btn-secondary:hover { background: #ffffff; color: var(--v4-blue-deep); border-color: var(--v4-blue-deep); }
-body.chrome-v6.dashboard-v4 .next-step-btn-secondary[hidden] { display: none; }
-@media (max-width: 640px) {
-  body.chrome-v6.dashboard-v4 .next-step-actions { width: 100%; flex-direction: column; align-items: stretch; }
-}
 
 /* ---------- the Discover Your Fit card shows only "+ Add a job": Continue comparison lives in the next-step band ----------
    The card's own Continue button stays in the page (hidden) because the band's button presses it, so there is one reopen flow. */
@@ -133,7 +89,7 @@ body.chrome-v6.dashboard-v4 select { font-size: 1rem; }
 body.chrome-v6.dashboard-v4 .nav-links a { display: inline-flex; align-items: center; min-height: 44px; }
 body.chrome-v6.dashboard-v4 .nav-logo { display: inline-flex; align-items: center; min-height: 44px; }
 /* !important here only: older, more specific rules set 40px minimums on individual buttons (Add a job, Edit profile, Delete account, feedback) */
-body.chrome-v6.dashboard-v4 main button:not(.stat-card):not(.link-button) { min-height: 44px !important; }
+body.chrome-v6.dashboard-v4 main button:not(.stat-card):not(.link-button):not(.profile-link-remove):not(#profile-link-add-btn) { min-height: 44px !important; }
 body.chrome-v6.dashboard-v4 main a.btn-secondary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px !important; }
 /* the five count tiles share the row equally: every tile after the first carried a stray 8px left margin, so the first looked wider */
 body.chrome-v6.dashboard-v4 .snapshot-card .stat-row .stat-card { margin: 0; }
@@ -177,3 +133,385 @@ body.chrome-v6.dashboard-v4 .evidence-chip-question { border: 2px solid var(--c6
 body.chrome-v6.dashboard-v4 .evidence-chip-none { border-color: currentColor; color: var(--muted, inherit); }
 body.chrome-v6.dashboard-v4 .evidence-group { margin: 1rem 0; }
 body.chrome-v6.dashboard-v4 .evidence-group-heading { margin: 0 0 0.25rem; font-size: 1.05rem; color: var(--c6-blue); }
+
+/* ---------- footer: shared with the public pages (copied from chrome-v6.css, dashboard selectors) ---------- */
+/* the shared footer on the dashboard: the same layout, colours and spacing as the public pages */
+body.chrome-v6.dashboard-v4 footer.h5-footer { max-width: none; margin: 3rem 0 0; padding: 1.35rem 0 0; text-align: left; background: white; border: 0; color: var(--v4-muted); }
+/* ---------- footer: layout ---------- */
+body.chrome-v6.dashboard-v4 footer.h5-footer { padding-top: 1.35rem; padding-bottom: 0; border-top: 0; }
+body.chrome-v6.dashboard-v4 footer.h5-footer::after { content: ""; display: block; height: 2.5rem; margin-top: 0.9rem; background: var(--c6-blue); }
+body.chrome-v6.dashboard-v4 .h5-footer .h5-wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "nav legal" "copy brand" "privacy plink"; align-items: center; column-gap: 2.5rem; row-gap: 0.6rem; }
+body.chrome-v6.dashboard-v4 .h5-footer .h5-wrap:not(:has(.h5-footer-privacy)) { grid-template-areas: "nav legal" "copy brand" ". plink"; }
+body.chrome-v6.dashboard-v4 .h5-footer-row { display: contents; }
+body.chrome-v6.dashboard-v4 .h5-footer-nav { grid-area: nav; }
+body.chrome-v6.dashboard-v4 .h5-footer .footer-links { grid-area: legal; justify-self: end; }
+body.chrome-v6.dashboard-v4 .h5-footer-copy { grid-area: copy; align-self: start; margin: 0; max-width: none; }
+body.chrome-v6.dashboard-v4 .h5-footer-brand { grid-area: brand; justify-self: end; background: none; padding: 0; border-radius: 0; }
+/* the footer mark: the sun circle alone, in the bottom-right corner, with no navy panel behind it */
+body.chrome-v6.dashboard-v4 .h5-footer .nav-logo img { box-sizing: content-box; height: 46px; padding: 6px; background: white; border-radius: 50%; }
+/* the wordmark and tagline are not shown; the wordmark stays in the page for screen readers */
+body.chrome-v6.dashboard-v4 .h5-footer-brand .nav-wordmark { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+body.chrome-v6.dashboard-v4 .h5-footer-brand p { display: none; }
+/* the privacy sentence sits under the copyright, on the left; the Privacy link sits under the footer logo, on the right */
+body.chrome-v6.dashboard-v4 .h5-footer-privacy { grid-area: privacy; justify-self: start; max-width: none; margin: 0; text-align: left; color: black; }
+/* on a wide screen the privacy sentence stays on one line, so the footer is one line shorter */
+@media (min-width: 1200px) { body.chrome-v6.dashboard-v4 .h5-footer-privacy { white-space: nowrap; } }
+body.chrome-v6.dashboard-v4 .h5-footer-privacy-link { grid-area: plink; justify-self: end; margin: 0; }
+body.chrome-v6.dashboard-v4 .h5-footer-privacy-link a { color: var(--c6-blue); text-decoration: underline; text-underline-offset: 3px; }
+/* free-tools wording: the first words are underlined, which sets that promise apart from the signed-in side, where data is saved */
+body.chrome-v6.dashboard-v4 .h5-footer-privacy .h5-nosave { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+
+/* ---------- footer: colours ---------- */
+/* F-12 (founder, 2026-11-10): the footer wordmark sits on the navy band, so its colours are the header colours: white and the header gold. */
+body.chrome-v6.dashboard-v4 .h5-footer .nav-wordmark-title { color: white; }
+body.chrome-v6.dashboard-v4 .h5-footer .nav-wordmark-gold { color: var(--c6-gold); }
+/* only Privacy and Terms (and the & between them) are crimson */
+body.chrome-v6.dashboard-v4 .h5-footer .footer-links a:nth-of-type(1) { color: var(--c6-crimson); }
+body.chrome-v6.dashboard-v4 .h5-footer .footer-links a:nth-of-type(1):hover { color: var(--c6-crimson-deep); }
+body.chrome-v6.dashboard-v4 .h5-footer .footer-links .h5-amp { color: var(--c6-crimson); }
+
+/* ---------- phone ---------- */
+@media (max-width: 1000px) {
+  body.chrome-v6.dashboard-v4 .h5-footer .h5-wrap { grid-template-columns: 1fr; grid-template-areas: "brand" "nav" "legal" "copy" "privacy" "plink"; row-gap: 0.8rem; }
+  body.chrome-v6.dashboard-v4 .h5-footer .h5-wrap:not(:has(.h5-footer-privacy)) { grid-template-areas: "brand" "nav" "legal" "copy" "plink"; }
+  body.chrome-v6.dashboard-v4 .h5-footer .footer-links,
+  body.chrome-v6.dashboard-v4 .h5-footer-brand { justify-self: start; }
+  body.chrome-v6.dashboard-v4 .h5-footer-privacy { justify-self: start; text-align: left; margin: 0.35rem 0 0; }
+  body.chrome-v6.dashboard-v4 .h5-footer-privacy-link { justify-self: start; }
+}
+
+/* ---------- footer links: tap targets of at least 44px (WCAG 2.5.5), without changing how the text looks ---------- */
+body.chrome-v6.dashboard-v4 .h5-footer .h5-footer-nav a,
+body.chrome-v6.dashboard-v4 .h5-footer .footer-links a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; padding: 0 0.25rem; }
+body.chrome-v6.dashboard-v4 .h5-footer .footer-links { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.4rem; }
+body.chrome-v6.dashboard-v4 .h5-footer .h5-footer-nav { gap: 0 1.2rem; }
+
+/* ---------- headings: the dashboard's page title and card headings use the site's royal blue ---------- */
+body.chrome-v6.dashboard-v4 .dashboard-hero h1,
+body.chrome-v6.dashboard-v4 .dashboard-grid > .card .dashboard-card-header h2 { color: var(--c6-blue); }
+
+/* ---------- buttons: the same 10px corners as the site's buttons (inputs and cards keep their own radius) ---------- */
+body.chrome-v6.dashboard-v4 .dashboard-hero-actions button,
+body.chrome-v6.dashboard-v4 .dashboard-grid > .card .btn-secondary,
+body.chrome-v6.dashboard-v4 .btn-danger,
+body.chrome-v6.dashboard-v4 .btn-danger-outline { border-radius: 10px; }
+
+/* ---------- type: the dashboard matches the public site: 36px page title (30px on phones), 24px section heading, 20px card title, 16px body text in near-black ---------- */
+body.chrome-v6.dashboard-v4 .dashboard-hero h1 { font-size: 36px; }
+body.chrome-v6.dashboard-v4 .dashboard-hero > p { font-size: 16px; font-weight: 400; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .dashboard-grid > .card .dashboard-card-header h2 { font-size: 20px; }
+@media (max-width: 620px) {
+  body.chrome-v6.dashboard-v4 .dashboard-hero h1 { font-size: 30px; }
+}
+
+/* ---------- gold: the dashboard's gold accents use the site's gold (the same amber as the public pages) on phones, iPads and laptops ---------- */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-certifications,
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-languages,
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-resumes,
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-linkedin { --edge: var(--c6-gold); }
+body.chrome-v6.dashboard-v4 .mc-progress-bar span.done { background: linear-gradient(90deg, var(--c6-gold), var(--c6-gold-hover)); }
+body.chrome-v6.dashboard-v4 .mc-progress.complete .mc-progress-bar span.done { background: linear-gradient(90deg, var(--c6-gold), var(--c6-gold-hover)); }
+body.chrome-v6.dashboard-v4 .skill-tone-1 { --tone: var(--c6-gold-hover); }
+
+/* ---------- gold section lines at every width (phones, iPads and laptops): the dashboard's section dividers and the next-step band use the site's gold. The General Resume card is coloured by its id in the main stylesheet, so it is targeted by id too. ---------- */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .card { border-top: 1.5px solid var(--c6-gold); }
+body.chrome-v6.dashboard-v4 .dashboard-grid > .card#general-resume-card { border-top-color: var(--c6-gold); }
+
+/* ---------- the privacy link sits under the hero on the right, with the same space the home page gives its Privacy line ---------- */
+body.chrome-v6.dashboard-v4 .dash-panel > .privacy-mark { display: block; text-align: right; margin: 0.5rem 0 1.25rem; padding: 0 0.5rem; font-size: 1rem; }
+
+/* ---------- Discover Your Fit and Showcase your experience: their headings and empty-state buttons are centred, and the grey lines beside them are gold (the line above the Career Profile strip, and the divider between the two cards on laptops) ---------- */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .resume-card .dashboard-card-header { justify-content: flex-start; }
+body.chrome-v6.dashboard-v4 #general-resume-empty { text-align: left; }
+body.chrome-v6.dashboard-v4 .dash-panel > .cp-status { border-top: 1.5px solid var(--c6-gold); }
+@media (min-width: 1000px) {
+  body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card { border-right: 1.5px solid var(--c6-gold); }
+}
+
+/* ---------- the Discover Your Fit and Showcase row: two equal halves on laptops, so the divider between them sits in the middle of the row ---------- */
+@media (min-width: 1000px) {
+  body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card { grid-column: span 6; }
+  body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .resume-card { grid-column: span 6; }
+}
+
+/* Your tools card, under My Career: the tile row matches My Career and See your progress, and each tile opens its own links. */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .tools-card { grid-column: 1 / -1; }
+body.chrome-v6.dashboard-v4 .dashboard-grid > .tools-card .stat-row.tools-row { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+body.chrome-v6.dashboard-v4 .tools-card #tools-panels > .snapshot-panel { margin-top: 0.8rem; padding: 1.05rem 1.2rem; background: transparent; border: 1px solid var(--v4-line); border-radius: 12px; box-shadow: none; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; padding: 0.75rem 0; border-top: 1px solid var(--v4-line-soft); }
+body.chrome-v6.dashboard-v4 .tools-card .tool-text { min-width: 0; flex: 1 1 220px; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-text p { margin: 0; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-name { font-weight: 500; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .tools-card .tool-text .hint { margin-top: 0.15rem; }
+@media (max-width: 620px) {
+  body.chrome-v6.dashboard-v4 .tools-card .tool-links > button { width: 100%; }
+}
+
+/* Draft A: My career profile comes first, the Your tools header carries Refine my LinkedIn, and two placeholders wait for job tracking and career matches. */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .tools-card .tools-head { justify-content: space-between; flex-wrap: wrap; gap: 0.6rem 1rem; }
+body.chrome-v6.dashboard-v4 .tools-card .tools-linkedin { min-height: 44px; }
+body.chrome-v6.dashboard-v4 .dashboard-grid > .placeholder-card { grid-column: 1 / -1; border-style: dashed; }
+body.chrome-v6.dashboard-v4 .placeholder-card .hint { margin: 0.3rem 0 0; }
+
+/* Your tools: five tool tiles, each with a short line and one action. Coming-next tools show a tag instead. */
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 0.5rem; border: 1px solid var(--v4-line-soft); border-radius: 12px; padding: 0.9rem 1rem; margin: 0; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item.tool-next { border: 1.5px solid var(--c6-blue); }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item .tool-text { flex: none; min-width: 0; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tile-item .tool-text .hint { margin-top: 0.15rem; }
+body.chrome-v6.dashboard-v4 .tools-card .soon { font-size: 0.8rem; color: var(--v4-muted); border: 1px dashed var(--v4-line); border-radius: 6px; padding: 2px 8px; }
+
+/* Discover your fit: the card stays hidden until its tile opens it, then takes the full row with no divider. */
+body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card { grid-column: 1 / -1; }
+body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .activity-card > .job-card[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .job-card .job-close { margin-left: auto; }
+@media (min-width: 1000px) {
+  body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .job-card { border-right: 0; }
+}
+
+/* Showcase your experience: the card stays hidden until its button in My career profile opens it, then takes the full row. */
+body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .resume-card { grid-column: 1 / -1; }
+body.chrome-v6.dashboard-v4 .dash-panel > .dashboard-grid > .resume-card[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .resume-card .general-close { margin-left: auto; }
+
+/* Discover and Showcase forms open inside their own area, right beneath the tile or button: no card of their own. */
+body.chrome-v6.dashboard-v4 .activity-card .job-card,
+body.chrome-v6.dashboard-v4 .profile-card .resume-card {
+  border: 0; border-top: 1px solid var(--v4-line-soft); border-radius: 0; box-shadow: none; background: transparent; background-image: none;
+  padding: 1rem 0 0; margin: 0.8rem 0 0; grid-column: auto;
+}
+body.chrome-v6.dashboard-v4 .activity-card .job-card .dashboard-card-header,
+body.chrome-v6.dashboard-v4 .profile-card .resume-card .dashboard-card-header { padding: 0; }
+
+/* Your tools tiles: the same look as the stat tiles above, with the title only. */
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { align-items: center; justify-content: flex-start; text-align: center; gap: 0.45rem; padding: 12px 10px; border: 1px solid var(--v4-line); border-radius: 12px; margin: 0; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item.tool-next { border: 1px solid var(--v4-line); }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item .soon { margin-top: 0; }
+
+/* Job matches: the Notify me setting sits under the tile title, small and muted, until notifications are built. */
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-setting { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--v4-muted); }
+
+/* The hidden Download my information row and its hint stay out of the page; the delete panel uses the buttons inside. */
+body.chrome-v6.dashboard-v4 .export-row[hidden], body.chrome-v6.dashboard-v4 .export-hint[hidden] { display: none; }
+
+/* Your tools tiles: the same top colour bar, one font and one size as the stat tiles above. */
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item { border-top: 3px solid var(--edge); }
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .tool-tiles .stat-number { font-style: normal; color: var(--v4-ink); font-size: 0.98rem; font-weight: 750; }
+body.chrome-v6.dashboard-v4 .tools-card .tool-tiles .tool-tile-item > :last-child { margin-top: auto; }
+/* Refine My LinkedIn gets a pencil icon like the other tools (the stat tiles hide the icon for this one). */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-linkedin::before { display: block; }
+body.chrome-v6.dashboard-v4 .stat-linkedin { --tile-icon: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%230756ed%22%20stroke-width=%222.5%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M4%2020h4L19%209l-4-4L4%2016z%22/%3E%3Cpath%20d=%22M13.5%206.5l4%204%22/%3E%3C/svg%3E"); }
+/* One size and one blue for the dashboard tiles: My Career Profile, My Job Search and Your Tools share one height with the text centred,
+   and the tile titles, numbers and labels, plus the Career Foundation title, use the card-heading blue.
+   My Career Profile and My Job Search boxes have no extra height, so each row is as tall as its content. */
+body.chrome-v6.dashboard-v4 #career-stat-row .stat-card, body.chrome-v6.dashboard-v4 #activity-stat-row .stat-card { display: flex; flex-direction: column; justify-content: center; }
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-number,
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-label { color: var(--c6-blue); }
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress-title { color: var(--c6-blue); }
+/* One size for the boxes: the number and the label in every dashboard box (My Career Profile, My Job Search and Your Tools) use the name's size, 0.98rem. */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-number,
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card .stat-label { font-size: 0.98rem; }
+
+/* Edit Profile is green (the site's green, white text, a darker green on hover), and the Career Foundation label turns green once it is complete. */
+body.chrome-v6.dashboard-v4 #edit-profile-btn { background: var(--c6-blue); border-color: var(--c6-blue); color: var(--v4-on-blue); min-height: 48px; padding: 0.6rem 1.3rem; font-size: 1.02rem; }
+body.chrome-v6.dashboard-v4 #edit-profile-btn:hover { background: var(--c6-blue-deep); border-color: var(--c6-blue-deep); color: var(--v4-on-blue); }
+body.chrome-v6.dashboard-v4 .mc-progress.complete .mc-progress-sub { color: var(--v4-green); }
+
+/* The editor: its top header has the title with Save and Cancel on the right. */
+body.chrome-v6.dashboard-v4 .editor-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; flex-wrap: wrap; }
+body.chrome-v6.dashboard-v4 .editor-head h2 { margin: 0; }
+body.chrome-v6.dashboard-v4 .editor-head-actions { display: flex; gap: 0.6rem; }
+
+/* Save and Cancel are the same size wherever they sit together: the resume header and the editor top header. */
+body.chrome-v6.dashboard-v4 .mc-identity-actions button,
+body.chrome-v6.dashboard-v4 .editor-head-actions button { min-width: 8.5rem; min-height: 46px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 0.55rem 1.2rem; font-size: 1rem; }
+
+/* The strip shows the whole contact line and the links, with nothing cut off. */
+body.chrome-v6.dashboard-v4 #cp-contact { white-space: normal; overflow: visible; text-overflow: clip; }
+body.chrome-v6.dashboard-v4 .cp-links { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; margin-top: 0.15rem; }
+body.chrome-v6.dashboard-v4 .cp-links[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .cp-links a { font-size: 0.84rem; color: var(--c6-blue); text-decoration: underline; text-underline-offset: 2px; }
+
+/* The links in the resume header form: one row per link, the name box only for Other. */
+body.chrome-v6.dashboard-v4 .profile-links-field { display: grid; gap: 0.4rem; }
+body.chrome-v6.dashboard-v4 .profile-links-field[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .profile-links-label { font-weight: 600; font-size: 0.85rem; color: var(--v4-ink); }
+/* Each link is stacked, one box under another: the choice, the text, then Remove. Add a link follows below them. */
+body.chrome-v6.dashboard-v4 .profile-link-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; align-items: stretch; margin: 0; max-width: 350px; }
+body.chrome-v6.dashboard-v4 .profile-link-row select { width: 100%; font: inherit; font-size: 0.92rem; padding: 0.5rem 0.6rem; border: 1px solid var(--v4-line); border-radius: 8px; background: transparent; min-width: 0; box-sizing: border-box; }
+body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-label,
+body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-url { width: 100%; min-width: 0; }
+body.chrome-v6.dashboard-v4 .profile-link-row .profile-link-remove { width: 100%; min-height: 39.6px; height: 39.6px; padding-top: 0; padding-bottom: 0; box-sizing: border-box; border-radius: 8px; }
+/* Add a link and Remove share one line: two halves of the phone line's width, so the pair sits on the Phone box's line. */
+body.chrome-v6.dashboard-v4 .profile-link-actions { display: grid; grid-template-columns: 121px 121px; column-gap: 8px; align-items: center; }
+body.chrome-v6.dashboard-v4 .profile-link-more { margin: 0.5rem 0 -1.7px; font-size: 0.85rem; font-weight: 600; color: var(--v4-ink); line-height: 1.5; }
+
+/* Manage Your Experience is gold, the same as the other start-here button. */
+body.chrome-v6.dashboard-v4 #upload-resume-btn { background: var(--v4-gold); border-color: var(--v4-gold); color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 #upload-resume-btn:hover { background: var(--v4-gold-deep); border-color: var(--v4-gold-deep); color: var(--v4-ink); }
+
+/* The Career Profile row runs three columns side by side: Edit Your Profile, the name and details, then the Career Foundation progress. The gaps between them are plain space, with no separator lines. */
+body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: 206px minmax(0, 1fr) minmax(0, 15rem); align-items: center; column-gap: 1.5rem; padding-left: 1.75rem; }
+body.chrome-v6.dashboard-v4 .cp-edit { grid-column: 1; grid-row: 1; justify-self: start; }
+body.chrome-v6.dashboard-v4 .cp-id { grid-column: 2; grid-row: 1; }
+/* On a wide screen the Y sits just before the name, so the name, contact line and LinkedIn link line up above the LinkedIn box. */
+@media (min-width: 801px) {
+  body.chrome-v6.dashboard-v4 .cp-avatar { margin-left: 3.4rem; }
+}
+/* On a wide screen the Career Foundation strip sits above the Preferred Resume Layout, on the same left edge. */
+@media (min-width: 801px) {
+  body.chrome-v6.dashboard-v4 .cp-status .mc-progress { margin-left: -2.36rem; }
+}
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: flex-start; gap: 0.4rem; padding: 0; min-width: 0; }
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress-body { flex: 1 1 auto; min-width: 0; text-align: left; }
+body.chrome-v6.dashboard-v4 .cp-status .mc-progress.complete .mc-progress-mascot { position: static; display: block; flex: none; width: 22px; height: auto; }
+
+/* Two buttons share one width and one left edge, between the two guide lines: Edit Your Profile and Manage Your Experience. Their left edge is the hero's text edge. */
+body.chrome-v6.dashboard-v4 #edit-profile-btn,
+body.chrome-v6.dashboard-v4 #upload-resume-btn { width: 206px; box-sizing: border-box; white-space: nowrap; padding-left: 0.75rem; padding-right: 0.75rem; }
+body.chrome-v6.dashboard-v4 #upload-resume-btn { font-size: 0.9rem; }
+
+/* On a narrower screen the strip stacks: Edit Your Profile, then the name and details, then the progress, each on its own line. */
+@media (max-width: 800px) {
+  body.chrome-v6.dashboard-v4 .cp-row { grid-template-columns: minmax(0, 1fr); row-gap: 0.7rem; padding-left: 1.2rem; }
+  body.chrome-v6.dashboard-v4 .cp-edit { grid-column: 1; grid-row: 1; width: auto; }
+  body.chrome-v6.dashboard-v4 .cp-id { grid-column: 1; grid-row: 2; }
+  body.chrome-v6.dashboard-v4 .cp-status .mc-progress { grid-column: 1; grid-row: 3; }
+}
+
+/* Add a link and the preferred resume layout are the same size, one under the other. */
+body.chrome-v6.dashboard-v4 #profile-resume-layout,
+body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; min-height: 46px; box-sizing: border-box; font-size: 0.95rem; border-radius: 8px; }
+body.chrome-v6.dashboard-v4 #profile-link-add-btn { max-width: 350px; }
+body.chrome-v6.dashboard-v4 #profile-link-add-btn { width: 100%; max-width: none; min-height: 39.6px; height: 39.6px; padding-top: 0; padding-bottom: 0; }
+
+/* The resume header form sits right under Edit Your Profile, on the same left edge. The heading starts the left column, and the name, then city, phone and email, sit directly under it. The links sit beside them, in their own column, and the preferred layout stays on the right. Save and Cancel sit under them, on the lane edge. */
+/* The resume header form sits on a soft gold ground, from the dashboard's gold wash. */
+body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { max-width: none; margin: 0; padding-left: 1.75rem; display: grid; grid-template-columns: 250px minmax(0, 1fr) 230px; gap: 0.6rem 1.4rem; align-items: start; background: var(--v4-gold-wash); }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-section { display: grid; gap: 0.5rem; align-content: start; min-width: 0; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-text { grid-column: 1; grid-row: 1; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-name { grid-column: 1; grid-row: 2; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-contact { grid-column: 1; grid-row: 3; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { grid-column: 2; grid-row: 2 / span 2; margin-left: 3.7rem; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 3; grid-row: 2 / span 2; align-self: start; justify-self: center; margin-left: -4.7rem; }
+/* The note sits on the City label's line, and the address box on the City box's line. */
+body.chrome-v6.dashboard-v4 #profile-basics-form .profile-link-row > .hint { margin: 0.6rem 0 -1.3px; }
+/* The preview box shows one third of the three-page picture; data-layout picks which third. */
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview { margin: 0.6rem auto 0; width: 220px; }
+/* On a wide screen the enlarged preview hangs below the menu, so it does not push the rows of the form down. */
+@media (min-width: 801px) {
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { position: relative; }
+  body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview { position: absolute; top: 100%; left: 0; margin: 0.6rem 0 0; }
+}
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page { width: 220px; box-sizing: border-box; aspect-ratio: 1 / 1.26; border: 1px solid var(--v4-line); border-radius: 6px; background-image: url("layout-previews/resume-layouts.png"); background-repeat: no-repeat; background-size: 300% auto; background-position: 0% 0; padding: 0; display: block; cursor: zoom-in; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page[data-layout="modern"] { background-position: 50% 0; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page[data-layout="traditional"] { background-position: 100% 0; }
+/* The menu matches the Your name box: the same width and height, and its top edge on the same line. */
+body.chrome-v6.dashboard-v4 #profile-basics-form #profile-resume-layout { width: 250px; min-height: 38px; height: 38px; box-sizing: border-box; margin-top: 0.4rem; }
+/* The enlarged preview: the same picture at a larger size, in a dialog that opens when the small preview is clicked. */
+body.chrome-v6.dashboard-v4 .layout-preview-dialog { width: min(92vw, 520px); max-height: 92vh; padding: 1rem; border: 1px solid var(--v4-line); border-radius: 12px; box-shadow: var(--v4-shadow); }
+body.chrome-v6.dashboard-v4 .layout-preview-dialog::backdrop { background: var(--v4-ink); opacity: 0.5; }
+body.chrome-v6.dashboard-v4 .layout-preview-large { width: 100%; box-sizing: border-box; aspect-ratio: 1 / 1.26; border: 1px solid var(--v4-line); border-radius: 6px; background-image: url("layout-previews/resume-layouts.png"); background-repeat: no-repeat; background-size: 300% auto; background-position: 0% 0; }
+body.chrome-v6.dashboard-v4 .layout-preview-large[data-layout="modern"] { background-position: 50% 0; }
+body.chrome-v6.dashboard-v4 .layout-preview-large[data-layout="traditional"] { background-position: 100% 0; }
+body.chrome-v6.dashboard-v4 .layout-preview-close { margin-top: 0.75rem; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1 / -1; }
+/* Beside the links, the Your name box has the same top edge and height as the LinkedIn box. */
+@media (min-width: 801px) {
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-name input#profile-display-name { margin-top: 0.4rem; height: 38px; box-sizing: border-box; }
+}
+@media (max-width: 800px) {
+  body.chrome-v6.dashboard-v4 #profile-basics-form.mc-identity { grid-template-columns: minmax(0, 1fr); }
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-text,
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-name,
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-contact,
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links,
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 1; grid-row: auto; }
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { margin-left: 0; }
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1; }
+}
+
+/* Save and Cancel sit level: the secondary button's own top margin is cleared, so the two line up. */
+body.chrome-v6.dashboard-v4 .mc-identity-actions button, body.chrome-v6.dashboard-v4 .editor-head-actions button { margin: 0; }
+
+/* Interview rounds on an application card: one row per round, then a small form for the next one. */
+body.chrome-v6.dashboard-v4 .application-interviews { display: grid; gap: 0.45rem; margin-top: 0.3rem; padding-top: 0.5rem; border-top: 1px solid var(--v4-line); }
+body.chrome-v6.dashboard-v4 .application-interviews-head { margin: 0; font-size: 0.82rem; font-weight: 700; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .application-interview-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+body.chrome-v6.dashboard-v4 .application-interview { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; font-size: 0.82rem; }
+body.chrome-v6.dashboard-v4 .application-interview-when { font-weight: 650; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .application-interview-notes { flex: 1 1 8rem; min-width: 0; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .application-interview-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
+body.chrome-v6.dashboard-v4 .application-interview-field { display: grid; gap: 0.2rem; font-size: 0.76rem; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .application-interview-form input { min-height: 44px; }
+body.chrome-v6.dashboard-v4 .application-interview-form input[name="interview-notes"],
+body.chrome-v6.dashboard-v4 .application-interview-form input[name="interview-who"] { flex: 1 1 10rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 .application-interview-editor[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .application-interview-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; }
+body.chrome-v6.dashboard-v4 .application-interview-with { color: var(--v4-ink); font-size: 0.82rem; }
+body.chrome-v6.dashboard-v4 .application-interview-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-left: auto; }
+body.chrome-v6.dashboard-v4 .application-interview-actions button { min-height: 44px; }
+body.chrome-v6.dashboard-v4 .application-interview-editor { margin-top: 0.4rem; width: 100%; }
+body.chrome-v6.dashboard-v4 .application-interview-form button { min-height: 44px; }
+body.chrome-v6.dashboard-v4 .application-interview-error { flex-basis: 100%; margin: 0; }
+body.chrome-v6.dashboard-v4 .app-card-interview { font-size: 0.76rem; font-weight: 650; color: var(--v4-ink); }
+
+/* The Interviews count tile in My job search: a calendar icon, the same white card with a blue top edge as its neighbours. */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-interviews { --edge: var(--c6-blue); background: var(--v4-card); }
+body.chrome-v6.dashboard-v4 .stat-interviews { --tile-icon: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%230756ed%22%20stroke-width=%222.5%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Crect%20x=%223%22%20y=%225%22%20width=%2218%22%20height=%2216%22%20rx=%222%22/%3E%3Cpath%20d=%22M3%2010h18M8%203v4M16%203v4%22/%3E%3C/svg%3E"); }
+
+/* The Interview Prep tool tile in Your tools: a speech-bubble icon and a blue top edge. */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-prep { --edge: var(--c6-blue); }
+body.chrome-v6.dashboard-v4 .stat-prep { --tile-icon: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%230756ed%22%20stroke-width=%222.5%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M21%2012a8%208%200%200%201-11.5%207.2L4%2020l1-4.5A8%208%200%201%201%2021%2012z%22/%3E%3C/svg%3E"); }
+
+/* Build My Resume is the red tool: its tile has a red top edge and a red Open button (the site's crimson). */
+body.chrome-v6.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .tool-build { --edge: var(--c6-crimson); }
+/* The Upcoming interviews box: its own card under My job search, one row per round, with the application named on each. */
+body.chrome-v6.dashboard-v4 .interviews-card { display: grid; gap: 0.6rem; }
+body.chrome-v6.dashboard-v4 .interviews-card[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .interviews-card .dashboard-card-header { justify-content: center; text-align: center; }
+body.chrome-v6.dashboard-v4 .interview-col-head { margin: 0 0 4px; font-size: 16px; font-weight: 500; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 #interview-list .application-interview-list { list-style: none; margin: 0; padding: 0; }
+body.chrome-v6.dashboard-v4 .application-interview-card { padding: 12px 0; border-bottom: 0.5px solid var(--v4-line); }
+body.chrome-v6.dashboard-v4 .application-interview-card .application-interview-role { display: block; margin: 0; font-size: 14px; font-weight: 500; line-height: 20px; min-height: 40px; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .application-interview-card .application-interview-when { display: block; margin: 4px 0 0; font-size: 13px; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .application-interview-card .application-interview-with { display: block; margin: 2px 0 0; font-size: 13px; min-height: 18px; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .application-interview-card .application-interview-notes { display: block; margin: 2px 0 0; font-size: 13px; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .application-interview-card .application-interview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+body.chrome-v6.dashboard-v4 .interview-calendar { grid-column: 1 / -1; margin-top: 16px; padding-top: 16px; border-top: 0.5px solid var(--v4-line); }
+body.chrome-v6.dashboard-v4 .interview-calendar-caption { margin: 0 0 8px; font-size: 13px; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .interview-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+body.chrome-v6.dashboard-v4 .interview-calendar-head { font-size: 11px; color: var(--v4-muted); text-align: center; margin-bottom: 4px; }
+body.chrome-v6.dashboard-v4 .interview-calendar-day { position: relative; min-height: 40px; border: 0.5px solid var(--v4-line); border-radius: var(--radius); padding: 4px 6px; font-size: 12px; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .interview-calendar-dot { position: absolute; left: 6px; bottom: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--c6-blue); }
+body.chrome-v6.dashboard-v4 .interview-calendar-legend { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 12px; color: var(--v4-muted); }
+body.chrome-v6.dashboard-v4 .interview-calendar-legend .interview-calendar-dot { position: static; }
+body.chrome-v6.dashboard-v4 .interview-calendar-day > span { white-space: nowrap; }
+@media (max-width: 480px) { body.chrome-v6.dashboard-v4 .interview-calendar-day { padding: 3px 4px; font-size: 11px; } }
+/* Upcoming on the left and Previous on the right with a line between on a wide screen; stacked with a line above Previous on a phone. */
+body.chrome-v6.dashboard-v4 #interview-list { display: grid; gap: 0.6rem; }
+body.chrome-v6.dashboard-v4 .interview-col-previous { border-top: 1px solid var(--v4-line); padding-top: 0.7rem; }
+@media (min-width: 720px) {
+  body.chrome-v6.dashboard-v4 #interview-list.has-previous { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; align-items: start; }
+  body.chrome-v6.dashboard-v4 #interview-list.has-previous .interview-col-upcoming { padding-right: 1.1rem; }
+  body.chrome-v6.dashboard-v4 .interview-col-previous { border-top: 0; padding-top: 0; border-left: 1px solid var(--v4-line); padding-left: 1.1rem; }
+}
+body.chrome-v6.dashboard-v4 .application-interview-role { font-weight: 650; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .interviews-card .application-interview-form select { min-height: 44px; flex: 1 1 14rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 #interview-add-slot { border-top: 1px solid var(--v4-line); padding-top: 0.6rem; }
+
+body.chrome-v6.dashboard-v4 .application-interview-inline[hidden] { display: none; }
+
+/* The Interview widget on an application card, the Did you apply? form on a job scan, and the add form under Upcoming interviews:
+   each opens and closes with its button, so none of them stays open. */
+body.chrome-v6.dashboard-v4 .application-interview-widget { display: grid; gap: 0.5rem; }
+body.chrome-v6.dashboard-v4 .application-interview-add[hidden] { display: none; }
+body.chrome-v6.dashboard-v4 .upcoming-add { display: grid; gap: 0.6rem; }
+body.chrome-v6.dashboard-v4 .upcoming-add-toggle { justify-self: start; min-height: 44px; }
+body.chrome-v6.dashboard-v4 .scan-tracked { margin: 0; font-size: 0.86rem; font-weight: 650; color: var(--v4-ink); }
+
+/* Job scan cards: Did you apply? sits beside Open report, Download report and Delete on a narrow card, so the buttons wrap instead of
+   squeezing their text onto several lines or pushing Delete off the card. */
+body.chrome-v6.dashboard-v4 #scan-history-list .vcard-actions { flex-wrap: wrap; justify-content: flex-start; }
+body.chrome-v6.dashboard-v4 #scan-history-list .vcard-actions button { white-space: nowrap; min-height: 40px; padding: 0.3rem 0.7rem; font-size: 0.86rem; }

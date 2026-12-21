@@ -133,7 +133,7 @@ class BeforeMigration0009(OwnershipTestCase):
         # the saved name/contact line live on the same table: they must not be disturbed
         put = self.call("PUT", "/profile", self.a, json={"display_name": "Ada Lovelace", "contact_line": "London"})
         self.assertEqual(put.status_code, 200, put.text)
-        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": "Ada Lovelace", "contact_line": "London"})
+        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": "Ada Lovelace", "contact_line": "London", "links": []})
         self.assertEqual(self.call("GET", "/me", self.a).status_code, 200)
         self.assertEqual(self.call("POST", "/experiences", self.a, json={"title": "T", "organization": "O"}).status_code, 200)
         self.assertEqual(self.call("GET", "/export", self.a).status_code, 200)

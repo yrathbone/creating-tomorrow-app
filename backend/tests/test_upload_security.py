@@ -57,7 +57,7 @@ def read(name, data):
 
 class A_WordFilesWithActiveContentAreRefused(unittest.TestCase):
     def refused(self, data):
-        with self.assertRaisesRegex(ValueError, "macros, embedded objects or remote content"):
+        with self.assertRaisesRegex(ValueError, "macros, embedded objects, or remote content"):
             read("r.docx", data)
 
     def test_a_macro_project_part(self):
@@ -84,7 +84,7 @@ class A_WordFilesWithActiveContentAreRefused(unittest.TestCase):
 
 class B_PdfFilesWithActiveContentAreRefused(unittest.TestCase):
     def refused(self, data):
-        with self.assertRaisesRegex(ValueError, "scripts, attachments or interactive content"):
+        with self.assertRaisesRegex(ValueError, "scripts, attachments, or interactive content"):
             read("r.pdf", data)
 
     def test_javascript_added_with_the_library(self):
@@ -169,7 +169,7 @@ class D_FilesAreReadInASeparateLimitedProcess(unittest.TestCase):
         self.assertEqual(self.run_async("r.txt", "Plain résumé".encode("utf-8")), "Plain résumé")
 
     def test_a_refused_file_comes_back_as_the_same_plain_message(self):
-        with self.assertRaisesRegex(ValueError, "macros, embedded objects or remote content"):
+        with self.assertRaisesRegex(ValueError, "macros, embedded objects, or remote content"):
             self.run_async("r.docx", docx_with({"word/vbaProject.bin": b"x"}))
         with self.assertRaisesRegex(ValueError, "Could not read that .docx file"):
             self.run_async("r.docx", b"not a zip")
@@ -273,6 +273,41 @@ class F_PastedAndUploadedTextIsDataNotInstructions(unittest.TestCase):
                 text = (backend / name).read_text(encoding="utf-8")
                 self.assertIn("with_untrusted_rule(", text)
                 self.assertRegex(text, r"system=with_untrusted_rule\(")
+
+
+class G_HostileFileNamesAndMislabeledFilesAreRefusedWithAPlainMessage(unittest.TestCase):
+    """Hostile names and mislabeled contents: a file is judged by its real contents and its last extension; a name never touches the disk; binary
+    text never raises. Local fixtures only, fictional content, built here byte by byte; nothing is written to disk."""
+    def run_async(self, name, data):
+        return asyncio.run(extractor.extract_text_async(name, data))
+
+    def test_files_that_are_not_what_their_name_says_come_back_as_a_plain_message(self):
+        exe = b"MZ\x90\x00" + b"\0" * 200
+        for name, data in (("resume.docx", exe), ("resume.pdf", exe), ("resume.docx", pdf_plain()), ("resume.pdf", docx_with()), ("resume.docx", b"")):
+            with self.assertRaises(ValueError, msg=name):
+                self.run_async(name, data)
+
+    def test_double_extensions_and_executable_names_are_judged_by_the_last_extension(self):
+        for name in ("resume.docx.exe", "resume.pdf.js", "resume.txt.bat", "resume.docx.", "resume", ".docx.scr"):
+            with self.assertRaisesRegex(ValueError, "Unsupported file type|Could not read", msg=name):
+                self.run_async(name, docx_with())
+        # a .txt after another extension is just text and is read as text
+        self.assertEqual(self.run_async("resume.docx.txt", b"plain"), "plain")
+
+    def test_a_path_like_file_name_has_no_effect_on_the_disk(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            cwd = os.getcwd()
+            os.chdir(workdir)
+            try:
+                for name in ("../../etc/passwd.txt", "..\\..\\Windows\\win.ini.txt", "/absolute/path/resume.txt", "C:\\resume.txt", "a\0b.txt"):
+                    self.assertEqual(self.run_async(name, b"fictional text"), "fictional text", name)
+                self.assertEqual(os.listdir(workdir), [])  # nothing was created, named after the upload or otherwise
+            finally:
+                os.chdir(cwd)
+
+    def test_binary_and_control_characters_in_a_text_file_never_raise(self):
+        text = self.run_async("resume.txt", b"Jane\0Doe\xff\xfe\x1b[31m red \x07")
+        self.assertIsInstance(text, str)
 
 
 if __name__ == "__main__":

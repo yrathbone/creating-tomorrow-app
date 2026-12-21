@@ -260,7 +260,7 @@ class HealthAndPublicTools(unittest.TestCase):
         self.client = TestClient(main.app)
 
     def test_health_reports_the_pause_and_the_monitor_endpoint_goes_red(self):
-        with mock.patch.object(main, "check_ai_key", lambda *a, **k: "ok"):
+        with mock.patch.object(main, "check_ai_key", lambda *a, **k: "ok"), mock.patch.dict(os.environ, {"CT_HEALTH_DETAIL": "1"}):
             self.assertFalse(self.client.get("/api/health").json()["ai_paused"])
             self.assertEqual(self.client.get("/api/health/ai").status_code, 200)
             ai_status.ai_failure(tool_error(JobMatchError, FakeAPIError(400, SPEND_LIMIT_400)))

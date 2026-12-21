@@ -566,12 +566,50 @@ async function loadSkills() {
 // Career Snapshot tiles: one panel open at a time inside the snapshot card.
 let activeSnapshotPanel = null;
 
+// Smooth scrolling only for people who have not asked their device to reduce motion.
+function scrollMotion() {
+  return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
+
 function openSnapshotPanel(key, toggle) {
   activeSnapshotPanel = toggle && activeSnapshotPanel === key ? null : key;
   document.querySelectorAll(".snapshot-panel").forEach((p) => { p.hidden = p.id !== "panel-" + activeSnapshotPanel; });
-  document.querySelectorAll(".stat-row [data-panel]").forEach((b) => b.classList.toggle("active", b.dataset.panel === activeSnapshotPanel));
-  if (activeSnapshotPanel) document.getElementById("panel-" + activeSnapshotPanel).scrollIntoView({ behavior: "smooth", block: "nearest" });
+  // Each tile says whether its list is open, so a screen reader announces "expanded" or "collapsed".
+  document.querySelectorAll(".stat-row [data-panel]").forEach((b) => {
+    const open = b.dataset.panel === activeSnapshotPanel;
+    b.classList.toggle("active", open);
+    b.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  if (activeSnapshotPanel) {
+    // On a phone the opened list starts at the top of the screen, so the tapped tile's list is easy to find.
+    const onPhone = window.matchMedia && window.matchMedia("(max-width: 640px)").matches;
+    document.getElementById("panel-" + activeSnapshotPanel).scrollIntoView({ behavior: scrollMotion(), block: onPhone ? "start" : "nearest" });
+  }
 }
+
+
+document.getElementById("general-close-btn").addEventListener("click", () => { document.getElementById("general-resume-card").hidden = true; });
+
+// Close the Discover card again, back to the tile.
+document.getElementById("job-close-btn").addEventListener("click", () => { document.getElementById("job-card").hidden = true; });
+
+// Your tools: each link presses the existing control for that tool, so the tool runs its own flow.
+document.getElementById("tools-card").addEventListener("click", (e) => {
+  // A link whose control is not on screen (no saved comparison yet) is hidden.
+  document.querySelectorAll("#tools-card [data-tool-target]").forEach((l) => {
+    const t = document.getElementById(l.dataset.toolTarget);
+    l.closest(".tool-links").hidden = !t || t.hidden;
+  });
+  const openBtn = e.target.closest("[data-open-panel]");
+  if (openBtn) { openSnapshotPanel(openBtn.dataset.openPanel, false); return; }
+  const link = e.target.closest("[data-tool-target]");
+  if (!link) return;
+  const target = document.getElementById(link.dataset.toolTarget);
+  // The Discover card and the Build My Resume card stay hidden until their tile opens them.
+  const card = target && (target.closest(".job-card") || target.closest(".resume-card"));
+  if (card) { card.hidden = false; card.scrollIntoView({ behavior: scrollMotion(), block: "start" }); }
+  if (target && !target.hidden) target.click();
+});
 
 // Both tile rows (Your Career Profile and Your Activity) open their panels the same way.
 for (const rowId of ["career-stat-row", "activity-stat-row"]) {
@@ -587,10 +625,17 @@ function updateDashboardSummary() {
   if (statRow && activityRow) {
     statRow.textContent = "";
     activityRow.textContent = "";
-    const scans = typeof allScanHistory !== "undefined" ? allScanHistory.length : 0;
-    const resumes = typeof allResumeVersions !== "undefined" ? allResumeVersions.length : 0;
+    // Every saved scan counts, not just the page of them that is loaded (history.js pages the list).
+    const scans = typeof scanHistoryTotal !== "undefined" ? scanHistoryTotal : typeof allScanHistory !== "undefined" ? allScanHistory.length : 0;
+    // Every saved resume counts, not just the page of them that is loaded (history.js pages the list).
+    const resumes = typeof resumeVersionTotal !== "undefined" ? resumeVersionTotal : typeof allResumeVersions !== "undefined" ? allResumeVersions.length : 0;
     const applied = typeof allApplications !== "undefined" ? allApplications.length : 0;
-    // Each tile opens its own list right under its row (key -> #panel-<key>).
+    // Every interview round held across all applications (each application carries its interviews from the server).
+    // Only the rounds still to come: a round already past is on record under Previous interviews, not counted here.
+    const interviewCount = typeof allApplications !== "undefined" && typeof upcomingInterviews === "function"
+      ? allApplications.reduce((n, a) => n + upcomingInterviews(a.interviews).length, 0)
+      : 0;
+    // Each tile opens its own list right under its row (key -> #panel-<key>). The Interviews tile opens the Upcoming interviews box.
     const profileStats = [
       { key: "roles", number: allExperiences.length, label: allExperiences.length === 1 ? "Role" : "Roles" },
       { key: "education", number: allEducation.length, label: "Education" },
@@ -599,16 +644,20 @@ function updateDashboardSummary() {
       { key: "languages", number: typeof allLanguages !== "undefined" ? allLanguages.length : 0, label: typeof allLanguages !== "undefined" && allLanguages.length === 1 ? "Language" : "Languages" },
     ];
     const activityStats = [
-      { key: "history", number: scans, label: scans === 1 ? "Job & Skill Scan" : "Job & Skill Scans" },
+      { key: "history", number: scans, label: scans === 1 ? "Job Scan" : "Job Scans" },
       { key: "resumes", number: resumes, label: resumes === 1 ? "Resume Built" : "Resumes Built" },
-      { key: "applications", number: applied, label: applied === 1 ? "Application" : "Applications" },
+      { key: "applications", number: applied, label: "Application Tracking" },
+      { key: "interviews", number: interviewCount, label: interviewCount === 1 ? "Interview" : "Interviews" },
     ];
     const addTiles = (row, stats) => {
       for (const s of stats) {
         const card = document.createElement("button");
+        const panel = s.panel || s.key;
         card.type = "button";
-        card.className = "stat-card stat-" + s.key + (activeSnapshotPanel === s.key ? " active" : "");
-        card.dataset.panel = s.key;
+        card.className = "stat-card stat-" + s.key + (activeSnapshotPanel === panel ? " active" : "");
+        card.dataset.panel = panel;
+        card.setAttribute("aria-controls", "panel-" + panel);
+        card.setAttribute("aria-expanded", activeSnapshotPanel === panel ? "true" : "false");
         const num = document.createElement("span");
         num.className = "stat-number";
         num.textContent = String(s.number);
@@ -622,11 +671,6 @@ function updateDashboardSummary() {
     };
     addTiles(statRow, profileStats);
     addTiles(activityRow, activityStats);
-    const li = document.createElement("a");
-    li.className = "stat-card stat-linkedin";
-    li.href = "../spotlight.html";
-    li.innerHTML = '<span class="stat-number">in</span><span class="stat-label">Refine my LinkedIn</span>';
-    activityRow.appendChild(li);
   }
 
   // Recently confirmed lives in the Skills tile and lists the newest skills.
@@ -723,14 +767,14 @@ async function showProfileStep() {
   if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
   if (typeof loadLanguages === "function") await loadLanguages();
   if (typeof loadProfileBasics === "function") await loadProfileBasics();
-  if (typeof markNextStepReady === "function") markNextStepReady();
+  if (typeof loadMyUserId === "function") await loadMyUserId();
 }
 
 function revealCareerProfileSections(scrollToId) {
   if (scrollToId === "career-profile-editor") {
     const editor = document.getElementById("career-profile-editor");
     editor.hidden = false;
-    editor.scrollIntoView({ behavior: "smooth", block: "start" });
+    editor.scrollIntoView({ behavior: scrollMotion(), block: "start" });
     return;
   }
   // Everything else lives in the Career Snapshot tiles now.
@@ -743,7 +787,46 @@ function openImportFlow() {
   document.getElementById("mode-resume-btn").click();
 }
 
-document.getElementById("upload-resume-btn").addEventListener("click", openImportFlow);
+// Manage Your Experience opens the editor right under the hero. Pressed again, it closes the editor.
+function careerEditorIsOpen() {
+  return !document.getElementById("career-profile-editor").hidden;
+}
+
+// Closes the editor. Cancel also clears what was typed but not yet added; Save keeps it (see the Save button below).
+function closeCareerEditor(clearUnsaved) {
+  document.getElementById("career-profile-editor").hidden = true;
+  document.getElementById("upload-resume-btn").setAttribute("aria-expanded", "false");
+  if (!clearUnsaved) return;
+  for (const id of ["experience-form", "education-form", "certification-form", "skill-form", "resume-upload-form"]) {
+    const form = document.getElementById(id);
+    if (form) form.reset();
+  }
+}
+
+document.getElementById("upload-resume-btn").addEventListener("click", () => {
+  if (careerEditorIsOpen()) {
+    closeCareerEditor(false);
+    return;
+  }
+  document.getElementById("upload-resume-btn").setAttribute("aria-expanded", "true");
+  openImportFlow();
+});
+
+document.getElementById("editor-cancel-btn").addEventListener("click", () => closeCareerEditor(true));
+
+// Save submits the manual form that has something typed in it (a role, an education entry, a certification or a skill),
+// and keeps the editor open to show the result. With nothing typed, it closes the editor and keeps what is typed.
+document.getElementById("editor-save-btn").addEventListener("click", () => {
+  const manual = !document.getElementById("manual-entry-section").hidden;
+  const filled = ["experience-form", "education-form", "certification-form", "skill-form"]
+    .map((id) => document.getElementById(id))
+    .find((form) => form && Array.from(form.querySelectorAll("input, textarea")).some((el) => el.value.trim()));
+  if (manual && filled) {
+    filled.requestSubmit();
+    return;
+  }
+  closeCareerEditor(false);
+});
 
 document.getElementById("mode-manual-btn").addEventListener("click", () => {
   document.getElementById("manual-entry-section").hidden = false;
@@ -877,7 +960,7 @@ function signInProblem(err) {
   if (code === "NotAuthorizedException" && /expired/i.test(message)) {
     return "Your invitation’s temporary password has expired. Email us and we’ll send you a new invitation.";
   }
-  return message || "Login failed.";
+  return message || "We couldn’t sign you in. Please try again.";
 }
 
 loginForm.addEventListener("submit", async (e) => {
@@ -1051,6 +1134,64 @@ certificationForm.addEventListener("submit", async (e) => {
     certSubmitBtn.disabled = false;
   }
 });
+
+// The Add forms at the top of the Roles, Education and Certifications panels, the same way the Languages panel has one.
+// Each posts the same payload as the matching manual form in the editor, then reloads its own list.
+function wireInlineAdd(formId, submitId, errorId, endpoint, fallbackMessage, buildPayload, reload) {
+  const form = document.getElementById(formId);
+  if (!form) return;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errorEl = document.getElementById(errorId);
+    const btn = document.getElementById(submitId);
+    errorEl.hidden = true;
+    btn.disabled = true;
+    try {
+      const res = await authedFetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPayload()),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(formatErrorDetail(body.detail, fallbackMessage));
+      }
+      form.reset();
+      await reload();
+    } catch (err) {
+      errorEl.textContent = (err && err.message) || fallbackMessage;
+      errorEl.hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+function inlineFieldValue(id) {
+  return document.getElementById(id).value.trim();
+}
+
+wireInlineAdd("role-add-form", "role-add-submit", "role-add-error", "/api/career/experiences", "Couldn’t add that role.", () => ({
+  title: inlineFieldValue("role-add-title"),
+  organization: inlineFieldValue("role-add-organization"),
+  location: inlineFieldValue("role-add-location"),
+  start_date: inlineFieldValue("role-add-start"),
+  end_date: inlineFieldValue("role-add-end"),
+  description: inlineFieldValue("role-add-description"),
+}), loadExperiences);
+
+wireInlineAdd("education-add-form", "education-add-submit", "education-add-error", "/api/career/education", "Couldn’t add that education entry.", () => ({
+  institution: inlineFieldValue("education-add-institution"),
+  degree: inlineFieldValue("education-add-degree"),
+  field_of_study: inlineFieldValue("education-add-field"),
+  graduation_date: inlineFieldValue("education-add-graduation"),
+}), loadEducation);
+
+wireInlineAdd("certification-add-form", "certification-add-submit", "certification-add-error", "/api/career/certifications", "Couldn’t add that certification.", () => ({
+  name: inlineFieldValue("certification-add-name"),
+  issuer: inlineFieldValue("certification-add-issuer"),
+  date: inlineFieldValue("certification-add-date"),
+}), loadCertifications);
 
 skillForm.addEventListener("submit", async (e) => {
   e.preventDefault();

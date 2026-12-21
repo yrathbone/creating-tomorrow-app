@@ -25,7 +25,7 @@ DEFAULT_PAUSE_SECONDS = 15 * 60
 _ISO_DATE = re.compile(r"\b(20\d{2}-\d{2}-\d{2})\b")
 
 PAUSED_MESSAGE = (
-    "Our AI helper has used this month's free-service budget, so this step is paused. Your work is still here and nothing "
+    "Our AI helper has used this month’s free-service budget, so this step is paused. Your work is still here and nothing "
     "was lost. You can still edit your profile and download the resumes you have already made. The AI steps will be back "
     "when the monthly allowance renews{when}. Creating Tomorrow runs on a small budget so it can stay free."
 )
