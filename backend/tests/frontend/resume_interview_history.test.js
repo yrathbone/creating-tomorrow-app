@@ -459,3 +459,95 @@ test("the restart note is in the draft prompt, before Start over, and uses no pr
   assert.match(note, /^id="resume-draft-restart-note" hidden>/, "hidden until the page needs it");
   assert.doesNotMatch(note, /delet|retain|retention|saved|stored|AI service|provider/i, "no retention or provider claims in the draft copy");
 });
+
+// PR #74 Phase 1 (#483): a replacement interview can reuse the same round number and the same question IDs, because IDs are
+// interview-local. Earlier answers on this page may be used only when the saved draft is the same interview.
+const ALTERED_Q3 = Object.assign({}, Q3, { question: "Which billing system did you use at the clinic?" });
+const ALTERED_Q4 = Object.assign({}, Q4, { question: "How many chairs did you clean each day?" });
+const REPLACEMENT_ROLES = [{ title: "Machine technician", company: "Example Plant", bullets: [] }];
+
+// This page at round two: round one is answered and held, and the round-two batch is [Q3, Q4].
+async function reachRoundTwo(page) {
+  await uploadResume(page, [Q1, Q2]);
+  answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4] }));
+  await page.click("resume-questions-submit-btn");
+}
+
+test("same round and IDs, altered questions (replacement in another tab): restart, earlier answers forgotten, and they do not come back", async () => {
+  const page = openPage();
+  await reachRoundTwo(page);
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [ALTERED_Q3, ALTERED_Q4] })));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, false, "restart is required");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, true, "Continue is not offered");
+  assert.deepStrictEqual(page.snapshot("resumeState.history"), [], "the earlier answers are forgotten");
+
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4] })));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, false, "forgotten answers cannot come back for the original batch");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, true);
+  assert.strictEqual(page.discoverCalls().length, 1, "nothing was sent again");
+});
+
+test("same round and IDs, other roles (the machine-technician case): restart, and no question or answer from the old page is shown", async () => {
+  const page = openPage();
+  await reachRoundTwo(page);
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4], roles: REPLACEMENT_ROLES })));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, false, "restart is required");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, true, "Continue is not offered");
+  assert.strictEqual(page.getEl("resume-questions-state").hidden, true, "the questions do not reopen");
+  assert.deepStrictEqual(page.snapshot("resumeState.history"), []);
+  assert.strictEqual(page.discoverCalls().length, 1, "nothing was sent again");
+});
+
+test("same round and IDs and questions, other categories: restart", async () => {
+  const page = openPage();
+  await reachRoundTwo(page);
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4], categories: ["education"] })));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, false, "restart is required");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, true, "Continue is not offered");
+});
+
+test("a replacement at round one: Continue starts from its own questions, and only the replacement's answers are sent", async () => {
+  const page = openPage();
+  await reachRoundTwo(page);
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 1, pending_questions: [Q1], roles: REPLACEMENT_ROLES })));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, true, "round one needs no earlier answers");
+  assert.deepStrictEqual(page.snapshot("resumeState.history"), [], "the old page's answers are forgotten before Continue");
+  await page.click("resume-draft-continue-btn");
+
+  answer(page, { q1: "Fresh answer" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "confirm", discovered_facts: [] }));
+  await page.click("resume-questions-submit-btn");
+  const sent = page.discoverCalls()[1].body.history;
+  assert.strictEqual(sent.length, 1, "only the replacement's own answer is sent");
+  assert.strictEqual(sent[0].id, "q1");
+  assert.strictEqual(sent[0].answer, "Fresh answer");
+});
+
+test("a page that never held answers for this draft still shows restart at round two (reload path, unchanged)", async () => {
+  const page = openPage();
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4] })));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, false);
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, true);
+});
+
+test("the server holds no draft any more (deleted in another tab): earlier answers are forgotten, so a later draft at round two needs restart", async () => {
+  const page = openPage();
+  await reachRoundTwo(page);
+  page.on("GET /api/career/resume-draft", () => json(200, null));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, false, "no draft: the upload step shows");
+  assert.deepStrictEqual(page.snapshot("resumeState.history"), [], "the answers for the deleted interview are forgotten");
+
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4] })));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, false, "a later round-two draft cannot reuse them");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, true);
+  assert.strictEqual(page.discoverCalls().length, 1, "nothing was sent again");
+});
