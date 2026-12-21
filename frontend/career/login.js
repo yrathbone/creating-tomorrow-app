@@ -78,17 +78,34 @@ function endSessionAndShowLogin(message) {
   window.location.reload();
 }
 
+// Opt-in, per call: a caller that passes onSessionEnded keeps the page as it is when the session ends. The
+// callback runs instead of the reload, so the caller can keep what the person typed in memory and offer a
+// sign-in in place (the Discover card does this). Every other caller keeps the reload path below.
+function endSessionFor(options) {
+  if (typeof options.onSessionEnded !== "function") {
+    endSessionAndShowLogin();
+    return;
+  }
+  if (sessionEnding) return;
+  clearCognitoSessionKeys();
+  currentAccessToken = null;
+  options.onSessionEnded();
+}
+
 async function authedFetch(path, options = {}) {
+  // The hook is ours, not the server's: keep it out of the request itself.
+  const fetchOptions = Object.assign({}, options);
+  delete fetchOptions.onSessionEnded;
   const send = (token) => {
-    const headers = Object.assign({}, options.headers, { Authorization: "Bearer " + token });
-    return fetch(path, Object.assign({}, options, { headers }));
+    const headers = Object.assign({}, fetchOptions.headers, { Authorization: "Bearer " + token });
+    return fetch(path, Object.assign({}, fetchOptions, { headers }));
   };
 
   let token;
   try {
     token = (await getValidSession()).getAccessToken().getJwtToken();
   } catch (err) {
-    if (!isTransientAuthError(err)) endSessionAndShowLogin();
+    if (!isTransientAuthError(err)) endSessionFor(options);
     throw new Error(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
   }
   currentAccessToken = token;
@@ -104,13 +121,13 @@ async function authedFetch(path, options = {}) {
       if (isTransientAuthError(err)) throw new Error("Couldn’t reach the sign-in service. Please try again.");
     }
     if (!retryToken) {
-      endSessionAndShowLogin();
+      endSessionFor(options);
       throw new Error(SESSION_ENDED_MESSAGE);
     }
     currentAccessToken = retryToken;
     res = await send(retryToken);
     if (res.status === 401) {
-      endSessionAndShowLogin();
+      endSessionFor(options);
       throw new Error(SESSION_ENDED_MESSAGE);
     }
   }

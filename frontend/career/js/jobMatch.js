@@ -90,9 +90,76 @@ function hideAllJobStates() {
   jobBuildDoneState.hidden = true;
 }
 
+// When the session ends during a compare, login.js calls onSessionEnded instead of reloading the page (so the text in the box
+// stays in memory). This card then offers a sign-in right here. Nothing is sent until the person chooses Compare again, and
+// the text is kept only when the account that signs in is the one the text was written under (checked with the account id).
+const jobResignForm = document.getElementById("job-resignin-form");
+const jobResignEmail = document.getElementById("job-resignin-email");
+const jobResignPassword = document.getElementById("job-resignin-password");
+const jobResignBtn = document.getElementById("job-resignin-btn");
+const jobResignError = document.getElementById("job-resignin-error");
+let jobResignAccountId = null; // the account the text in the box belongs to; null when it is not known
+let jobResignBusy = false; // a second press while a sign-in is in flight is ignored
+
+function showDiscoverResignIn(accountId) {
+  if (!jobResignForm) return;
+  jobResignAccountId = accountId || null;
+  jobResignEmail.value = (typeof myUserIdState !== "undefined" && myUserIdState.email) || "";
+  jobResignPassword.value = "";
+  jobResignError.hidden = true;
+  jobResignForm.hidden = false;
+  announceJob("Your session has ended. Sign in to continue.");
+  focusJob(jobResignEmail);
+}
+
+if (jobResignForm) {
+  jobResignForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (jobResignBusy) return;
+    jobResignBusy = true;
+    jobResignError.hidden = true;
+    jobResignBtn.disabled = true;
+    try {
+      const result = await signIn(jobResignEmail.value.trim(), jobResignPassword.value);
+      jobResignPassword.value = "";
+      if (result.newPasswordRequired) {
+        // A first sign-in with an invitation's temporary password needs the sign-in page; it is not finished here.
+        throw new Error("This account needs a new password first. Choose it on the sign-in page. The job description in this box will not be kept.");
+      }
+      currentAccessToken = result.accessToken;
+      const res = await authedFetch("/api/career/me");
+      if (!res.ok) throw new Error("Couldn’t check your account. Please try again.");
+      const me = await res.json();
+      if (jobResignAccountId !== null && me.id === jobResignAccountId) {
+        // The same account: the text is still in the box. Nothing is sent; the person chooses Compare.
+        jobResignAccountId = null;
+        jobResignForm.hidden = true;
+        announceJob("Signed in again. Your job description is still here. Choose Compare to continue.");
+        focusJob(document.getElementById("job-compare-btn"));
+        return;
+      }
+      // Another account, or one the text cannot be matched to: drop the text and reload, so nothing from the earlier account stays on the page.
+      document.getElementById("job-description-input").value = "";
+      jobState.jobDescription = "";
+      try {
+        window.sessionStorage.setItem(AUTH_NOTICE_KEY, "The job description you had started was cleared, because the account you signed in with is not the one it was written under.");
+      } catch (storageErr) { /* no notice */ }
+      window.location.reload();
+    } catch (err) {
+      jobResignError.textContent = signInProblem(err);
+      jobResignError.hidden = false;
+      focusJob(jobResignEmail);
+    } finally {
+      jobResignBtn.disabled = false;
+      jobResignBusy = false;
+    }
+  });
+}
+
 document.getElementById("job-target-add-btn").addEventListener("click", (event) => {
   const fromKeyboard = jobKeyboardPress(event); // read first: once the button is hidden the browser no longer says it had a keyboard focus ring
   clearOpportunityContext(); // a plain "Add a job" is not linked to any saved link
+  if (jobResignForm) jobResignForm.hidden = true;
   hideAllJobStates();
   jobInputState.hidden = false;
   if (fromKeyboard) focusJob(document.getElementById("job-description-input"));
@@ -122,6 +189,9 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
     return;
   }
   jobState.jobDescription = jobDescription;
+  // The account this text is written under. Read now, so a later sign-in can be checked against it.
+  const accountAtSubmit = (typeof myUserIdState !== "undefined" && myUserIdState.id) || null;
+  if (jobResignForm) jobResignForm.hidden = true;
 
   hideAllJobStates();
   jobLoadingState.hidden = false;
@@ -137,6 +207,7 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(jobState.opportunityId ? { job_description: jobDescription, opportunity_id: jobState.opportunityId } : { job_description: jobDescription }),
+      onSessionEnded: () => showDiscoverResignIn(accountAtSubmit),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
