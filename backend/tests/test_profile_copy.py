@@ -111,7 +111,7 @@ class NoRestorePromise(unittest.TestCase):
     def test_the_closing_line_names_the_data_backup_without_promising_a_restore_or_a_complete_copy(self):
         paragraphs, cells = text_of(build_profile_copy_bytes(SAMPLE, "Yovana Rathbone", "Chicago, IL | 555-0100 | me@example.com"))
         text = "\n".join(paragraphs + cells)
-        self.assertIn("the data backup (.json)", text)
+        self.assertIn("Export data (.json)", text)
         for banned in ("restored", "restore", "moved", "complete copy", "full data backup", "import"):
             self.assertNotIn(banned, text.lower(), banned)
 
@@ -171,7 +171,7 @@ class ServiceSectionsAndHeadline(unittest.TestCase):
             self.assertNotIn(heading, paragraphs)
 
     def test_an_unavailable_service_table_is_stated_not_hidden(self):
-        note = "Volunteer service records could not be included: the database upgrade (migration 0018) has not been applied."
+        note = "Volunteer service records could not be included: the database upgrade has not been applied."
         paragraphs, _ = text_of(build_profile_copy_bytes(dict(SAMPLE, volunteer_services_unavailable=note)))
         self.assertIn("VOLUNTEER SERVICE", paragraphs)
         self.assertIn(note, paragraphs)

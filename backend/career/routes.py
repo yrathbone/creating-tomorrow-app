@@ -73,7 +73,7 @@ def schema_upgrade_guard(db: Session, what: str, migration: str = "0008"):
             logger.error("Database schema not upgraded for %s (run `alembic upgrade head`): %s", what, e.__class__.__name__)
             raise HTTPException(
                 status_code=503,
-                detail=f"{what} are not available yet: the database upgrade (migration {migration}) has not been applied.",
+                detail=f"{what} are not available yet: the database upgrade has not been applied.",
             ) from e
         raise
 
@@ -174,7 +174,7 @@ def _check_role_fields(req: ExperienceIn, ready: bool) -> tuple[str, str, str | 
     title, organization = req.title.strip(), req.organization.strip()
     if req.needs_confirmation:
         if not ready:
-            raise HTTPException(status_code=503, detail="A role can’t be marked as needing confirmation until the database upgrade (migration 0017) is applied.")
+            raise HTTPException(status_code=503, detail="A role can’t be marked as needing confirmation until the database upgrade is applied.")
         if req.confirmation_reason is None:
             raise HTTPException(status_code=400, detail="Choose why this role needs confirmation.")
         return title, organization, req.confirmation_reason
@@ -2947,15 +2947,15 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
     professional = _saved_professional(db, profile)
     result["professional_profile"] = professional or {"headline": None, "summary": None}
     if professional is None:
-        result["professional_profile_unavailable"] = "The headline and summary could not be included: the database upgrade (migration 0016) has not been applied."
+        result["professional_profile_unavailable"] = "The headline and summary could not be included: the database upgrade has not been applied."
     if languages_unavailable:
-        result["languages_unavailable"] = "Languages could not be included: the database upgrade (migration 0008) has not been applied."
+        result["languages_unavailable"] = "Languages could not be included: the database upgrade has not been applied."
     result["volunteer_services"] = [_volunteer_to_dict(v) for v in volunteer]
     if volunteer_unavailable:
-        result["volunteer_services_unavailable"] = "Volunteer service records could not be included: the database upgrade (migration 0018) has not been applied."
+        result["volunteer_services_unavailable"] = "Volunteer service records could not be included: the database upgrade has not been applied."
     result["military_services"] = [_military_to_dict(m) for m in military]
     if military_unavailable:
-        result["military_services_unavailable"] = "Military service records could not be included: the database upgrade (migration 0019) has not been applied."
+        result["military_services_unavailable"] = "Military service records could not be included: the database upgrade has not been applied."
     return result
 
 

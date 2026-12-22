@@ -179,20 +179,20 @@ class BeforeMigration0008(OwnershipTestCase):
                 kw = {"json": body} if body is not None else {}
                 res = self.call(method, path, self.a, **kw)
                 self.assertEqual(res.status_code, 503, res.text)
-                self.assertIn("migration 0008", res.json()["detail"])
+                self.assertIn("database upgrade has not been applied", res.json()["detail"])
 
     def test_profile_routes_report_the_missing_upgrade(self):
         for method, kw in (("GET", {}), ("PUT", {"json": {"display_name": "Ada"}})):
             res = self.call(method, "/profile", self.a, **kw)
             self.assertEqual(res.status_code, 503, res.text)
-            self.assertIn("migration 0008", res.json()["detail"])
+            self.assertIn("database upgrade has not been applied", res.json()["detail"])
 
     def test_export_still_works_and_says_languages_are_missing(self):
         res = self.call("GET", "/export", self.a)
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertEqual(body["languages"], [])
-        self.assertIn("migration 0008", body["languages_unavailable"])
+        self.assertIn("database upgrade has not been applied", body["languages_unavailable"])
 
     def test_everything_that_existed_before_keeps_working(self):
         self.assertEqual(self.call("GET", "/me", self.a).status_code, 200)

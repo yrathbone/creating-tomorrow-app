@@ -120,7 +120,7 @@ class BeforeMigration0009(OwnershipTestCase):
         for method, kw in (("GET", {}), ("PUT", {"json": {"layout": "modern"}})):
             res = self.call(method, "/resume-layout", self.a, **kw)
             self.assertEqual(res.status_code, 503, res.text)
-            self.assertIn("migration 0009", res.json()["detail"])
+            self.assertIn("database upgrade has not been applied", res.json()["detail"])
 
     def test_downloads_still_work_and_use_classic(self):
         res = self.call("GET", f"/resume-versions/{self.resume}/download", self.a)

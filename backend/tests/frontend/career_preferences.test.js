@@ -1,0 +1,223 @@
+// My Career Preferences: the fit rules (pure, run without a browser) and static checks on the card, the job
+// comparison block, and the privacy rules (in-memory only, no storage, no network, no logging).
+// Synthetic examples only. Run:  node --test backend/tests/frontend
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const FRONTEND = path.join(__dirname, "..", "..", "..", "frontend", "career");
+const src = fs.readFileSync(path.join(FRONTEND, "js", "careerPreferences.js"), "utf8");
+const html = fs.readFileSync(path.join(FRONTEND, "login.html"), "utf8");
+const loginJs = fs.readFileSync(path.join(FRONTEND, "login.js"), "utf8");
+const myUserIdJs = fs.readFileSync(path.join(FRONTEND, "js", "myUserId.js"), "utf8");
+const jobMatchJs = fs.readFileSync(path.join(FRONTEND, "js", "jobMatch.js"), "utf8");
+const css = fs.readFileSync(path.join(FRONTEND, "dashboard-v8.css"), "utf8");
+
+// Load the module with no DOM, the way a bare Node check sees it, and return its pure functions.
+const sandbox = {};
+vm.runInNewContext(src + "\n;globalThis.api = { cpEmptyPrefs, cpEvaluate, cpPostingFacts, cpHasChoices };", sandbox);
+const { cpEmptyPrefs, cpEvaluate, cpPostingFacts, cpHasChoices } = sandbox.api;
+
+function prefs(changes) {
+  const p = cpEmptyPrefs();
+  for (const [k, v] of Object.entries(changes)) p[k] = v;
+  return p;
+}
+const row = (result, key) => result.rows.find((r) => r.key === key);
+
+test("the module loads with no DOM and exposes its rules", () => {
+  assert.strictEqual(typeof cpEvaluate, "function");
+  assert.strictEqual(typeof cpPostingFacts, "function");
+  assert.strictEqual(typeof cpHasChoices, "function");
+});
+
+test("unset preferences change nothing: no choices, no rows", () => {
+  const empty = cpEmptyPrefs();
+  assert.strictEqual(cpHasChoices(empty), false);
+  assert.strictEqual(cpEvaluate(empty, cpPostingFacts("Remote. Overnight travel required. Quota.")).rows.length, 0);
+});
+
+test("priorities alone are not a comparison and do not change results", () => {
+  const p = cpEmptyPrefs();
+  p.priorities = ["stability", "time_at_home"];
+  assert.strictEqual(cpHasChoices(p), false);
+  assert.strictEqual(cpEvaluate(p, cpPostingFacts("Overnight travel required.")).rows.length, 0);
+});
+
+test("strong skills but required overnight travel: the overnight row conflicts with a must-have of no overnights", () => {
+  const p = prefs({ overnight: { value: "none", level: "must" } });
+  const facts = cpPostingFacts("Program Manager. Overnight travel required up to 3 nights a month.");
+  // The skills evidence is not an input here: fit is never offset by skills.
+  const result = cpEvaluate(p, facts);
+  assert.strictEqual(facts.overnight, "mentioned");
+  const r = row(result, "overnight");
+  assert.strictEqual(r.status, "conflict");
+  assert.strictEqual(r.level, "must");
+  assert.match(r.detail, /Conflicts with your must-have/);
+  assert.strictEqual(result.rows[0].status, "conflict", "conflicts are listed first");
+  assert.strictEqual(result.summary.conflicts, 1);
+});
+
+test("remote with travel unspecified: location meets, travel stays unknown (remote never implies no travel)", () => {
+  const p = prefs({
+    location: { value: "remote", level: "must" },
+    travel: { value: "little", level: "must" },
+  });
+  const facts = cpPostingFacts("Fully remote customer success role. Start in January.");
+  assert.strictEqual(facts.location, "remote");
+  assert.strictEqual(facts.travel, null);
+  const result = cpEvaluate(p, facts);
+  assert.strictEqual(row(result, "location").status, "meets");
+  assert.strictEqual(row(result, "travel").status, "unknown");
+  assert.match(row(result, "travel").detail, /does not say how often/);
+});
+
+test("local-only travel: a stated 30% travel conflicts with little travel, and does not establish nights away", () => {
+  const p = prefs({
+    travel: { value: "little", level: "must" },
+    overnight: { value: "none", level: "must" },
+  });
+  const facts = cpPostingFacts("Field coordinator. Requires 30% travel within the metro area.");
+  assert.strictEqual(facts.travel_percent, 30);
+  assert.strictEqual(facts.overnight, null, "a percentage never sets overnight trips");
+  const result = cpEvaluate(p, facts);
+  assert.strictEqual(row(result, "travel").status, "conflict");
+  assert.match(row(result, "travel").detail, /30% travel/);
+  assert.match(row(result, "travel").detail, /not the same as nights away/);
+  assert.strictEqual(row(result, "overnight").status, "unknown");
+});
+
+test("posting that says no overnight trips meets a must-have of no overnights", () => {
+  const p = prefs({ overnight: { value: "none", level: "must" } });
+  const result = cpEvaluate(p, cpPostingFacts("Local role. No overnight travel."));
+  assert.strictEqual(row(result, "overnight").status, "meets");
+});
+
+test("sales support without quota meets a move-away-from-sales preference; explicit revenue ownership conflicts", () => {
+  const away = prefs({ work: { selling: { direction: "away", level: "must" } } });
+  const supportFacts = cpPostingFacts("Sales support analyst. No quota. Helps the team with proposals.");
+  assert.strictEqual(supportFacts.work.selling, false);
+  assert.strictEqual(row(cpEvaluate(away, supportFacts), "work-selling").status, "meets");
+
+  const ownerFacts = cpPostingFacts("Account executive who owns revenue targets and a quota of $1.2M.");
+  assert.strictEqual(ownerFacts.work.selling, true);
+  const owner = cpEvaluate(away, ownerFacts);
+  assert.strictEqual(row(owner, "work-selling").status, "conflict");
+  assert.strictEqual(owner.rows[0].key, "work-selling");
+});
+
+test("a work item the posting never mentions is unknown, not a match", () => {
+  const keep = prefs({ work: { people: { direction: "keep", level: "preferred" } } });
+  const r = row(cpEvaluate(keep, cpPostingFacts("Data entry specialist.")), "work-people");
+  assert.strictEqual(r.status, "unknown");
+  assert.strictEqual(r.level, "preferred");
+});
+
+test("changing one preference changes only its own row", () => {
+  const facts = cpPostingFacts("Travel 30% of the time. Hybrid role.");
+  const before = cpEvaluate(prefs({
+    travel: { value: "little", level: "must" },
+    location: { value: "hybrid", level: "preferred" },
+  }), facts);
+  const after = cpEvaluate(prefs({
+    travel: { value: "regular", level: "must" },
+    location: { value: "hybrid", level: "preferred" },
+  }), facts);
+  assert.strictEqual(row(before, "travel").status, "conflict");
+  assert.strictEqual(row(after, "travel").status, "meets");
+  assert.strictEqual(row(before, "location").status, row(after, "location").status);
+  assert.strictEqual(row(after, "location").status, "meets");
+});
+
+test("a posting that names both remote and on-site is not read as one setting (unknown, not a guess)", () => {
+  const facts = cpPostingFacts("Remote-friendly, with on-site days as needed.");
+  assert.strictEqual(facts.location, null);
+  const r = row(cpEvaluate(prefs({ location: { value: "remote", level: "must" } }), facts), "location");
+  assert.strictEqual(r.status, "unknown");
+});
+
+test("the schedule preference reads only explicit hours", () => {
+  const flex = prefs({ schedule: { value: "flexible", level: "preferred" } });
+  assert.strictEqual(row(cpEvaluate(flex, cpPostingFacts("Rotating shifts including weekends.")), "schedule").status, "conflict");
+  assert.strictEqual(row(cpEvaluate(flex, cpPostingFacts("Flexible hours, mostly weekdays.")), "schedule").status, "meets");
+  assert.strictEqual(row(cpEvaluate(flex, cpPostingFacts("Team lead role.")), "schedule").status, "unknown");
+});
+
+test("every row that is not stated carries a question to ask the employer", () => {
+  const p = prefs({
+    travel: { value: "little", level: "must" },
+    overnight: { value: "none", level: "must" },
+  });
+  const result = cpEvaluate(p, cpPostingFacts("Community program lead."));
+  for (const r of result.rows) {
+    assert.strictEqual(r.status, "unknown");
+    assert.ok(r.ask && r.ask.endsWith("?"), "question to ask the employer: " + r.label);
+  }
+});
+
+test("the card, the comparison block, and the page hooks are present in the markup and scripts", () => {
+  assert.match(html, /<h2 id="career-prefs-heading" tabindex="-1">My Career Preferences<\/h2>/);
+  assert.match(html, /What would you like your next job to make possible for you\?/);
+  assert.match(html, /id="career-prefs-edit-btn"[^>]*aria-expanded="false"/);
+  assert.match(html, /id="career-prefs-clear-btn"/);
+  assert.match(html, /id="career-prefs-summary" aria-live="polite"/);
+  assert.match(html, /id="career-fit-block" class="cp-fit" hidden/);
+  assert.match(html, /<script src="js\/careerPreferences\.js"><\/script>/);
+  assert.match(html, /temporary/);
+  // the comparison block is kept apart from the existing Job Fit block
+  assert.ok(html.indexOf('id="job-fit-block"') < html.indexOf('id="career-fit-block"'));
+  assert.match(jobMatchJs, /cpRenderJobComparison\(jobState\.jobDescription\)/);
+  assert.match(loginJs, /careerPrefsApi\.reset\(\)/);
+  assert.match(myUserIdJs, /careerPrefsApi\.setOwner\(me\.id\)/);
+});
+
+test("the module keeps choices in memory only: no storage, no network, no logging, nothing in URLs", () => {
+  assert.doesNotMatch(src, /localStorage|sessionStorage|indexedDB|document\.cookie/);
+  assert.doesNotMatch(src, /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|navigator\.|import\(/);
+  assert.doesNotMatch(src, /console\./);
+  assert.doesNotMatch(src, /location\.(search|hash|href)|history\.(push|replace)State|URLSearchParams/);
+});
+
+test("the choices clear on account change, sign-out, and restored history", () => {
+  assert.match(src, /window\.addEventListener\("pageshow", \(e\) => \{ if \(e\.persisted\) cpReset\(\); \}\)/);
+  assert.match(src, /if \(cpOwnerId !== null && id !== cpOwnerId\) cpReset\(\)/);
+  assert.match(loginJs, /function showLoginForm\(message\) \{\n  if \(window\.careerPrefsApi\) window\.careerPrefsApi\.reset\(\);/);
+});
+
+test("the comparison block shows nothing when nothing is chosen, and keeps the skills evidence separate", () => {
+  assert.match(src, /if \(!window\.careerPrefsApi\.hasChoices\(\)\) return;/);
+  assert.match(src, /if \(!result\.rows\.length\) return;/);
+  assert.doesNotMatch(src, /score|rank|disqualif/i, "no score, ranking, or automatic disqualification");
+});
+
+test("the card and the comparison use plain labels, text content only, and phone-width layout", () => {
+  assert.match(src, /createElement\("legend"\)/);
+  assert.doesNotMatch(src, /innerHTML/);
+  assert.match(css, /@media \(max-width: 420px\)/);
+  assert.doesNotMatch(css.slice(css.indexOf("My Career Preferences (dashboard")), /(?<![-\w])width:\s*\d{3,}px/);
+});
+
+test("a fictional military communications posting: hybrid against a must-have of remote, overnight field travel against no overnights, weekday hours fit", () => {
+  // Synthetic and invented for this test. It is not a real job, employer, unit or person.
+  const p = prefs({
+    location: { value: "remote", level: "must" },
+    overnight: { value: "none", level: "must" },
+    schedule: { value: "weekdays", level: "preferred" },
+  });
+  const posting = "Communications Specialist (fictional example). Hybrid role supporting a unit's radio and signal networks. " +
+    "Monday to Friday schedule. Overnight travel to field sites may be required for exercises.";
+  const result = cpEvaluate(p, cpPostingFacts(posting));
+  assert.strictEqual(row(result, "location").status, "conflict");
+  assert.strictEqual(row(result, "overnight").status, "conflict");
+  assert.strictEqual(row(result, "schedule").status, "meets");
+  assert.strictEqual(result.summary.conflicts, 2);
+  assert.strictEqual(cpHasChoices(p), true);
+});
+
+test("the editor is a real form, so Save my choices submits it (a div would never fire submit)", () => {
+  assert.match(html, /<form id="career-prefs-form"[^>]*><\/form>/);
+  assert.match(src, /cpEl\.form\.addEventListener\("submit"/);
+  assert.match(html, /<button type="button" id="career-prefs-edit-btn"/);
+});
