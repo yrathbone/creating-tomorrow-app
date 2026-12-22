@@ -221,3 +221,59 @@ test("the editor is a real form, so Save my choices submits it (a div would neve
   assert.match(src, /cpEl\.form\.addEventListener\("submit"/);
   assert.match(html, /<button type="button" id="career-prefs-edit-btn"/);
 });
+
+// Issue #495: a negated posting phrase must not be read as the thing it negates. Synthetic postings only.
+test("'Remote work is not available' is not read as a remote posting (unknown, never a match for a remote must-have)", () => {
+  const facts = cpPostingFacts("Customer support lead. Remote work is not available for this team.");
+  assert.strictEqual(facts.location, null);
+  const r = row(cpEvaluate(prefs({ location: { value: "remote", level: "must" } }), facts), "location");
+  assert.strictEqual(r.status, "unknown");
+  assert.match(r.detail, /does not say whether this job is remote/);
+});
+
+test("'No weekend work required' is not read as evenings or weekends (unknown, never a false conflict with weekday hours)", () => {
+  const facts = cpPostingFacts("Operations analyst. No weekend work required.");
+  assert.strictEqual(facts.schedule, null);
+  const r = row(cpEvaluate(prefs({ schedule: { value: "weekdays", level: "must" } }), facts), "schedule");
+  assert.strictEqual(r.status, "unknown");
+});
+
+test("'No quota, but responsible for revenue targets' is not read as sales work to move away from (unknown)", () => {
+  const facts = cpPostingFacts("Account manager. No quota, but responsible for revenue targets.");
+  assert.strictEqual(facts.work.selling, null);
+  const r = row(cpEvaluate(prefs({ work: { selling: { direction: "away", level: "must" } } }), facts), "work-selling");
+  assert.strictEqual(r.status, "unknown");
+});
+
+test("a negated location phrase is dropped, but a positive mention of the same kind still counts", () => {
+  assert.strictEqual(cpPostingFacts("Remote work is available. No on-site requirement.").location, "remote");
+  assert.strictEqual(cpPostingFacts("Not a remote role. On-site in our downtown office.").location, "onsite");
+  assert.strictEqual(cpPostingFacts("Hybrid role. No remote work.").location, "hybrid");
+  assert.strictEqual(cpPostingFacts("Fully remote customer success role.").location, "remote");
+  // "not only" is a positive idiom: remote and on-site are both named, so the location stays unknown.
+  assert.strictEqual(cpPostingFacts("Not only remote, but also on-site.").location, null);
+  // Existing rule kept: naming both remote and on-site is not read as one setting.
+  assert.strictEqual(cpPostingFacts("Remote-friendly, with on-site days as needed.").location, null);
+});
+
+test("a negated weekend or evening phrase is dropped, but a positive one still reads as evenings or weekends", () => {
+  assert.strictEqual(cpPostingFacts("Weekend shifts required, remote role.").schedule, "evenings_weekends");
+  assert.strictEqual(cpPostingFacts("Evenings or weekends are fine.").schedule, "evenings_weekends");
+  assert.strictEqual(cpPostingFacts("Weekend work is not required.").schedule, null);
+  assert.strictEqual(cpPostingFacts("Remote role with no weekend work. Monday to Friday.").schedule, "weekdays");
+  // A negated list is removed as a whole, including the second term.
+  assert.strictEqual(cpPostingFacts("No evenings or weekends.").schedule, null);
+  assert.strictEqual(cpPostingFacts("Weekends or evenings are not required.").schedule, null);
+  assert.strictEqual(cpPostingFacts("No evenings, weekends, or holidays. Monday to Friday.").schedule, "weekdays");
+});
+
+test("a negated list of locations is removed as a whole ('No remote or hybrid work' is not hybrid)", () => {
+  assert.strictEqual(cpPostingFacts("No remote or hybrid work. On-site team.").location, "onsite");
+  assert.strictEqual(cpPostingFacts("No remote or hybrid work.").location, null);
+  assert.strictEqual(cpPostingFacts("Remote or hybrid, your choice.").location, null);
+});
+
+test("a quota stated without a negation still reads as sales work; 'No quota' alone still reads as no sales work", () => {
+  assert.strictEqual(cpPostingFacts("Quota-carrying account executive.").work.selling, true);
+  assert.strictEqual(cpPostingFacts("No quota. Sales support analyst.").work.selling, false);
+});

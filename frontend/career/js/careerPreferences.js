@@ -191,17 +191,30 @@ function cpEvaluate(prefs, facts) {
   return { rows, summary };
 }
 
+// A negated mention ("no remote work", "not a remote role", "remote work is not available", "no weekend work") says what
+// the posting does NOT offer, so it is removed before the term is read. "not only" is a positive idiom and is kept.
+// A negated list ("no evenings or weekends", "no remote or hybrid") is removed as a whole: the tail after the first term counts too.
+const CP_NEG_LOCATION = /\b(?:no|not|without|never|nor)\b(?!\s+only\b)(?:\s+[\w’'-]+){0,2}?\s+(?:remote|hybrid|on[- ]?site|in[- ]office)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:remote|hybrid|on[- ]?site|in[- ]office)\b)*|\b(?:remote|hybrid|on[- ]?site|in[- ]office)\b(?:\s+[\w’'-]+){0,3}?\s+(?:is|are|was|will be)?\s*(?:not|never|unavailable|isn[’']t|aren[’']t)\b/gi;
+const CP_NEG_SCHEDULE = /\b(?:no|not|without|never|nor)\b(?!\s+only\b)(?:\s+[\w’'-]+){0,2}?\s+(?:weekends?|evenings?)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:weekends?|evenings?)\b)*|\b(?:weekends?|evenings?)\b(?:\s+[\w’'-]+){0,3}?\s+(?:is|are|was|will be)?\s*(?:not|never|unavailable|isn[’']t|aren[’']t)\b/gi;
+
 // Conservative reading of posting text. Only explicit words count; anything ambiguous stays null (unknown).
 function cpPostingFacts(text) {
   const t = String(text || "");
   const facts = { travel: null, travel_percent: null, overnight: null, location: null, schedule: null, work: {} };
-  // Sales work counts only when the posting says so. "No quota" is an explicit no; quota or revenue targets are an explicit yes.
-  if (/\b(?:no|without(?: a| any)?)\s+(?:sales\s+)?quotas?\b/i.test(t)) facts.work.selling = false;
-  else if (/\bquotas?\b|\brevenue (?:ownership|targets?|responsibility)\b|\bsales targets?\b/i.test(t)) facts.work.selling = true;
+  // Sales work counts only when the posting says so. "No quota" is an explicit no; quota or revenue targets are an
+  // explicit yes. When the posting says both ("No quota, but responsible for revenue targets"), it is ambiguous: unknown.
+  const quotaNo = /\b(?:no|without(?: a| any)?)\s+(?:sales\s+)?quotas?\b/i;
+  const quotaYes = /\bquotas?\b|\brevenue (?:ownership|targets?|responsibility)\b|\bsales targets?\b/i;
+  const hasQuotaNo = quotaNo.test(t);
+  const hasQuotaYes = quotaYes.test(t.replace(new RegExp(quotaNo.source, "gi"), " "));
+  if (hasQuotaNo && hasQuotaYes) facts.work.selling = null;
+  else if (hasQuotaNo) facts.work.selling = false;
+  else if (hasQuotaYes) facts.work.selling = true;
+  const locationText = t.replace(CP_NEG_LOCATION, " ");
   const kinds = [];
-  if (/\bremote\b/i.test(t)) kinds.push("remote");
-  if (/\bhybrid\b/i.test(t)) kinds.push("hybrid");
-  if (/\bon[- ]?site\b|\bin[- ]office\b/i.test(t)) kinds.push("onsite");
+  if (/\bremote\b/i.test(locationText)) kinds.push("remote");
+  if (/\bhybrid\b/i.test(locationText)) kinds.push("hybrid");
+  if (/\bon[- ]?site\b|\bin[- ]office\b/i.test(locationText)) kinds.push("onsite");
   if (kinds.length === 1) facts.location = kinds[0];
 
   const pct = t.match(/(\d{1,3})\s?%\s+(?:of\s+(?:the\s+|your\s+)?(?:time\s+)?)?travel/i) ||
@@ -214,9 +227,10 @@ function cpPostingFacts(text) {
   if (/no overnight|no overnights|not required to stay overnight/i.test(t)) facts.overnight = "none";
   else if (/overnight (?:travel|trips?|stays?)/i.test(t)) facts.overnight = "mentioned";
 
-  if (/\bevenings?\b|\bweekends?\b|\bshift work\b|\brotating shifts?\b/i.test(t)) facts.schedule = "evenings_weekends";
-  else if (/\bflexible (?:hours|schedule)\b/i.test(t)) facts.schedule = "flexible";
-  else if (/\b(?:monday|mon)\s*(?:to|-|through|–)\s*friday\b/i.test(t)) facts.schedule = "weekdays";
+  const scheduleText = t.replace(CP_NEG_SCHEDULE, " ");
+  if (/\bevenings?\b|\bweekends?\b|\bshift work\b|\brotating shifts?\b/i.test(scheduleText)) facts.schedule = "evenings_weekends";
+  else if (/\bflexible (?:hours|schedule)\b/i.test(scheduleText)) facts.schedule = "flexible";
+  else if (/\b(?:monday|mon)\s*(?:to|-|through|–)\s*friday\b/i.test(scheduleText)) facts.schedule = "weekdays";
   return facts;
 }
 
