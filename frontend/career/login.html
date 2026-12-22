@@ -215,6 +215,29 @@
           <button type="submit" id="skill-submit-btn">Add skill</button>
         </form>
         <div id="skill-error" class="error" role="alert" hidden></div>
+
+        <details id="bulk-skill-section" class="bulk-skill-section">
+          <summary>Add several skills at once</summary>
+          <div id="bulk-skill-paste-area">
+            <label class="field">
+              <span>Paste one skill per line</span>
+              <textarea id="bulk-skill-text" rows="5" maxlength="8000" aria-describedby="bulk-skill-paste-hint"></textarea>
+            </label>
+            <p class="hint" id="bulk-skill-paste-hint">Check up to 25 names at a time. Nothing is saved until you check the list and press Save.</p>
+            <button type="button" id="bulk-skill-check-btn" class="btn-secondary">Check these skills</button>
+            <div id="bulk-skill-paste-msg" class="error" role="alert" hidden></div>
+          </div>
+          <div id="bulk-skill-preview" hidden>
+            <h4 id="bulk-skill-preview-heading" tabindex="-1">Check your skills</h4>
+            <p class="hint" id="bulk-skill-summary" aria-live="polite"></p>
+            <ol id="bulk-skill-rows" class="bulk-skill-rows"></ol>
+            <div class="bulk-skill-actions">
+              <button type="button" id="bulk-skill-save-btn">Save these skills</button>
+              <button type="button" id="bulk-skill-start-over-btn" class="btn-secondary">Start over</button>
+            </div>
+          </div>
+          <p class="hint" id="bulk-skill-result" role="status" hidden></p>
+        </details>
       </div>
 
       <div id="resume-entry-section" hidden>
@@ -339,6 +362,7 @@
             <div class="cp-id-text">
               <strong id="cp-name">Your name</strong>
               <span id="cp-contact">Add your contact line</span>
+              <span class="cp-headline" id="cp-headline" hidden></span>
               <span class="cp-links" id="cp-links" hidden></span>
             </div>
           </div>
@@ -398,6 +422,29 @@
             <span class="hint" id="profile-basics-msg" role="status" hidden></span>
           </div>
         </form>
+        <form id="profile-summary-form" class="mc-identity profile-summary-form" autocomplete="off" hidden>
+          <div class="mc-identity-text">
+            <h3 id="profile-summary-heading">Your Headline and Summary</h3>
+            <p class="hint">Optional. Only you write these. They are saved on their own, so saving your name or header does not change them.</p>
+          </div>
+          <div class="mc-identity-section">
+            <label class="field" for="profile-headline"><span>Professional headline</span>
+              <input type="text" id="profile-headline" maxlength="120" aria-describedby="profile-headline-hint" placeholder="For example, Data analyst" />
+            </label>
+            <p class="hint" id="profile-headline-hint">One line, up to 120 characters.</p>
+          </div>
+          <div class="mc-identity-section">
+            <label class="field" for="profile-summary"><span>Professional summary</span>
+              <textarea id="profile-summary" rows="5" maxlength="1000" aria-describedby="profile-summary-hint"></textarea>
+            </label>
+            <p class="hint" id="profile-summary-hint">Up to 1000 characters. Line breaks are kept. A blank field keeps what is saved; Clear removes both.</p>
+          </div>
+          <div class="mc-identity-actions">
+            <button type="button" id="profile-summary-save-btn">Save headline and summary</button>
+            <button type="button" id="profile-summary-clear-btn" class="btn-secondary">Clear headline and summary</button>
+            <span class="hint" id="profile-summary-msg" role="status" hidden></span>
+          </div>
+        </form>
       </section>
 
       <div class="dashboard-grid">
@@ -413,8 +460,8 @@
         <h3>Experience</h3>
         <form id="role-add-form" class="inline-add-form">
           <div class="field-row">
-            <label class="field"><span>Title</span><input type="text" id="role-add-title" autocomplete="off" required /></label>
-            <label class="field"><span>Organization</span><input type="text" id="role-add-organization" autocomplete="off" required /></label>
+            <label class="field"><span>Title</span><input type="text" id="role-add-title" autocomplete="off" /></label>
+            <label class="field"><span>Organization</span><input type="text" id="role-add-organization" autocomplete="off" /></label>
           </div>
           <label class="field"><span>Location (optional)</span><input type="text" id="role-add-location" autocomplete="off" /></label>
           <div class="field-row">
@@ -422,6 +469,18 @@
             <label class="field"><span>End date (optional)</span><input type="text" id="role-add-end" placeholder="e.g. Present" autocomplete="off" /></label>
           </div>
           <label class="field"><span>Description (optional)</span><textarea id="role-add-description" rows="3"></textarea></label>
+          <div class="field">
+            <label><input type="checkbox" id="role-add-needs-confirmation" /> Save as needing confirmation</label>
+            <p class="hint">Use this when the title, organization, or dates are not known yet, or you are not sure the role is right. Nothing is filled in for you, and the role stays out of your resume, downloads, LinkedIn output, and AI suggestions until you confirm it.</p>
+            <label class="field"><span>Why does it need confirmation? (only if you checked the box)</span>
+              <select id="role-add-reason">
+                <option value="">Choose a reason</option>
+                <option value="incomplete">Some details are still missing</option>
+                <option value="disputed">I’m not sure this is right yet</option>
+                <option value="dates_uncertain">The dates are not certain</option>
+              </select>
+            </label>
+          </div>
           <button type="submit" id="role-add-submit">Add role</button>
           <div id="role-add-error" class="error" role="alert" hidden></div>
         </form>
@@ -483,6 +542,48 @@
                 <div id="language-error" class="error" role="alert" hidden></div>
               </form>
               <div id="language-detail-list"></div>
+            </section>
+            <section class="snapshot-panel" id="panel-volunteer" hidden>
+              <h3>Volunteer service</h3>
+              <p class="hint">Unpaid work, listed separately from your paid roles. It is never counted as employment. Add only what is true, in your own words.</p>
+              <form id="volunteer-form" class="inline-add-form">
+                <div class="field-row">
+                  <label class="field"><span>Organization</span><input type="text" id="volunteer-organization" maxlength="300" autocomplete="off" required /></label>
+                  <label class="field"><span>Your role</span><input type="text" id="volunteer-role" maxlength="300" autocomplete="off" required /></label>
+                </div>
+                <div class="field-row">
+                  <label class="field"><span>Start (optional)</span><input type="text" id="volunteer-start" maxlength="100" placeholder="e.g. 03/22" autocomplete="off" /></label>
+                  <label class="field"><span>End (optional)</span><input type="text" id="volunteer-end" maxlength="100" placeholder="e.g. 09/23 or Present" autocomplete="off" /></label>
+                </div>
+                <label class="field"><span>Duties (optional)</span><textarea id="volunteer-duties" rows="4" maxlength="20000"></textarea></label>
+                <label class="field"><span>Achievements (optional)</span><textarea id="volunteer-achievements" rows="3" maxlength="20000"></textarea></label>
+                <label class="field"><span>Transferable skills, one per line: Skill | words from your duties or achievements</span><textarea id="volunteer-skills" rows="3" maxlength="20000" placeholder="e.g. Training others | Trained four new volunteers"></textarea></label>
+                <label class="field checkbox-field"><input type="checkbox" id="volunteer-linkedin" /> <span>Include in my LinkedIn draft, clearly labelled as volunteer service</span></label>
+                <button type="submit" id="volunteer-submit-btn">Add volunteer service</button>
+                <div id="volunteer-error" class="error" role="alert" hidden></div>
+              </form>
+              <div id="volunteer-detail-list"></div>
+            </section>
+            <section class="snapshot-panel" id="panel-military" hidden>
+              <h3>Military service</h3>
+              <p class="hint">Optional. Service you choose to describe, kept apart from your paid roles and your volunteer service. Add the organization and your role or specialty in your own words. Leave out service numbers, unit locations, operational details and anything classified.</p>
+              <form id="military-form" class="inline-add-form">
+                <div class="field-row">
+                  <label class="field"><span>Branch or organization</span><input type="text" id="military-organization" maxlength="300" autocomplete="off" required /></label>
+                  <label class="field"><span>Role or specialty</span><input type="text" id="military-role" maxlength="300" autocomplete="off" required /></label>
+                </div>
+                <div class="field-row">
+                  <label class="field"><span>Start (optional)</span><input type="text" id="military-start" maxlength="100" placeholder="e.g. 06/15" autocomplete="off" /></label>
+                  <label class="field"><span>End (optional)</span><input type="text" id="military-end" maxlength="100" placeholder="e.g. 06/19" autocomplete="off" /></label>
+                </div>
+                <label class="field"><span>Duties (optional)</span><textarea id="military-duties" rows="4" maxlength="20000"></textarea></label>
+                <label class="field"><span>Achievements (optional)</span><textarea id="military-achievements" rows="3" maxlength="20000"></textarea></label>
+                <label class="field"><span>Transferable skills, one per line: Skill | words from your duties or achievements</span><textarea id="military-skills" rows="3" maxlength="20000" placeholder="e.g. Equipment maintenance | Maintained radio equipment"></textarea></label>
+                <label class="field checkbox-field"><input type="checkbox" id="military-linkedin" /> <span>Include in my LinkedIn draft, clearly labeled as military service</span></label>
+                <button type="submit" id="military-submit-btn">Add military service</button>
+                <div id="military-error" class="error" role="alert" hidden></div>
+              </form>
+              <div id="military-detail-list"></div>
             </section>
             <section class="snapshot-panel" id="panel-skills" hidden>
         <h3>Skills</h3>
@@ -635,6 +736,13 @@
               <div id="job-fit-close-block" hidden>
                 <h4>What would close the gaps</h4>
                 <ul id="job-fit-close-list"></ul>
+              </div>
+              <div id="career-fit-block" class="cp-fit" hidden aria-labelledby="career-fit-heading">
+                <h4 id="career-fit-heading">Your Career Preferences, compared with this posting</h4>
+                <p class="hint">This is separate from the skills evidence above. It compares the posting with the choices you made in My Career Preferences. It is not a score, and it does not decide whether to apply.</p>
+                <p id="career-fit-conflicts" class="cp-conflicts" role="status" hidden></p>
+                <ul id="career-fit-list" class="cp-fit-list"></ul>
+                <p class="hint">A posting that doesn’t state something shows as “Not stated.” That is unknown, not a match.</p>
               </div>
               <p><strong>Match: </strong><span id="job-match-level"></span></p>
               <p id="job-match-rationale"></p>
@@ -987,7 +1095,7 @@
             <button type="button" id="export-menu-btn" class="btn-secondary" aria-expanded="false" aria-controls="export-menu">Download my information</button>
             <div id="export-menu" class="export-menu" role="group" aria-label="Choose a download" hidden>
               <button type="button" id="export-readable-btn" class="btn-secondary">Download a readable copy (Word)</button>
-              <button type="button" id="export-profile-btn" class="btn-secondary">Download data backup (.json)</button>
+              <button type="button" id="export-profile-btn" class="btn-secondary">Export data (.json)</button>
             </div>
           </div>
           <p class="hint export-hint" hidden>Readable Copy: Read, print, or share.</p>
@@ -1007,7 +1115,7 @@
             <p>Want a copy first?</p>
             <div class="export-row">
               <button type="button" id="delete-readable-btn" class="btn-secondary">Download a readable copy (Word)</button>
-              <button type="button" id="delete-backup-btn" class="btn-secondary">Download data backup (.json)</button>
+              <button type="button" id="delete-backup-btn" class="btn-secondary">Export data (.json)</button>
             </div>
             <label class="field">
               <span>To confirm, type <strong>DELETE</strong></span>
@@ -1019,6 +1127,19 @@
             </div>
             <p class="error" id="delete-error" role="alert" hidden></p>
           </section>
+        </div>
+
+        <div class="card span-2 data-card" id="career-prefs-card" aria-labelledby="career-prefs-heading">
+          <div class="dashboard-card-header"><h2 id="career-prefs-heading" tabindex="-1">My Career Preferences</h2></div>
+          <p class="cp-intro"><strong>What would you like your next job to make possible for you?</strong></p>
+          <p class="hint">Optional. Skip any question without giving a reason. Your choices are temporary: they stay on this page only and are cleared when you sign out, switch accounts, or leave this page.</p>
+          <div id="career-prefs-summary" aria-live="polite"></div>
+          <form id="career-prefs-form" hidden aria-label="My Career Preferences"></form>
+          <div class="cp-actions" id="career-prefs-actions">
+            <button type="button" id="career-prefs-edit-btn" class="btn-primary" aria-expanded="false" aria-controls="career-prefs-form">Edit</button>
+            <button type="button" id="career-prefs-clear-btn" class="btn-secondary">Clear</button>
+          </div>
+          <p class="hint" id="career-prefs-status" role="status" hidden></p>
         </div>
 
         <div class="card span-2 data-card" id="my-user-id-card">
@@ -1059,16 +1180,21 @@
   <script src="js/visualCards.js"></script>
   <script src="js/resumeLayout.js"></script>
   <script src="js/resumeDownload.js"></script>
+  <script src="js/roleConfirmation.js"></script>
   <script src="login.js"></script>
   <script src="js/profileBasics.js"></script>
   <script src="js/myUserId.js"></script>
+  <script src="js/careerPreferences.js"></script>
   <script src="js/languages.js"></script>
+  <script src="js/volunteer.js"></script>
+  <script src="js/military.js"></script>
   <script src="js/dashboardVisuals.js"></script>
   <script src="js/resumeReview.js"></script>
   <script src="js/evidenceView.js"></script>
   <script src="js/jobMatch.js"></script>
   <script src="js/skillScan.js"></script>
   <script src="js/skillTidy.js"></script>
+  <script src="js/bulkSkills.js"></script>
   <script src="js/history.js"></script>
   <script src="js/skillsVisual.js"></script>
   <script src="js/applications.js"></script>

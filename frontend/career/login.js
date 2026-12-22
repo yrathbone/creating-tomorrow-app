@@ -193,6 +193,12 @@ function renderDetailCard(container, entity, fieldDefs, { onSave, onDelete }) {
     if (fieldDefs.card) card.classList.add("vcard-editing");
     const draft = Object.assign({}, entity);
     for (const f of fieldDefs.fields) {
+      if (f.type === "choice") {
+        if (draft[f.key] === undefined && f.initial) draft[f.key] = f.initial(entity);
+        const options = typeof f.options === "function" ? f.options() : f.options;
+        card.appendChild(makeSelectField(f.label, draft[f.key] || "", options, (v) => { draft[f.key] = v; }));
+        continue;
+      }
       if (f.type === "select") {
         const options = typeof f.options === "function" ? f.options() : f.options;
         const current = draft[f.key] == null ? "" : String(draft[f.key]);
@@ -245,7 +251,7 @@ function renderDetailCard(container, entity, fieldDefs, { onSave, onDelete }) {
 
 function experienceLabel(exp) {
   const dates = [exp.start_date, exp.end_date].filter(Boolean).join(" – ");
-  return exp.title + " — " + exp.organization + (dates ? " (" + dates + ")" : "");
+  return roleTitleText(exp) + " — " + roleOrganizationText(exp) + (dates ? " (" + dates + ")" : "");
 }
 
 function educationLabel(entry) {
@@ -260,7 +266,7 @@ function certificationLabel(entry) {
 function skillLabel(entry) {
   if (entry.experience_id) {
     const exp = allExperiences.find((e) => e.id === entry.experience_id);
-    if (exp) return entry.name + " (" + exp.title + " — " + exp.organization + ")";
+    if (exp) return entry.name + " (" + roleLabel(exp) + ")";
   }
   return entry.name;
 }
@@ -270,10 +276,10 @@ const EXPERIENCE_FIELD_DEFS = {
     kind: "role",
     tone: "good",
     typeLabel: "Role",
-    title: (e) => e.title,
-    lines: (e) => [[e.organization, e.location].filter(Boolean).join(" · ")],
-    summary: (e) => e.description || "",
-    badge: (e) => (/^(present|current)$/i.test((e.end_date || "").trim()) ? "Current" : ""),
+    title: (e) => roleTitleText(e),
+    lines: (e) => [[roleOrganizationText(e), e.location].filter(Boolean).join(" · ")],
+    summary: (e) => roleCardSummary(e),
+    badge: (e) => (roleNeedsConfirmation(e) ? "Needs confirmation" : (/^(present|current)$/i.test((e.end_date || "").trim()) ? "Current" : "")),
     footer: (e) => [e.start_date, e.end_date].filter(Boolean).join(" – "),
   },
   summary: experienceLabel,
@@ -285,6 +291,7 @@ const EXPERIENCE_FIELD_DEFS = {
     { key: "start_date", label: "Start date" },
     { key: "end_date", label: "End date" },
     { key: "description", label: "Description", multiline: true },
+    { key: "confirmation_status", label: "Status", type: "choice", options: roleStatusOptions, initial: roleStatusValue },
   ],
 };
 
@@ -331,7 +338,7 @@ const SKILL_FIELD_DEFS = {
     title: (s) => s.name,
     lines: (s) => {
       const exp = s.experience_id ? allExperiences.find((e) => e.id === s.experience_id) : null;
-      return [exp ? exp.title + " — " + exp.organization : "Not tied to one role"];
+      return [exp ? roleLabel(exp) : "Not tied to one role"];
     },
     summary: (s) => s.source_text || "",
     footer: (s) => (s.created_at ? "Added " + shortDate(s.created_at) : ""),
@@ -347,7 +354,7 @@ const SKILL_FIELD_DEFS = {
       type: "select",
       options: () => [
         { value: "", label: "Not tied to one specific role" },
-        ...allExperiences.map((e) => ({ value: String(e.id), label: e.title + " — " + e.organization })),
+        ...allExperiences.map((e) => ({ value: String(e.id), label: roleLabel(e) })),
       ],
     },
   ],
@@ -393,10 +400,11 @@ function renderExperienceDetailList() {
   for (const exp of sortedExperiences()) {
     renderDetailCard(container, exp, EXPERIENCE_FIELD_DEFS, {
       onSave: async (entity, draft) => {
+        const { confirmation_status: statusValue, ...fields } = draft;
         const res = await authedFetch("/api/career/experiences/" + entity.id, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(draft),
+          body: JSON.stringify({ ...fields, ...roleStatusFields(statusValue) }),
         });
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
@@ -433,7 +441,7 @@ function populateSkillExperienceSelect() {
   for (const exp of allExperiences) {
     const option = document.createElement("option");
     option.value = String(exp.id);
-    option.textContent = exp.title + " — " + exp.organization;
+    option.textContent = roleLabel(exp);
     select.appendChild(option);
   }
   select.value = previousValue;
@@ -642,6 +650,8 @@ function updateDashboardSummary() {
       { key: "certifications", number: allCertifications.length, label: allCertifications.length === 1 ? "Certification" : "Certifications" },
       { key: "skills", number: allSkills.length, label: allSkills.length === 1 ? "Skill" : "Skills" },
       { key: "languages", number: typeof allLanguages !== "undefined" ? allLanguages.length : 0, label: typeof allLanguages !== "undefined" && allLanguages.length === 1 ? "Language" : "Languages" },
+      { key: "volunteer", number: typeof allVolunteerServices !== "undefined" ? allVolunteerServices.length : 0, label: typeof allVolunteerServices !== "undefined" && allVolunteerServices.length === 1 ? "Volunteer service" : "Volunteer services" },
+      { key: "military", number: typeof allMilitaryServices !== "undefined" ? allMilitaryServices.length : 0, label: typeof allMilitaryServices !== "undefined" && allMilitaryServices.length === 1 ? "Military service" : "Military services" },
     ];
     const activityStats = [
       { key: "history", number: scans, label: scans === 1 ? "Job Scan" : "Job Scans" },
@@ -735,7 +745,7 @@ document.getElementById("export-profile-btn").addEventListener("click", (e) =>
   downloadProfileCopy(
     "/api/career/export",
     async (res) => new Blob([JSON.stringify(await res.json(), null, 2)], { type: "application/json" }),
-    "career_profile_data_backup_" + new Date().toISOString().slice(0, 10) + ".json",
+    "career_profile_export_data_" + new Date().toISOString().slice(0, 10) + ".json",
     e.currentTarget,
   ));
 
@@ -766,6 +776,8 @@ async function showProfileStep() {
   if (typeof loadOpportunities === "function") await loadOpportunities();
   if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
   if (typeof loadLanguages === "function") await loadLanguages();
+  if (typeof loadVolunteerServices === "function") await loadVolunteerServices();
+  if (typeof loadMilitaryServices === "function") await loadMilitaryServices();
   if (typeof loadProfileBasics === "function") await loadProfileBasics();
   if (typeof loadMyUserId === "function") await loadMyUserId();
 }
@@ -855,6 +867,7 @@ document.getElementById("nav-signout").addEventListener("click", async (e) => {
 });
 
 function showLoginForm(message) {
+  if (window.careerPrefsApi) window.careerPrefsApi.reset(); // My Career Preferences: never carried into a signed-out page
   document.body.classList.remove("dashboard-v4");
   document.getElementById("session-check").hidden = true;
   document.getElementById("nav-signout").hidden = true;
@@ -1178,6 +1191,7 @@ wireInlineAdd("role-add-form", "role-add-submit", "role-add-error", "/api/career
   start_date: inlineFieldValue("role-add-start"),
   end_date: inlineFieldValue("role-add-end"),
   description: inlineFieldValue("role-add-description"),
+  ...roleStatusFromForm(document.getElementById("role-add-needs-confirmation").checked, inlineFieldValue("role-add-reason")),
 }), loadExperiences);
 
 wireInlineAdd("education-add-form", "education-add-submit", "education-add-error", "/api/career/education", "Couldn’t add that education entry.", () => ({

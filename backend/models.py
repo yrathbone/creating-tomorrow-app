@@ -8,7 +8,7 @@ are live; Experience is the first Manual CRUD entity.
 """
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, UniqueConstraint, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
@@ -48,6 +48,10 @@ class CareerProfile(Base):
     display_name: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
     contact_line: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
     profile_links: Mapped[list | None] = mapped_column(JSON, nullable=True, deferred=True)  # migration 0013: [{kind, label, url}]
+    # Professional headline and summary (migration 0016), member-written only. Same safety treatment: only the
+    # /profile/summary route, GET /profile and the data export read or write them.
+    professional_headline: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
+    professional_summary: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
     # Preferred resume layout (migration 0009), same safety treatment: only /resume-layout and the
     # download route read or write it, so everything else works before the upgrade is applied.
     preferred_resume_layout: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
@@ -64,6 +68,9 @@ class CareerProfile(Base):
 
 class Experience(Base):
     __tablename__ = "experiences"
+    # Same rule as CareerProfile: never ask the database to RETURN the migration-0017 server defaults on INSERT, or a
+    # database that has not been upgraded yet would refuse to create a role.
+    __mapper_args__ = {"eager_defaults": False}
 
     id: Mapped[int] = mapped_column(primary_key=True)
     career_profile_id: Mapped[int] = mapped_column(ForeignKey("career_profiles.id"))
@@ -79,6 +86,12 @@ class Experience(Base):
     source: Mapped[str] = mapped_column(String, default="manual")
     verified: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Needs-confirmation state (migration 0017): a role that is incomplete or disputed. Deferred and server-defaulted, like
+    # the 0016 columns, so a database without the upgrade still reads roles. While flagged, the role may store a blank
+    # title or organization (as ""), and it is kept out of AI context, résumé, download and LinkedIn output. Reasons:
+    # incomplete | disputed | dates_uncertain. Routes check the upgrade (career/routes.py _confirmation_ready) first.
+    needs_confirmation: Mapped[bool] = mapped_column(Boolean, nullable=False, deferred=True, server_default=false())
+    confirmation_reason: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
 
     career_profile: Mapped["CareerProfile"] = relationship(back_populates="experiences")
     skills: Mapped[list["Skill"]] = relationship(back_populates="experience")
@@ -153,6 +166,47 @@ class Language(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     career_profile: Mapped["CareerProfile"] = relationship(back_populates="languages")
+
+
+class VolunteerService(Base):
+    """One unpaid volunteer service record (migration 0018). Kept apart from paid roles: it is never an Experience row and is
+    never counted as employment. transferable_skills is a list of {skill, evidence}, where evidence is wording copied from this
+    record's own duties or achievements. Reaches a LinkedIn draft only when include_in_linkedin is on. Owned by the career profile.
+    """
+    __tablename__ = "volunteer_services"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    career_profile_id: Mapped[int] = mapped_column(ForeignKey("career_profiles.id"), index=True)
+    organization: Mapped[str] = mapped_column(String)
+    role: Mapped[str] = mapped_column(String)
+    start_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    end_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    duties: Mapped[str | None] = mapped_column(String, nullable=True)
+    achievements: Mapped[str | None] = mapped_column(String, nullable=True)
+    transferable_skills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    include_in_linkedin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MilitaryService(Base):
+    """One optional military service record (migration 0019). Kept apart from paid roles and from volunteer service: it is never
+    an Experience or VolunteerService row and is never counted as employment. There is no rank field. transferable_skills is a
+    list of {skill, evidence}, where evidence is wording copied from this record's own duties or achievements. Reaches a LinkedIn
+    draft only when include_in_linkedin is on. Owned by the career profile.
+    """
+    __tablename__ = "military_services"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    career_profile_id: Mapped[int] = mapped_column(ForeignKey("career_profiles.id"), index=True)
+    organization: Mapped[str] = mapped_column(String)
+    role: Mapped[str] = mapped_column(String)
+    start_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    end_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    duties: Mapped[str | None] = mapped_column(String, nullable=True)
+    achievements: Mapped[str | None] = mapped_column(String, nullable=True)
+    transferable_skills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    include_in_linkedin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class ResumeIngestionDraft(Base):

@@ -174,6 +174,66 @@ class BuildRoute(OwnershipTestCase):
         self.assertGreaterEqual(res.status_code, 400)
         self.assertIn("try again", res.json()["detail"])
 
+    # -- service-only profiles (#415 P2): an opted-in volunteer or military record is saved facts for the draft ----------------
+
+    def test_a_profile_with_only_an_opted_in_volunteer_record_builds_a_draft(self):
+        res = self.call("POST", "/volunteer-services", self.a, json={
+            "organization": "Riverside Food Pantry", "role": "Shift volunteer", "duties": "Packed food boxes.", "include_in_linkedin": True})
+        self.assertEqual(res.status_code, 200, res.text)
+        with mock.patch("career.routes.build_linkedin_draft", return_value=GOOD) as build:
+            res = self.call("POST", "/linkedin-build", self.a, data={"use_resume": "false"})
+        self.assertEqual(res.status_code, 200, res.text)
+        profile_text = build.call_args.args[0]
+        self.assertIn("VOLUNTEER SERVICE (unpaid;", profile_text)
+        self.assertIn("- Shift volunteer, volunteer with Riverside Food Pantry", profile_text)
+        self.assertIn("* Packed food boxes.", profile_text)
+
+    def test_a_profile_with_only_an_opted_in_military_record_builds_a_draft(self):
+        res = self.call("POST", "/military-services", self.a, json={
+            "organization": "Example Signal Company", "role": "Communications specialist", "duties": "Maintained radio networks.", "include_in_linkedin": True})
+        self.assertEqual(res.status_code, 200, res.text)
+        with mock.patch("career.routes.build_linkedin_draft", return_value=GOOD) as build:
+            res = self.call("POST", "/linkedin-build", self.a, data={"use_resume": "false"})
+        self.assertEqual(res.status_code, 200, res.text)
+        profile_text = build.call_args.args[0]
+        self.assertIn("MILITARY SERVICE (optional;", profile_text)
+        self.assertIn("- Communications specialist, Example Signal Company", profile_text)
+
+    def test_service_records_the_member_did_not_include_do_not_count_as_facts(self):
+        self.call("POST", "/volunteer-services", self.a, json={"organization": "Riverside Food Pantry", "role": "Shift volunteer", "include_in_linkedin": False})
+        self.call("POST", "/military-services", self.a, json={"organization": "Example Signal Company", "role": "Communications specialist"})
+        with mock.patch("career.routes.build_linkedin_draft") as build:
+            res = self.call("POST", "/linkedin-build", self.a, data={"use_resume": "false"})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Add something to your Career Profile", res.json()["detail"])
+        build.assert_not_called()
+
+    def test_another_members_opted_in_service_never_satisfies_this_members_eligibility(self):
+        self.onboard(self.b)
+        self.assertEqual(self.call("POST", "/volunteer-services", self.b, json={
+            "organization": "Riverside Food Pantry", "role": "Shift volunteer", "include_in_linkedin": True}).status_code, 200)
+        with mock.patch("career.routes.build_linkedin_draft") as build:
+            res = self.call("POST", "/linkedin-build", self.a, data={"use_resume": "false"})
+        self.assertEqual(res.status_code, 400)
+        build.assert_not_called()
+
+    def test_a_missing_service_table_counts_as_no_records_and_never_crashes(self):
+        # Migration 0019 not applied: the military table is missing. The draft must say "add something", not fail.
+        with self.Session.kw["bind"].begin() as conn:
+            conn.exec_driver_sql("DROP TABLE military_services")
+        with mock.patch("career.routes.build_linkedin_draft") as build:
+            res = self.call("POST", "/linkedin-build", self.a, data={"use_resume": "false"})
+        self.assertEqual(res.status_code, 400, res.text)
+        self.assertIn("Add something to your Career Profile", res.json()["detail"])
+        build.assert_not_called()
+        # A volunteer record that is opted in still counts while the military table is missing.
+        self.assertEqual(self.call("POST", "/volunteer-services", self.a, json={
+            "organization": "Riverside Food Pantry", "role": "Shift volunteer", "include_in_linkedin": True}).status_code, 200)
+        with mock.patch("career.routes.build_linkedin_draft", return_value=GOOD) as build:
+            res = self.call("POST", "/linkedin-build", self.a, data={"use_resume": "false"})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertIn("VOLUNTEER SERVICE (unpaid;", build.call_args.args[0])
+
 
 if __name__ == "__main__":
     unittest.main()
