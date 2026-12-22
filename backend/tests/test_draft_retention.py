@@ -156,7 +156,8 @@ class DraftRetention(OwnershipTestCase):
     def test_resume_save_with_a_live_draft_saves_and_then_clears_the_draft(self):
         self.onboard(self.a)
         self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=1))
-        res = self.call("POST", "/resume-save", self.a, json={"roles": [{"title": "Teacher", "organization": "School", "bullets": ["Taught"]}]})
+        token = self.call("GET", "/resume-draft", self.a).json()["state_token"]  # the page sends the token it read
+        res = self.call("POST", "/resume-save", self.a, json={"roles": [{"title": "Teacher", "organization": "School", "bullets": ["Taught"]}], "state_token": token})
         self.assertEqual(res.status_code, 200, res.text)
         with self.Session() as s:
             self.assertEqual(s.query(Experience).filter_by(career_profile_id=self.profile_id_for(SUB_A)).count(), 1)

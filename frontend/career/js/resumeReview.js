@@ -206,6 +206,7 @@ let resumeStateToken = null;
 const INTERVIEW_CHANGED_CODE = "interview_changed";
 const INTERVIEW_CHANGED_FALLBACK = "This interview was changed in another tab or on another device, so your answers were not sent. Copy anything you want to keep before you check for the latest interview.";
 const resumeRecheckBtn = document.getElementById("resume-questions-recheck-btn");
+const resumeSaveRecheckBtn = document.getElementById("resume-save-recheck-btn");
 
 // The server refused a round because the saved interview is no longer the one this page is showing.
 class InterviewChangedError extends Error {}
@@ -308,6 +309,7 @@ function resetResumeFlow() {
   dropHeldEvidence();
   resumeStateToken = null;
   resumeRecheckBtn.hidden = true;
+  resumeSaveRecheckBtn.hidden = true;
   resumeState.roundNumber = 1;
   currentResumeQuestions = [];
 }
@@ -322,7 +324,18 @@ function showInterviewChanged(message) {
   resumeRecheckBtn.hidden = false;
 }
 
+// The server refused the final save because the saved interview changed. Nothing reached the Career Profile and the draft
+// is still there. The roles and suggestions on screen stay, so the member can copy them; the held answers are forgotten, and
+// the re-check button reads the saved interview afresh.
+function showSaveInterviewChanged(message) {
+  resumeStateToken = null;
+  dropHeldEvidence();
+  showResumeError(document.getElementById("resume-save-error"), message || INTERVIEW_CHANGED_FALLBACK);
+  resumeSaveRecheckBtn.hidden = false;
+}
+
 resumeRecheckBtn.addEventListener("click", () => checkForResumeDraft());
+resumeSaveRecheckBtn.addEventListener("click", () => checkForResumeDraft());
 
 // Persisted server-side (ResumeIngestionDraft), not just this tab's memory
 // - checked every time the candidate opens the resume-upload area, so
@@ -332,6 +345,7 @@ async function checkForResumeDraft() {
   cancelResumeVoiceInput();
   abandonResumeRequests();
   resumeRecheckBtn.hidden = true;
+  resumeSaveRecheckBtn.hidden = true;
   // This read's generation. A later read, a restart, or a new upload moves resumeFlowId on, so a reply that returns after
   // any of them describes an older state of the interview. Such a reply must not change the page, replace the draft,
   // drop the answers this page holds, or bring back the upload step, on success or on error.
@@ -1002,6 +1016,7 @@ function renderResumeFacts() {
 document.getElementById("resume-save-btn").addEventListener("click", async () => {
   const saveError = document.getElementById("resume-save-error");
   saveError.hidden = true;
+  resumeSaveRecheckBtn.hidden = true;
   const saveBtn = document.getElementById("resume-save-btn");
   saveBtn.disabled = true;
 
@@ -1017,10 +1032,14 @@ document.getElementById("resume-save-btn").addEventListener("click", async () =>
           bullet_text: f.bullet_text,
           role_index: f.roleIndex,
         })),
+        state_token: resumeStateToken,  // the saved interview this page is showing; the server refuses anything stale
       }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      if (res.status === 409 && err.code === INTERVIEW_CHANGED_CODE) {
+        throw new InterviewChangedError(typeof err.detail === "string" ? err.detail : "");
+      }
       throw new Error(formatErrorDetail(err.detail, `Request failed (${res.status})`));
     }
     const saved = await res.json();
@@ -1052,6 +1071,7 @@ document.getElementById("resume-save-btn").addEventListener("click", async () =>
     const questionsList = document.getElementById("resume-questions-list");
     if (questionsList) questionsList.replaceChildren();
     currentDraft = null;
+    resumeStateToken = null;  // the interview is saved and its draft is gone; nothing on this page may be saved again
 
     const parts = [];
     if (saved.created_count) parts.push(saved.created_count + " new");
@@ -1066,6 +1086,10 @@ document.getElementById("resume-save-btn").addEventListener("click", async () =>
     await loadCertifications();
     if (skillsAdded && typeof loadSkills === "function") await loadSkills();
   } catch (err) {
+    if (err instanceof InterviewChangedError) {
+      showSaveInterviewChanged(err.message);
+      return;
+    }
     showResumeError(saveError, err.message || "Something went wrong saving your roles.");
   } finally {
     saveBtn.disabled = false;

@@ -104,8 +104,10 @@ class TranscriptDisposal(OwnershipTestCase):
         self.onboard(self.a)
         self.put_draft(facts=[SUGGESTION])
         self.assertEqual(self.count(Experience), 0)
+        token = self.call("GET", "/resume-draft", self.a).json()["state_token"]  # the page sends the token it read
         res = self.call("POST", "/resume-save", self.a, json={
             "roles": [{"title": "Cashier", "organization": "Corner Shop", "bullets": ["Opened the register"]}],
+            "state_token": token,
         })
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(self.count(Experience), 1)

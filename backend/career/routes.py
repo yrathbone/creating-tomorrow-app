@@ -760,6 +760,8 @@ class ResumeSaveRequest(BaseModel):
     education: BoundedDictList = []
     certifications: BoundedDictList = []
     confirmed_facts: list[ConfirmedFactAssignment] = Field(default_factory=list, max_length=500)
+    # The token from the page's last read, start or successful round (see /resume-discover). Missing or stale means the page is out of date.
+    state_token: str | None = Field(default=None, max_length=128)
 
 
 @router.post("/resume-save")
@@ -770,8 +772,16 @@ async def save_resume_roles(
 ):
     profile = get_career_profile_or_404(db, current_user)
     # Saving interview results needs a live interview draft. An expired or discarded draft saves nothing to the profile.
-    if live_draft(db, profile.id) is None:
+    # The draft row is locked, and the state token is checked under that lock (PR #74, S4 and S7b). A stale, missing,
+    # malformed or cross-account token writes nothing and deletes nothing, so a page left open in another tab cannot
+    # save over, or delete, a newer interview. The profile writes and the draft deletion commit together, at the end.
+    draft = live_draft(db, profile.id, for_update=True)
+    if draft is None:
+        db.rollback()
         raise HTTPException(status_code=409, detail=DRAFT_GONE_MESSAGE)
+    if not token_matches(profile.id, draft, req.state_token):
+        db.rollback()  # releases the row lock; nothing is written
+        return _interview_changed_response()
 
     roles = [dict(r) for r in req.roles]
     for fact in req.confirmed_facts:
@@ -886,7 +896,14 @@ async def save_resume_roles(
         db.add(certification)
         created_certifications.append(certification)
 
-    db.commit()
+    # One commit: the profile writes and the draft deletion succeed or fail together. A failure rolls both back, so the
+    # member keeps the draft and can try again, and nothing is saved twice.
+    db.delete(draft)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     all_rows = (
         created_experiences + updated_experiences
         + created_education + updated_education
@@ -894,11 +911,6 @@ async def save_resume_roles(
     )
     for row in all_rows:
         db.refresh(row)
-
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
-    if draft is not None:
-        db.delete(draft)
-        db.commit()
 
     return {
         "experiences": [_experience_to_dict(e) for e in created_experiences + updated_experiences],

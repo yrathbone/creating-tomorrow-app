@@ -841,3 +841,101 @@ test("the page's fallback message is the same text the server sends", () => {
   assert.ok(fallback, "the page defines a fallback");
   assert.strictEqual(fallback[1], CHANGED_MESSAGE, "the page's fallback matches the server message");
 });
+
+// -- Final save on /resume-save (PR #74, S4 and S7b): the page sends its token; a refused save changes nothing ----------
+
+// Reaches the review step through two ordinary rounds and the confirmation, as a member would.
+async function reachSaveReview(page, confirmToken) {
+  await uploadWithToken(page, [Q1, Q2], "tok-start");
+  answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4], state_token: "tok-round-2" }));
+  await page.click("resume-questions-submit-btn");
+  answer(page, { q3: "yes", q4: "Weekly visit counts" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "confirm", discovered_facts: [], state_token: confirmToken }));
+  await page.click("resume-questions-submit-btn");
+}
+
+const saveCalls = (page) => page.calls.filter((c) => c.url === "/api/career/resume-save");
+const savedOk = () => json(200, { experiences: [], education: [], certifications: [], created_count: 1, updated_count: 0 });
+
+test("the final save sends the token of the latest saved state, and a saved interview leaves no token on the page", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  page.on("POST /api/career/resume-save", savedOk);
+
+  await page.click("resume-save-btn");
+
+  assert.deepStrictEqual(saveCalls(page).map((c) => c.body.state_token), ["tok-confirm"], "the save carries the confirmed round's token");
+  assert.strictEqual(page.getEl("resume-save-summary").hidden, false, "the success message shows");
+  assert.strictEqual(page.snapshot("resumeStateToken"), null, "nothing on the page can be saved again with a token");
+});
+
+test("a save refused because the interview changed saves nothing, keeps the roles on screen, offers the re-check, and is not sent again", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  page.on("POST /api/career/resume-save", () => changedResponse());
+
+  await page.click("resume-save-btn");
+
+  const error = page.getEl("resume-save-error");
+  assert.strictEqual(error.hidden, false, "the message is shown");
+  assert.strictEqual(error.textContent, CHANGED_MESSAGE);
+  assert.strictEqual(page.getEl("resume-save-recheck-btn").hidden, false, "the re-check is offered");
+  assert.strictEqual(page.getEl("resume-save-btn").disabled, false, "the save button is usable again, but nothing is sent by itself");
+  assert.strictEqual(page.getEl("resume-save-summary-text").textContent, "", "no success message is written");
+  assert.strictEqual(page.snapshot("resumeState.roles").length, 1, "the roles stay on the page so the member can copy them");
+  assert.strictEqual(page.snapshot("resumeStateToken"), null, "the stale token is forgotten");
+  assert.strictEqual(saveCalls(page).length, 1, "nothing is sent again automatically");
+  assert.doesNotMatch(error.textContent, /interview_changed|state_token|409|api|detail/i, "no internal words reach the member");
+});
+
+test("after a refused save, the re-check reads the saved interview and the next save carries only that interview's token", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  page.on("POST /api/career/resume-save", () => changedResponse());
+  await page.click("resume-save-btn");
+
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 1, pending_questions: [], discovered_facts: [], state_token: "tok-replacement" })));
+  await page.click("resume-save-recheck-btn");
+  assert.strictEqual(page.getEl("resume-save-recheck-btn").hidden, true, "the re-check button goes away once used");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, false, "the saved interview is offered");
+
+  await page.click("resume-draft-continue-btn");  // opens the review of the saved interview
+  page.on("POST /api/career/resume-save", savedOk);
+  await page.click("resume-save-btn");
+
+  assert.deepStrictEqual(saveCalls(page).map((c) => c.body.state_token), ["tok-confirm", "tok-replacement"]);
+  assert.strictEqual(page.getEl("resume-save-summary").hidden, false, "the member's second save goes through with the saved token");
+});
+
+test("an expired or discarded interview at save shows its own plain message, without the re-check", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  page.on("POST /api/career/resume-save", () => json(409, { detail: "This interview has expired or was discarded. Start again from your resume." }));
+
+  await page.click("resume-save-btn");
+
+  assert.strictEqual(page.getEl("resume-save-error").textContent, "This interview has expired or was discarded. Start again from your resume.");
+  assert.strictEqual(page.getEl("resume-save-recheck-btn").hidden, true, "there is nothing to re-check: the interview is gone");
+});
+
+test("other save failures keep their own message and do not offer the re-check or forget the token", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  page.on("POST /api/career/resume-save", () => json(500, { detail: "Something went wrong on our side." }));
+
+  await page.click("resume-save-btn");
+
+  assert.strictEqual(page.getEl("resume-save-error").textContent, "Something went wrong on our side.");
+  assert.strictEqual(page.getEl("resume-save-recheck-btn").hidden, true);
+  assert.strictEqual(page.snapshot("resumeStateToken"), "tok-confirm", "a failure that is not a refusal keeps the token");
+});
+
+test("the save recovery control is in the markup, hidden until needed, named in plain words; the save error is announced", () => {
+  const html = fs.readFileSync(path.join(ROOT, "frontend", "career", "login.html"), "utf8");
+  const button = /<button[^>]*id="resume-save-recheck-btn"[^>]*>([^<]*)<\/button>/.exec(html);
+  assert.ok(button, "the save re-check button exists");
+  assert.match(button[0], /\shidden[\s>]/, "it starts hidden");
+  assert.strictEqual(button[1].trim(), "Check for the latest interview");
+  assert.match(html, /<div id="resume-save-error" class="error" role="alert" hidden><\/div>/, "the save error is announced to screen readers");
+});
