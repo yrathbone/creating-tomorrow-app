@@ -20,39 +20,15 @@ Goal: confirm the effective data-retention setting for the workspace that holds 
 
 If you cannot find the workspace or the setting, stop and report that. Do not change any settings.
 
-## B. Render: create the 30-day daily sweep (cron job)
+## B. Withdrawn (2026-12-22): the 30-day draft sweep
 
-Scope, stated plainly: the job runs `backend/career/draft_sweep.py`. It permanently deletes whole rows from
-`resume_ingestion_drafts` where `updated_at` is null or at least 30 days old. That includes the pending questions and the
-suggested facts, not only the raw answers. It prints one count line and no content. It cannot be undone from the app.
+WITHDRAWN. Do not create this cron job. Founder direction on 2026-12-22 (issue #503): interview drafts are kept until the
+member discards them or completes the save. The automatic deletion by age and by a missing timestamp is removed from the
+code, and the cron declaration and the sweep script are removed from this branch. Nothing in this section should be
+followed, and no Render cron job is needed for drafts.
 
-Schedule: `17 3 * * *` (03:17 UTC every day). Render cron schedules are UTC.
-
-Before you create it, decide the code branch. The cron job runs the code from the branch you select. The cron block is on
-`voice-typed-fallback-ondevice`, which is NOT merged to main. Selecting that branch means running unmerged code in production.
-Preferred: merge the cron change and the sweep code to main first, under a separate decision, and select main. Do not select
-the voice branch unless you accept that.
-
-Steps (Render Dashboard, in your own session):
-1. Click New, then Cron Job.
-2. Connect the repository `yrathbone/creating-tomorrow-app` and choose the branch decided above.
-3. Runtime: Python. Root directory: leave blank.
-4. Build command: `pip install -r backend/requirements.txt`
-5. Command: `cd backend && python -m career.draft_sweep`
-6. Schedule: `17 3 * * *`
-7. Plan: Starter (the same value as in `render.yaml`).
-8. Auto-deploy: Off.
-9. Environment variables: add `PYTHON_VERSION` = `3.12.10`.
-10. Add `DATABASE_URL` as a secret. Paste the connection string from the Render dashboard for `creating-tomorrow-db`
-    yourself. Claude never sees or handles this value. Confirm it is the production database before saving.
-11. Create the cron job. Do not trigger a run yet.
-
-Cost (source: Render cron docs, read 2026-11-22, <https://render.com/docs/cronjobs>): cron jobs are billed per second of run
-time, with a minimum monthly charge of $1 per cron job service. The per-second rate for the Starter plan was not verified on
-the pricing page as read, so the exact cost of this job is UNVERIFIED beyond that $1 minimum. Check the Render billing page
-before creating it.
-
-Do not change the web service, the database, or any other setting while creating this job.
+Any future draft-retention rule needs a new founder decision and its own reviewed runbook, with the rollback and the backup
+restore checked first (AGENTS.md section 5).
 
 ## C. Legacy count and cleanup status
 

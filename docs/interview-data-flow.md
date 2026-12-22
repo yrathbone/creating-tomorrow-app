@@ -13,7 +13,7 @@
 - A typed or spoken answer lives in the browser page while the interview is in progress. Answers from earlier rounds stay on the page so the next question can use them. After a page reload they are gone, because the server keeps no raw answers; a saved round two or later then offers Start over rather than Continue.
 - When the analysis produces suggested skills and experience for review (the review step), the raw answers are removed from the page. The server also stops keeping raw answer history at that point.
 - Each "Send answers and continue" sends the answers so far to our server, which sends them to the AI provider (Anthropic) for analysis.
-- The structured results kept for review are the pending questions and suggested facts. They are removed when the member saves, discards, or they expire.
+- The structured results kept for review are the pending questions and suggested facts. They are removed when the member saves or discards them.
 - Nothing reaches the Career Profile until the member presses Save.
 - Job comparison: after a successful tailored-resume build, the raw gap-interview answers are removed from the saved scan. A failed build keeps them so a retry is possible.
 - Deleting data from our database does not delete anything the AI provider holds. The app has no mechanism to delete provider-held data. See section 4.
@@ -26,7 +26,7 @@
 | Send answers and continue | `resumeReview.js` `submitResumeAnswers`: builds `outgoingHistory` as a copy of the page's answers plus this round's answers; POST `/api/career/resume-discover` with `history: outgoingHistory` and the `state_token` the page holds from its last read, start or successful round. The server refuses a round whose token no longer matches the saved interview (HTTP 409, code `interview_changed`) before any AI call, and again under a row lock before any write, so a page left open in another tab cannot overwrite a replacement interview (`backend/career/draft_state.py`). A refused round makes the page drop its held answers and offer a re-check; nothing is re-sent automatically. Known limitation: a replacement whose saved state is exactly identical is accepted. The page's own history changes only after the AI answers, so a failed call leaves it unchanged and a retry sends each answer once. A round already in flight is not sent again, and a reply that arrives after Start over or a re-read of the draft is ignored | All answers so far, in page memory, then in the request body | Request body: no |
 | Server receives request | `routes.py` `resume_discover` (about line 691): checks the draft is live (409 if not) before any AI call | The request | No (logs: see section 3) |
 | AI analysis | `elevate.py` `discover` (line 388) builds the prompt including `history_text`; `_call_with_retry` (line 331) calls the Anthropic Messages API with model `CT_MODEL` (default `claude-sonnet-5`, `render.yaml`) | The prompt, including the answers | At the provider: see section 4 |
-| Server stores an intermediate round | `routes.py` `resume_discover` after the AI call: `draft.history = []`; stores `pending_questions`, `round_number`, `categories` | Questions still to ask | Yes, in the draft row, until save, discard or expiry |
+| Server stores an intermediate round | `routes.py` `resume_discover` after the AI call: `draft.history = []`; stores `pending_questions`, `round_number`, `categories` | Questions still to ask | Yes, in the draft row, until save or discard |
 | Review step (analysis returned suggestions, stage confirm) | Server: stores `discovered_facts` (suggestions) and `history = []`. Page: `resumeReview.js` confirm branch sets `resumeState.history = []`, `currentResumeQuestions = []`, and removes the answer boxes. Suggestions are kept | Suggestions only | Yes, suggestions only, in the draft row and the page |
 | Member reviews suggestions | `resumeReview.js` review card (`renderResumeReview`) | The suggested facts | In page memory and the draft |
 | Member presses Save | `resumeReview.js` `resume-save-btn` handler; POST `/api/career/resume-save` with the `state_token` the page holds from its last read, start or successful round. The server locks the draft row, checks the token, then writes the profile and deletes the draft in one transaction (`backend/career/routes.py`, `save_resume_roles`). A stale, missing, malformed or cross-account token gets HTTP 409, code `interview_changed`: nothing is written or deleted, the page keeps its roles on screen and offers the re-check, and nothing is sent again automatically. Known limitation (S5): a replacement whose saved state is exactly identical is accepted. The row lock is verified by code reading and SQLite tests only; PostgreSQL concurrency is not yet tested | Roles and facts the member approved, and the state token | Profile rows written and draft deleted together, or neither; page state cleared on success |
@@ -69,10 +69,10 @@ What our app can and cannot do:
 ## 5. Database (what is stored, and for how long)
 
 Table `resume_ingestion_drafts` (`backend/models.py`):
-- `history`: always empty after a successful analysis. Previously held every raw answer. Rows written before this change may still hold answers until they are next analysed, saved, discarded or expire. No purge has been performed.
-- `discovered_facts`: structured suggestions. They are derived from answers, so their wording can echo an answer. Kept until save, discard or expiry, for the member to review.
+- `history`: always empty after a successful analysis. Previously held every raw answer. Rows written before this change may still hold answers until they are next analysed, saved or discarded. No purge has been performed.
+- `discovered_facts`: structured suggestions. They are derived from answers, so their wording can echo an answer. Kept until save or discard, for the member to review.
 - `pending_questions`, `analysis_summary`, `roles`, `education`, `certifications`, `categories`, `round_number`, `updated_at`.
-- Retention (policy direction approved by Jo on 2026-11-22): 30 days from `updated_at`, with manual discard sooner. The deletion job is declared in `render.yaml` but NOT active. Live reads and writes delete an expired draft (`career/draft_retention.py`).
+- Retention (founder direction, 2026-12-22, issue #503): a draft is kept until the member discards it or completes the save. There is no automatic deletion by age and none for a missing timestamp. The former 30-day live-read deletion and the sweep script (`career/draft_sweep.py`) and its cron declaration are removed. Any future retention rule needs a new founder decision.
 - Backups: Render keeps point-in-time recovery for 3 days (Hobby) or 7 days (Pro or higher) on paid Postgres. Deleted rows can exist in backups for that window. Source: <https://render.com/docs/postgresql-backups>.
 
 Table `scan_histories` (`backend/models.py`):
@@ -94,14 +94,14 @@ Profile rows (`Experience`, `Skill`, ...) are written only by `/resume-save`, af
 - `routes.py` `job_build_resume`: after a successful build, removes only the `qa_history` key from the scan, in the same commit as the resume (`232f81a`).
 - `resumeReview.js`: at the review step, clears the page's answer history and answer boxes, keeping the suggestions. After a successful save, clears the remaining page state.
 - `login.html`: the disclosure says earlier questions keep answers on the page; when the analysis has produced suggestions, the answers are removed from the page and the saved draft and only the suggestions are kept. It says nothing reaches the Career Profile until Save, and makes no promise about the AI service's retention.
-- Stale-draft refusals from the earlier change still apply (expired or discarded: 409, no AI call, nothing saved).
+- Stale-draft refusals from the earlier change still apply (discarded: 409, no AI call, nothing saved; a replaced interview: 409 with the interview-changed code, nothing saved or deleted).
 
 ## 8. What the tests prove and do not prove
 
 Backend, mocked AI, SQLite:
 - `test_interview_transcript_disposal.py` (6 tests): after a successful analysis the saved draft holds no raw answer history; structured suggestions stay for review at the confirm stage; suggestions do not reach the Career Profile until Save; a failed analysis writes nothing and does not echo the answer; a typed answer takes the same path; Save writes profile rows and clears the draft.
 - `test_job_build_qa_disposal.py` (5 tests): a successful build removes the raw answers and keeps the term plan and match details; a failed build keeps the answers for retry and does not echo them; a later successful build removes them; a build with no scan saves the resume and touches no scan; another member cannot build against, or clear, this member's answers.
-- `test_draft_retention.py`: expiry, discard, sweep and the stale-draft refusals.
+- `test_draft_retention.py`: old and undated drafts kept, explicit discard, account isolation, stale tokens and normal save. `test_no_draft_sweep.py`: no sweep module, no age-based deletion, no cron declaration in `render.yaml`.
 
 Frontend, `backend/tests/frontend/voice_answer.test.js`:
 - SOURCE-TEXT ASSERTION: the review-step branch and the save handler contain the clearing statements; the error path does not clear the answers. These check source text, not what the page does.

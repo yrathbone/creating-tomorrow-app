@@ -293,15 +293,17 @@ class InterviewStateGuard(OwnershipTestCase):
         ai.assert_not_called()
         self.assertEqual(self.saved(SUB_A), replacement, "the identical replacement is untouched")
 
-    # -- an expired draft is still refused before any AI call, with a token present ----------------
-    def test_an_expired_draft_is_refused_before_the_token_is_even_checked(self):
+    # -- an old draft is kept (no automatic expiry, 2026-12-22), so its token is checked like any other ----------
+    def test_an_old_draft_is_kept_and_a_wrong_token_is_refused_before_any_ai_call(self):
         self.onboard(self.a)
         self.put_draft(SUB_A, roles=ROLES_1, categories=CATEGORIES_1, pending=PENDING_1, round_number=2,
                        updated_at=datetime.now(timezone.utc) - timedelta(days=31))
         res, ai = self.discover(self.a, "any")
         self.assertEqual(res.status_code, 409, res.text)
-        self.assertEqual(res.json()["detail"], DRAFT_GONE_MESSAGE)
+        self.assertEqual(res.json().get("code"), STALE_CODE)
+        self.assertNotEqual(res.json().get("detail"), DRAFT_GONE_MESSAGE)
         ai.assert_not_called()
+        self.assertIsNotNone(self.saved(SUB_A), "the old draft is kept until the member discards it")
 
 
 if __name__ == "__main__":

@@ -292,16 +292,17 @@ class ResumeSaveStateGuard(OwnershipTestCase):
         self.assertEqual(self.experiences(SUB_A), 0, "the profile write is rolled back with the failed draft clear")
         self.assertEqual(self.saved(SUB_A), before, "the draft is still there, so the member can try again")
 
-    # -- an expired draft is refused as before, and the expiry rule is unchanged --------------------
-    def test_an_expired_draft_is_refused_before_the_token_is_even_checked(self):
+    # -- an old draft is kept (no automatic expiry, 2026-12-22); a wrong token writes nothing and deletes nothing ----
+    def test_an_old_draft_is_kept_and_a_wrong_token_saves_and_deletes_nothing(self):
         self.onboard(self.a)
         self.put_draft(SUB_A, roles=ROLES_1, categories=CATEGORIES_1, pending=PENDING_1, round_number=2,
                        updated_at=datetime.now(timezone.utc) - timedelta(days=31))
         res = self.save(self.a, "any")
         self.assertEqual(res.status_code, 409, res.text)
-        self.assertEqual(res.json()["detail"], DRAFT_GONE_MESSAGE)
+        self.assertEqual(res.json().get("code"), STALE_CODE)
+        self.assertNotEqual(res.json().get("detail"), DRAFT_GONE_MESSAGE)
         self.assertEqual(self.experiences(SUB_A), 0)
-        self.assertIsNone(self.saved(SUB_A), "the expired draft is removed, as before")
+        self.assertIsNotNone(self.saved(SUB_A), "the old draft is kept until the member discards it or completes the save")
 
     # -- S5: an identical-state replacement is refused (fixed by the server-owned revision, migration 0021) ----------
     def test_s5_an_identical_state_replacement_refuses_a_stale_save_and_writes_nothing(self):

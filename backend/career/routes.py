@@ -942,7 +942,7 @@ async def get_resume_draft(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    draft = live_draft(db, profile.id)  # an expired draft is deleted here and never returned
+    draft = live_draft(db, profile.id)  # the saved interview, whatever its age, until the member discards it
     if draft is None:
         return None
     # The page keeps this token and sends it with its next round (see /resume-discover).
@@ -1036,7 +1036,7 @@ async def resume_discover(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    # Check the draft and its state token BEFORE the AI call: an expired, discarded or replaced interview must not send
+    # Check the draft and its state token BEFORE the AI call: a discarded or replaced interview must not send
     # its submitted answers to the AI.
     profile = get_career_profile_or_404(db, current_user)
     draft = live_draft(db, profile.id)
@@ -1104,7 +1104,7 @@ async def save_resume_roles(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    # Saving interview results needs a live interview draft. An expired or discarded draft saves nothing to the profile.
+    # Saving interview results needs a saved interview draft. A discarded draft saves nothing to the profile.
     # The draft row is locked, and the state token is checked under that lock (PR #74, S4 and S7b). A stale, missing,
     # malformed or cross-account token writes nothing and deletes nothing, so a page left open in another tab cannot
     # save over, or delete, a newer interview. The profile writes and the draft deletion commit together, at the end.

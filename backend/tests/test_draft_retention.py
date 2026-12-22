@@ -1,19 +1,23 @@
-"""Interview-draft retention (Jo direction, 2026-11-22): a resume-interview draft expires 30 days after its last change.
+"""Interview drafts are kept until the member discards them or completes the save (founder direction, 2026-12-22, #503).
+
+No automatic deletion by age, and no deletion for a missing timestamp. The only paths that remove a draft are:
+  - the member's explicit discard (DELETE /api/career/resume-draft), and
+  - a successful save of the interview results (POST /api/career/resume-save).
 
 Run from the backend folder:  python -m unittest tests.test_draft_retention -v
 Fresh in-memory SQLite database per test (OwnershipTestCase). No AI call: the AI function is mocked where a route needs it.
 """
+import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from career.draft_retention import DRAFT_GONE_MESSAGE, DRAFT_RETENTION, live_draft, sweep_stale_drafts
+from career.draft_retention import DRAFT_GONE_MESSAGE, live_draft
+from career.draft_state import INTERVIEW_CHANGED_CODE
 from models import Experience, ResumeIngestionDraft
 from tests.test_ownership import SUB_A, SUB_B, OwnershipTestCase
 
-NOW = datetime(2026, 11, 22, 12, 0, tzinfo=timezone.utc)
 
-
-class DraftRetention(OwnershipTestCase):
+class DraftPreservation(OwnershipTestCase):
     def put_draft(self, sub, updated_at):
         pid = self.profile_id_for(sub)
         with self.Session() as s:
@@ -24,144 +28,181 @@ class DraftRetention(OwnershipTestCase):
         with self.Session() as s:
             return s.query(ResumeIngestionDraft).count()
 
-    def get_draft(self, who):
-        return self.call("GET", "/resume-draft", who)
+    def draft_row(self, sub):
+        with self.Session() as s:
+            row = s.query(ResumeIngestionDraft).filter_by(career_profile_id=self.profile_id_for(sub)).one_or_none()
+            return None if row is None else {"updated_at": row.updated_at, "revision": row.revision}
 
-    def test_the_retention_period_is_thirty_days(self):
-        self.assertEqual(DRAFT_RETENTION, timedelta(days=30))
+    def experiences(self, sub):
+        with self.Session() as s:
+            return s.query(Experience).filter_by(career_profile_id=self.profile_id_for(sub)).count()
 
-    def test_a_recent_draft_is_returned(self):
+    # -- an old or undated draft is kept, not deleted -----------------------------------------------------------------
+
+    def test_a_draft_last_changed_thirty_one_days_ago_is_kept_and_returned(self):
         self.onboard(self.a)
-        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=1))
-        res = self.get_draft(self.a)
+        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=31))
+        res = self.call("GET", "/resume-draft", self.a)
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertIsNotNone(res.json(), "an old draft is still the member's interview until they discard it")
+        self.assertEqual(self.draft_rows(), 1, "the old draft row is kept")
+
+    def test_a_draft_last_changed_years_ago_is_kept(self):
+        self.onboard(self.a)
+        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=400))
+        res = self.call("GET", "/resume-draft", self.a)
         self.assertEqual(res.status_code, 200, res.text)
         self.assertIsNotNone(res.json())
         self.assertEqual(self.draft_rows(), 1)
 
-    def test_an_expired_draft_is_not_returned_by_the_route(self):
+    def test_live_draft_keeps_an_old_draft_and_does_not_change_its_timestamp(self):
         self.onboard(self.a)
-        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=31))
-        res = self.get_draft(self.a)
-        self.assertEqual(res.status_code, 200, res.text)
-        self.assertIsNone(res.json())
-        self.assertEqual(self.draft_rows(), 0)
-
-    def test_a_draft_last_changed_thirty_one_days_ago_is_gone_and_deleted(self):
-        self.onboard(self.a)
-        self.put_draft(SUB_A, NOW - timedelta(days=31))
+        old = datetime.now(timezone.utc) - timedelta(days=90)
+        self.put_draft(SUB_A, old)
+        before = self.draft_row(SUB_A)
         with self.Session() as s:
-            self.assertIsNone(live_draft(s, self.profile_id_for(SUB_A), now=NOW))
-        self.assertEqual(self.draft_rows(), 0, "the expired row is deleted, not just hidden")
-
-    def test_twenty_nine_days_is_still_kept(self):
-        self.onboard(self.a)
-        self.put_draft(SUB_A, NOW - timedelta(days=29, hours=23))
-        with self.Session() as s:
-            self.assertIsNotNone(live_draft(s, self.profile_id_for(SUB_A), now=NOW))
+            self.assertIsNotNone(live_draft(s, self.profile_id_for(SUB_A)))
+            self.assertIsNotNone(live_draft(s, self.profile_id_for(SUB_A), for_update=True))
         self.assertEqual(self.draft_rows(), 1)
+        self.assertEqual(self.draft_row(SUB_A)["updated_at"].replace(tzinfo=None), before["updated_at"].replace(tzinfo=None),
+                         "a read does not extend or change the draft")
 
-    def test_exactly_thirty_days_is_expired(self):
-        self.onboard(self.a)
-        self.put_draft(SUB_A, NOW - DRAFT_RETENTION)
-        with self.Session() as s:
-            self.assertIsNone(live_draft(s, self.profile_id_for(SUB_A), now=NOW))
+    # -- the member's own actions are the only removals --------------------------------------------------------------
 
-    def test_reading_the_draft_does_not_extend_its_life(self):
+    def test_explicit_discard_removes_an_old_draft(self):
         self.onboard(self.a)
-        self.put_draft(SUB_A, NOW - timedelta(days=31))
-        with self.Session() as s:
-            row = s.query(ResumeIngestionDraft).one()
-            self.assertIsNone(live_draft(s, row.career_profile_id, now=NOW))
-        self.assertEqual(self.draft_rows(), 0)
-
-    def test_manual_discard_still_works_before_expiry(self):
-        self.onboard(self.a)
-        self.put_draft(SUB_A, NOW - timedelta(days=2))
+        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=60))
         res = self.call("DELETE", "/resume-draft", self.a)
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json(), {"discarded": True})
         self.assertEqual(self.draft_rows(), 0)
 
-    def test_one_members_expiry_never_touches_another_members_draft(self):
+    def test_explicit_discard_still_works_on_a_recent_draft(self):
         self.onboard(self.a)
-        self.onboard(self.b)
-        self.put_draft(SUB_A, NOW - timedelta(days=40))
-        self.put_draft(SUB_B, NOW - timedelta(days=1))
-        with self.Session() as s:
-            self.assertIsNone(live_draft(s, self.profile_id_for(SUB_A), now=NOW))
-            self.assertIsNotNone(live_draft(s, self.profile_id_for(SUB_B), now=NOW))
-        self.assertEqual(self.draft_rows(), 1)
-
-    def test_sweep_removes_only_the_expired_drafts(self):
-        self.onboard(self.a)
-        self.onboard(self.b)
-        self.put_draft(SUB_A, NOW - timedelta(days=45))
-        self.put_draft(SUB_B, NOW - timedelta(days=3))
-        with self.Session() as s:
-            self.assertEqual(sweep_stale_drafts(s, now=NOW), 1)
-        self.assertEqual(self.draft_rows(), 1)
-        with self.Session() as s:
-            self.assertEqual(sweep_stale_drafts(s, now=NOW), 0, "a second sweep changes nothing")
-
-    def test_resume_discover_refuses_an_expired_draft_before_any_ai_call(self):
-        self.onboard(self.a)
-        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=31))
-        with mock.patch("career.routes.discover", return_value={"stage": "questions", "questions": []}) as ai:
-            res = self.call("POST", "/resume-discover", self.a, json={"resume_data": {"roles": []}, "history": [{"id": "old", "answer": "stale"}]})
-        self.assertEqual(res.status_code, 409, res.text)
-        self.assertEqual(res.json()["detail"], DRAFT_GONE_MESSAGE)
-        ai.assert_not_called()
+        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=2))
+        res = self.call("DELETE", "/resume-draft", self.a)
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json(), {"discarded": True})
         self.assertEqual(self.draft_rows(), 0)
 
-    def test_resume_discover_refuses_a_discarded_draft_before_any_ai_call(self):
+    def test_a_discarded_draft_cannot_be_continued(self):
         self.onboard(self.a)
         self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=1))
         self.assertEqual(self.call("DELETE", "/resume-draft", self.a).status_code, 200)
         with mock.patch("career.routes.discover", return_value={"stage": "questions", "questions": []}) as ai:
             res = self.call("POST", "/resume-discover", self.a, json={"resume_data": {"roles": []}, "history": [{"id": "x", "answer": "after discard"}]})
         self.assertEqual(res.status_code, 409, res.text)
+        self.assertEqual(res.json()["detail"], DRAFT_GONE_MESSAGE)
         ai.assert_not_called()
 
-    def test_resume_discover_with_a_live_draft_still_calls_the_ai_and_advances_the_round(self):
+    # -- account isolation -------------------------------------------------------------------------------------------
+
+    def test_one_members_old_draft_is_never_returned_to_or_removed_by_another_member(self):
         self.onboard(self.a)
-        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=1))
-        history = [{"id": "q1", "answer": "I ran a store"}]
+        self.onboard(self.b)
+        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=120))
+        res_b = self.call("GET", "/resume-draft", self.b)
+        self.assertEqual(res_b.status_code, 200, res_b.text)
+        self.assertIsNone(res_b.json(), "member B has no draft and sees none of member A's")
+        self.assertEqual(self.draft_rows(), 1, "member B's read does not touch member A's draft")
+        res_a = self.call("GET", "/resume-draft", self.a)
+        self.assertIsNotNone(res_a.json())
+
+    def test_one_members_discard_never_removes_another_members_old_draft(self):
+        self.onboard(self.a)
+        self.onboard(self.b)
+        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=120))
+        self.put_draft(SUB_B, datetime.now(timezone.utc) - timedelta(days=121))
+        self.assertEqual(self.call("DELETE", "/resume-draft", self.b).status_code, 200)
+        self.assertEqual(self.draft_rows(), 1)
+        self.assertIsNotNone(self.draft_row(SUB_A), "member A's old draft is untouched")
+
+    # -- stale revisions and normal saves ----------------------------------------------------------------------------
+
+    def test_discover_with_an_old_draft_and_its_current_token_calls_the_ai_and_advances_the_round(self):
+        self.onboard(self.a)
+        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=45))
         token = self.call("GET", "/resume-draft", self.a).json()["state_token"]
+        history = [{"id": "q1", "answer": "I ran a store"}]
         with mock.patch("career.routes.discover", return_value={"stage": "questions", "questions": [{"id": "q2"}]}) as ai:
             res = self.call("POST", "/resume-discover", self.a, json={"resume_data": {"roles": []}, "history": history, "round_number": 1, "state_token": token})
         self.assertEqual(res.status_code, 200, res.text)
         ai.assert_called_once()
         with self.Session() as s:
             row = s.query(ResumeIngestionDraft).one()
-            self.assertEqual(row.history, [], "raw answers are not kept after analysis (2026-11-22 direction)")
             self.assertEqual(row.round_number, 2)
+            self.assertEqual(row.history, [], "raw answers are not kept after analysis (2026-11-22 direction)")
 
-    def test_resume_save_refuses_an_expired_draft_and_saves_nothing(self):
+    def test_a_stale_token_on_an_old_draft_is_refused_and_nothing_is_deleted_or_saved(self):
         self.onboard(self.a)
-        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=31))
-        role = {"title": "Store Manager", "organization": "Corner Shop", "bullets": ["Ran the store"]}
-        res = self.call("POST", "/resume-save", self.a, json={"roles": [role]})
-        self.assertEqual(res.status_code, 409, res.text)
-        self.assertEqual(res.json()["detail"], DRAFT_GONE_MESSAGE)
+        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=45))
+        token = self.call("GET", "/resume-draft", self.a).json()["state_token"]
+        # Another tab or device replaces the interview after this page read it.
         with self.Session() as s:
-            self.assertEqual(s.query(Experience).filter_by(career_profile_id=self.profile_id_for(SUB_A)).count(), 0)
+            row = s.query(ResumeIngestionDraft).one()
+            row.revision = "replaced-in-another-tab"
+            s.commit()
+        role = {"title": "Store Manager", "organization": "Corner Shop", "bullets": ["Ran the store"]}
+        res = self.call("POST", "/resume-save", self.a, json={"roles": [role], "state_token": token})
+        self.assertEqual(res.status_code, 409, res.text)
+        self.assertEqual(res.json().get("code"), INTERVIEW_CHANGED_CODE)
+        self.assertEqual(self.experiences(SUB_A), 0)
+        self.assertEqual(self.draft_rows(), 1, "the newer interview is not deleted by a stale page")
 
-    def test_resume_save_refuses_a_discarded_draft(self):
+    def test_saving_an_old_draft_with_its_current_token_saves_and_then_clears_it(self):
+        self.onboard(self.a)
+        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=45))
+        token = self.call("GET", "/resume-draft", self.a).json()["state_token"]
+        role = {"title": "Teacher", "organization": "School", "bullets": ["Taught"]}
+        res = self.call("POST", "/resume-save", self.a, json={"roles": [role], "state_token": token})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.experiences(SUB_A), 1)
+        self.assertEqual(self.draft_rows(), 0, "successful completion clears the draft, as before")
+
+    def test_save_after_discard_is_refused_and_saves_nothing(self):
         self.onboard(self.a)
         self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=1))
         self.call("DELETE", "/resume-draft", self.a)
         res = self.call("POST", "/resume-save", self.a, json={"roles": [{"title": "Teacher", "organization": "School", "bullets": []}]})
         self.assertEqual(res.status_code, 409, res.text)
+        self.assertEqual(res.json()["detail"], DRAFT_GONE_MESSAGE)
+        self.assertEqual(self.experiences(SUB_A), 0)
 
-    def test_resume_save_with_a_live_draft_saves_and_then_clears_the_draft(self):
-        self.onboard(self.a)
-        self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=1))
-        token = self.call("GET", "/resume-draft", self.a).json()["state_token"]  # the page sends the token it read
-        res = self.call("POST", "/resume-save", self.a, json={"roles": [{"title": "Teacher", "organization": "School", "bullets": ["Taught"]}], "state_token": token})
-        self.assertEqual(res.status_code, 200, res.text)
-        with self.Session() as s:
-            self.assertEqual(s.query(Experience).filter_by(career_profile_id=self.profile_id_for(SUB_A)).count(), 1)
-        self.assertEqual(self.draft_rows(), 0, "the saved draft is cleared, as before")
+
+class MissingTimestampCodePath(unittest.TestCase):
+    """updated_at is NOT NULL in the schema (migration 0003), so a database cannot hold a NULL timestamp. This test
+    exercises the code's defensive branch with an in-memory draft and a fake session: the draft is returned and nothing is
+    deleted or committed."""
+
+    class _Query:
+        def __init__(self, draft):
+            self._draft = draft
+
+        def filter_by(self, **kwargs):
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def populate_existing(self):
+            return self
+
+        def one_or_none(self):
+            return self._draft
+
+    def _session(self, draft):
+        s = mock.Mock()
+        s.query.return_value = self._Query(draft)
+        return s
+
+    def test_live_draft_returns_a_draft_with_no_timestamp_and_deletes_nothing(self):
+        draft = ResumeIngestionDraft(career_profile_id=1, roles=[], history=[], updated_at=None)
+        for for_update in (False, True):
+            session = self._session(draft)
+            self.assertIs(live_draft(session, 1, for_update=for_update), draft)
+            session.delete.assert_not_called()
+            session.commit.assert_not_called()
+
 
 if __name__ == "__main__":
     import unittest
