@@ -1,15 +1,16 @@
 """The state token that ties a resume-interview round to the interview the page is showing (PR #74, S4 and S7b).
 
 A token is a SHA-256 fingerprint of the saved interview state: roles, education, certifications, categories, round number,
-the pending question batch, the suggested facts and the analysis summary. The Career Profile ID is mixed in, so a token
-from one member is worthless for another. Nothing is stored: the token is recomputed from the saved row every time.
+the pending question batch, the suggested facts, the analysis summary and the server-owned revision. The Career Profile ID
+is mixed in, so a token from one member is worthless for another. Nothing is stored: the token is recomputed from the saved
+row every time.
 
 Why not a timestamp? updated_at has one-second resolution on some databases, so two writes in the same second look the
-same. The fingerprint depends on content only. Why not a version column? That needs a schema migration, which this change
-does not add.
+same. Why not content alone? An identical replacement has identical content (S5). The revision is a random value that the
+server replaces on every start, replacement and successful round, even when the content is the same (migration 0021).
+Reads and failed rounds do not replace it, so a page's token stays valid until the interview really changes.
 
-Known limitation (S5): a replacement whose saved state is exactly identical gives the same token, so a stale page holding
-that state is accepted. Nothing here can tell the two apart, and the test suite pins that limitation on purpose.
+A token issued before the revision existed never matches, so a stale page is refused and must re-read the interview.
 
 The token is not a secret and it is not an access control. Authorization is still the member's sign-in and the
 profile lookup. The token only answers "is this page showing the interview that is saved now?"
@@ -39,6 +40,7 @@ def interview_state_token(career_profile_id: int, draft: ResumeIngestionDraft) -
         "round_number": draft.round_number,
         "pending_questions": draft.pending_questions or [],
         "discovered_facts": draft.discovered_facts or [],
+        "revision": draft.revision,
     }
     canonical = json.dumps(state, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

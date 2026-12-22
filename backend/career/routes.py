@@ -45,7 +45,7 @@ from career.draft_retention import DRAFT_GONE_MESSAGE, live_draft
 from career.draft_state import INTERVIEW_CHANGED_CODE, INTERVIEW_CHANGED_MESSAGE, interview_state_token, token_matches
 from db import get_db_session, release_db_connection
 from extractor import extract_text_async
-from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, MilitaryService, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User, VolunteerService
+from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, MilitaryService, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User, VolunteerService, new_interview_revision
 from limits import BoundedDict, BoundedDictList, BoundedList, Long, Medium, Short, Tiny
 from errors import internal_error
 from ai_status import ai_failure
@@ -994,7 +994,9 @@ async def resume_start(
         raise internal_error(e)
 
     profile = get_career_profile_or_404(db, current_user)
-    draft = live_draft(db, profile.id)
+    # Locked, so two starts cannot both replace the same draft. A start always replaces the interview with a new revision,
+    # even when the result is identical, so every token from the earlier interview stops matching (PR #74, S5).
+    draft = live_draft(db, profile.id, for_update=True)
     if draft is None:
         draft = ResumeIngestionDraft(career_profile_id=profile.id)
         db.add(draft)
@@ -1007,6 +1009,7 @@ async def resume_start(
     draft.pending_questions = result.get("questions") or []
     draft.discovered_facts = []
     draft.round_number = 1
+    draft.revision = new_interview_revision()
     db.commit()
 
     return {**result, "state_token": interview_state_token(profile.id, draft)}
@@ -1072,6 +1075,9 @@ async def resume_discover(
     else:
         draft.pending_questions = result.get("questions") or []
         draft.round_number = req.round_number + 1
+    # A successful round is a new saved state, so it gets a new revision in the same commit (PR #74, S5). The page receives
+    # the new token in this response. A failed AI call never reaches this point, so its token stays valid for a retry.
+    draft.revision = new_interview_revision()
     db.commit()
 
     return {**result, "state_token": interview_state_token(profile.id, draft)}

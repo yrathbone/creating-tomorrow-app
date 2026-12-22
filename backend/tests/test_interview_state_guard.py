@@ -14,9 +14,10 @@ What these tests prove (SQLite, synthetic data, mocked AI): S4 and S7b are refus
 detected; missing, duplicate and cross-account tokens are refused; ordinary multi-round progression, retry after a failed
 AI call and the confirm step still work.
 
+An identical-state replacement is refused too (S5, fixed by the server-owned revision of migration 0021).
+
 What they do NOT prove: PostgreSQL row-lock behaviour under real concurrency (SQLite ignores FOR UPDATE), the browser page
-(see the frontend tests), or real AI behaviour. An identical-state replacement is NOT detected (S5); a test pins that
-limitation so it cannot be mistaken for a fix.
+(see the frontend tests), or real AI behaviour. The revision-specific cases are in test_interview_revision_guard.py.
 
 Run from the backend folder:  python -m unittest tests.test_interview_state_guard -v
 """
@@ -28,7 +29,7 @@ from unittest import mock
 import abuse_guard
 from career.draft_retention import DRAFT_GONE_MESSAGE
 from elevate import ElevateError
-from models import ResumeIngestionDraft
+from models import ResumeIngestionDraft, new_interview_revision
 from tests.test_ownership import SUB_A, SUB_B, OwnershipTestCase
 
 ANSWER = "I opened the register alone on Saturday and balanced the drawer at close"
@@ -69,12 +70,13 @@ class InterviewStateGuard(OwnershipTestCase):
             s.commit()
 
     def replace_draft(self, sub, *, roles, categories, pending, round_number, updated_at=None, facts=None):
-        """What another tab does: overwrite the saved interview in place."""
+        """What another tab does: overwrite the saved interview in place. Like /resume-start, a replacement gets a new revision."""
         pid = self.profile_id_for(sub)
         with self.Session() as s:
             row = s.query(ResumeIngestionDraft).filter_by(career_profile_id=pid).one()
             row.roles, row.categories, row.pending_questions = roles, categories, pending
             row.round_number, row.discovered_facts = round_number, facts or []
+            row.revision = new_interview_revision()
             row.history = []
             if updated_at is not None:
                 row.updated_at = updated_at
@@ -274,19 +276,22 @@ class InterviewStateGuard(OwnershipTestCase):
         self.onboard(self.a)
         self.assertIsNone(self.call("GET", "/resume-draft", self.a).json())
 
-    # -- S5: a known limitation, pinned so it is not mistaken for a fix ----------------------------
-    def test_s5_known_limitation_an_identical_state_replacement_is_accepted(self):
-        """A replacement with exactly the same saved state cannot be told apart from the original, so a stale page with
-        that state is accepted. The fingerprint is a state check, not a version check. Pinned on purpose."""
+    # -- S5: an identical-state replacement is refused (fixed by the server-owned revision, migration 0021) ----------
+    def test_s5_an_identical_state_replacement_refuses_the_stale_token_before_any_ai_call(self):
+        """A replacement with exactly the same saved state gets a new revision, so the stale page's token no longer matches.
+        The round is refused before the AI call, and the replacement is left as it was."""
         self.onboard(self.a)
         self.put_draft(SUB_A, roles=ROLES_1, categories=CATEGORIES_1, pending=PENDING_1, round_number=2)
         token = self.read_token(self.a)
         self.replace_draft(SUB_A, roles=ROLES_1, categories=CATEGORIES_1, pending=PENDING_1, round_number=2)
+        replacement = self.saved(SUB_A)
 
         res, ai = self.discover(self.a, token)
 
-        self.assertEqual(res.status_code, 200, res.text)
-        ai.assert_called_once()
+        self.assertEqual(res.status_code, 409, res.text)
+        self.assertEqual(res.json().get("code"), STALE_CODE)
+        ai.assert_not_called()
+        self.assertEqual(self.saved(SUB_A), replacement, "the identical replacement is untouched")
 
     # -- an expired draft is still refused before any AI call, with a token present ----------------
     def test_an_expired_draft_is_refused_before_the_token_is_even_checked(self):

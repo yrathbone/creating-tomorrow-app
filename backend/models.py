@@ -6,6 +6,7 @@ sequence (Decision 4: Account -> Career Profile -> Manual CRUD -> Resume
 ingestion -> Evidence verification). Account and Career Profile/consent
 are live; Experience is the first Manual CRUD entity.
 """
+import secrets
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, UniqueConstraint, false, text
@@ -13,6 +14,12 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from db import Base
+
+
+def new_interview_revision() -> str:
+    """A fresh, unpredictable revision for a resume-interview draft (PR #74, S5). It is random, never derived from the
+    content or the clock, so an identical replacement still gets a different value."""
+    return secrets.token_urlsafe(16)
 
 
 class User(Base):
@@ -232,6 +239,9 @@ class ResumeIngestionDraft(Base):
     pending_questions: Mapped[list] = mapped_column(JSON, default=list)
     discovered_facts: Mapped[list] = mapped_column(JSON, default=list)
     round_number: Mapped[int] = mapped_column(default=1)
+    # Server-owned interview revision (PR #74, S5). Replaced on every start, replacement and successful round, even when
+    # the content is identical. It feeds the state token and is never sent to the browser.
+    revision: Mapped[str] = mapped_column(String(64), default=new_interview_revision, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     career_profile: Mapped["CareerProfile"] = relationship()
