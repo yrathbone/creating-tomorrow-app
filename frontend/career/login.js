@@ -78,17 +78,47 @@ function endSessionAndShowLogin(message) {
   window.location.reload();
 }
 
+// Opt-in, per call: a caller that passes onSessionEnded keeps the page as it is when the session ends. The
+// callback runs instead of the reload, so the caller can keep what the person typed in memory and offer a
+// sign-in in place (the Discover card does this). Every other caller keeps the reload path below.
+function endSessionFor(options) {
+  if (typeof options.onSessionEnded !== "function") {
+    endSessionAndShowLogin();
+    return;
+  }
+  if (sessionEnding) return;
+  clearCognitoSessionKeys();
+  currentAccessToken = null;
+  options.onSessionEnded();
+}
+
+// Thrown when a caller's canSend check refuses: nothing was sent, and the message says what to do next.
+function sendRefusedError() {
+  const err = new Error("Nothing was sent. Sign in again to continue.");
+  err.sendRefused = true;
+  return err;
+}
+
 async function authedFetch(path, options = {}) {
+  // The hook and the send check are ours, not the server's: keep them out of the request itself.
+  const fetchOptions = Object.assign({}, options);
+  delete fetchOptions.onSessionEnded;
+  delete fetchOptions.canSend;
+  // A caller can refuse to send (canSend returns false). It is checked before the session is read and again right before each
+  // request, because the session can change while the page waits for it (a sign-in on the same page).
+  const refused = () => typeof options.canSend === "function" && !options.canSend();
   const send = (token) => {
-    const headers = Object.assign({}, options.headers, { Authorization: "Bearer " + token });
-    return fetch(path, Object.assign({}, options, { headers }));
+    if (refused()) throw sendRefusedError();
+    const headers = Object.assign({}, fetchOptions.headers, { Authorization: "Bearer " + token });
+    return fetch(path, Object.assign({}, fetchOptions, { headers }));
   };
 
+  if (refused()) throw sendRefusedError();
   let token;
   try {
     token = (await getValidSession()).getAccessToken().getJwtToken();
   } catch (err) {
-    if (!isTransientAuthError(err)) endSessionAndShowLogin();
+    if (!isTransientAuthError(err)) endSessionFor(options);
     throw new Error(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
   }
   currentAccessToken = token;
@@ -104,13 +134,13 @@ async function authedFetch(path, options = {}) {
       if (isTransientAuthError(err)) throw new Error("Couldn’t reach the sign-in service. Please try again.");
     }
     if (!retryToken) {
-      endSessionAndShowLogin();
+      endSessionFor(options);
       throw new Error(SESSION_ENDED_MESSAGE);
     }
     currentAccessToken = retryToken;
     res = await send(retryToken);
     if (res.status === 401) {
-      endSessionAndShowLogin();
+      endSessionFor(options);
       throw new Error(SESSION_ENDED_MESSAGE);
     }
   }

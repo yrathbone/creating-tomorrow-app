@@ -105,7 +105,56 @@ def _general(prompt):
     return _resume(prompt)
 
 
+def _review(_prompt):
+    # The Spotlight Review answer (submit_review, backend/profile_review.py) for the synthetic profile. Every line is written
+    # from SYNTHETIC_PROFILE only, and the shape follows REVIEW_TOOL's input_schema (checked in test_ai_stub_review.py).
+    return {
+        "insufficient_information": False,
+        "insufficient_information_message": None,
+        "first_impression": {
+            "whats_working": ["The experience section names a clear role and a team size."],
+            "could_be_clearer": ["Say which customers the role served."],
+            "why_it_matters": "A reader should see the role and the results within a few seconds.",
+        },
+        "headline": {
+            "supplied": True,
+            "current": "Customer Service Lead",
+            "whats_working": ["It names the role."],
+            "could_be_clearer": ["It could name the main tools."],
+            "suggested": "Customer Service Lead | Team Leadership | Zendesk",
+            "why": "It names the role and two skills already in the profile.",
+            "note": None,
+        },
+        "about": {
+            "supplied": False,
+            "whats_working": [],
+            "could_be_clearer": [],
+            "suggested_revision": None,
+            "why": "No About section was supplied.",
+            "note": None,
+        },
+        "experience": {
+            "supplied": True,
+            "whats_working": ["The team size and a measured result are both stated."],
+            "may_be_getting_lost": ["The triage process change is easy to miss."],
+            "suggested_improvements": ["Lead with the 25% response-time result."],
+            "why": "A result near the top shows the impact at a glance.",
+            "note": None,
+        },
+        "skills": {
+            "clearly_demonstrated": ["Team leadership", "Zendesk"],
+            "possible_to_consider": ["Excel"],
+            "needs_more_information": [],
+        },
+        "strengths": [
+            {"title": "Leads a team", "evidence": "Led a team of 6 agents handling customer escalations."},
+        ],
+        "suggested_full_profile": None,
+    }
+
+
 FIXTURES = {
+    "submit_review": _review,
     "submit_job_comparison": _comparison,
     "submit_term_plan": _term_plan,
     "submit_tailored_resume": _resume,

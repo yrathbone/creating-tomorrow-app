@@ -90,9 +90,105 @@ function hideAllJobStates() {
   jobBuildDoneState.hidden = true;
 }
 
+// When the session ends during a compare, login.js calls onSessionEnded instead of reloading the page (so the text in the box
+// stays in memory). This card then offers a sign-in right here. Nothing is sent until the person chooses Compare again, and
+// the text is kept only when the account that signs in is the one the text was written under (checked with the account id).
+const jobResignForm = document.getElementById("job-resignin-form");
+const jobResignEmail = document.getElementById("job-resignin-email");
+const jobResignPassword = document.getElementById("job-resignin-password");
+const jobResignBtn = document.getElementById("job-resignin-btn");
+const jobResignError = document.getElementById("job-resignin-error");
+let jobResignAccountId = null; // the account the text in the box belongs to; null when it is not known
+let jobResignBusy = false; // a second press while a sign-in is in flight is ignored
+// True from the moment a session ends during a compare until the same account has signed in again (or the page is reloaded).
+// While it is true, Compare sends nothing: the submit is refused here, and authedFetch refuses again right before the request.
+let jobResignHeld = false;
+let jobCompareInFlight = false; // a compare request is on its way; the background refresh in My Opportunities waits for it
+
+// True while the text in the box must not be lost to a reload: a sign-in is owed, or a compare is in flight.
+function discoverTextHeld() {
+  return jobResignHeld || jobCompareInFlight;
+}
+
+function showDiscoverResignIn(accountId) {
+  if (!jobResignForm) return;
+  jobResignHeld = true;
+  jobResignAccountId = accountId || null;
+  jobResignEmail.value = (typeof myUserIdState !== "undefined" && myUserIdState.email) || "";
+  jobResignPassword.value = "";
+  jobResignError.hidden = true;
+  jobResignForm.hidden = false;
+  announceJob("Your session has ended. Sign in to continue.");
+  focusJob(jobResignEmail);
+}
+
+// Compare was pressed while the text is held. Nothing is sent: the sign-in form comes back and the text stays in the box.
+function refuseDiscoverCompare() {
+  jobResignForm.hidden = false;
+  jobResignError.textContent = "Nothing was sent. Sign in again to continue.";
+  jobResignError.hidden = false;
+  announceJob("Nothing was sent. Sign in again to continue.");
+  focusJob(jobResignEmail);
+}
+
+// Empties the job description, in memory and in the box. Used when the text cannot be kept for the account that signed in.
+function clearDiscoverText() {
+  document.getElementById("job-description-input").value = "";
+  jobState.jobDescription = "";
+}
+
+if (jobResignForm) {
+  jobResignForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (jobResignBusy) return;
+    jobResignBusy = true;
+    jobResignError.hidden = true;
+    jobResignBtn.disabled = true;
+    try {
+      const result = await signIn(jobResignEmail.value.trim(), jobResignPassword.value);
+      jobResignPassword.value = "";
+      if (result.newPasswordRequired) {
+        // A first sign-in with an invitation's temporary password needs the sign-in page; it is not finished here. The text is not kept.
+        clearDiscoverText();
+        throw new Error("This account needs a new password first. Choose it on the sign-in page. The job description in this box will not be kept.");
+      }
+      currentAccessToken = result.accessToken;
+      // The server confirms who signed in before anything is released. If this fails, the text stays held and nothing is sent.
+      // A session that ends here does not reload the page: the sign-in form is already in place.
+      const res = await authedFetch("/api/career/me", { onSessionEnded: () => {} });
+      if (!res.ok) throw new Error("Couldn’t check your account. Please try again.");
+      const me = await res.json();
+      if (jobResignAccountId !== null && me.id === jobResignAccountId) {
+        // The same account: the text is still in the box. Nothing is sent; the person chooses Compare.
+        jobResignHeld = false;
+        jobResignAccountId = null;
+        jobResignForm.hidden = true;
+        announceJob("Signed in again. Your job description is still here. Choose Compare to continue.");
+        focusJob(document.getElementById("job-compare-btn"));
+        return;
+      }
+      // Another account, or one the text cannot be matched to: drop the text and reload, so nothing from the earlier account stays
+      // on the page. jobResignHeld stays true until that reload, so nothing can be sent in the meantime.
+      clearDiscoverText();
+      try {
+        window.sessionStorage.setItem(AUTH_NOTICE_KEY, "The job description you had started was cleared, because the account you signed in with is not the one it was written under.");
+      } catch (storageErr) { /* no notice */ }
+      window.location.reload();
+    } catch (err) {
+      jobResignError.textContent = signInProblem(err);
+      jobResignError.hidden = false;
+      focusJob(jobResignEmail);
+    } finally {
+      jobResignBtn.disabled = false;
+      jobResignBusy = false;
+    }
+  });
+}
+
 document.getElementById("job-target-add-btn").addEventListener("click", (event) => {
   const fromKeyboard = jobKeyboardPress(event); // read first: once the button is hidden the browser no longer says it had a keyboard focus ring
   clearOpportunityContext(); // a plain "Add a job" is not linked to any saved link
+  if (jobResignForm) jobResignForm.hidden = true;
   hideAllJobStates();
   jobInputState.hidden = false;
   if (fromKeyboard) focusJob(document.getElementById("job-description-input"));
@@ -108,6 +204,11 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
   e.preventDefault();
   const errorEl = document.getElementById("job-compare-error");
   errorEl.hidden = true;
+  // A held text waits for a sign-in as the account it was written under. Until that succeeds, Compare sends nothing.
+  if (jobResignHeld) {
+    refuseDiscoverCompare();
+    return;
+  }
 
   const jobDescription = document.getElementById("job-description-input").value.trim();
   if (!jobDescription) return;
@@ -122,6 +223,9 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
     return;
   }
   jobState.jobDescription = jobDescription;
+  // The account this text is written under. Read now, so a later sign-in can be checked against it.
+  const accountAtSubmit = (typeof myUserIdState !== "undefined" && myUserIdState.id) || null;
+  if (jobResignForm) jobResignForm.hidden = true;
 
   hideAllJobStates();
   jobLoadingState.hidden = false;
@@ -132,11 +236,15 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
     "Identifying what’s worth exploring...",
   ]);
 
+  jobCompareInFlight = true;
   try {
     const res = await authedFetch("/api/career/job-compare", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(jobState.opportunityId ? { job_description: jobDescription, opportunity_id: jobState.opportunityId } : { job_description: jobDescription }),
+      onSessionEnded: () => showDiscoverResignIn(accountAtSubmit),
+      // Checked again right before the request leaves: a sign-in that began while this request waited must not carry this text.
+      canSend: () => !jobResignHeld,
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -165,9 +273,16 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
     stopProcessingState(jobLoadingState);
     hideAllJobStates();
     jobInputState.hidden = false;
+    if (err && err.sendRefused) {
+      // Refused at the request boundary: nothing was sent, and the sign-in form is what the person needs now.
+      refuseDiscoverCompare();
+      return;
+    }
     errorEl.textContent = err.message || "Something went wrong. Please try again.";
     errorEl.hidden = false;
     focusJob(document.getElementById("job-compare-btn")); // the message above is an alert; focus is back where the person can try again
+  } finally {
+    jobCompareInFlight = false;
   }
 });
 

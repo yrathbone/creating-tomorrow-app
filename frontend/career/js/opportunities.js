@@ -115,14 +115,22 @@ function setOpportunityStatus(text) {
 }
 
 // Shows the card only when the server answers. A switched-off feature answers 404 and stays hidden.
-async function loadOpportunities() {
+// A background refresh (focus or visibility) does not reload the page while a Discover compare holds its text for a sign-in.
+// Outside that, an ended session goes to the sign-in page exactly as before.
+function backgroundSessionEnded() {
+  if (typeof discoverTextHeld === "function" && discoverTextHeld()) return;
+  endSessionAndShowLogin();
+}
+
+async function loadOpportunities(options = {}) {
   const card = document.getElementById("opportunities-card");
   if (!card) return;
   let res;
   try {
-    res = await authedFetch("/api/career/opportunities");
+    res = await authedFetch("/api/career/opportunities", options.background ? { onSessionEnded: backgroundSessionEnded } : {});
   } catch (err) {
-    card.hidden = true;
+    // While the Discover text is held, this card keeps its state: the sign-in offered on that card is the way on.
+    if (!(typeof discoverTextHeld === "function" && discoverTextHeld())) card.hidden = true;
     return;
   }
   if (!res.ok) {
@@ -489,7 +497,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const active = typeof document.activeElement !== "undefined" ? document.activeElement : null;
     if (list && active && typeof list.contains === "function" && list.contains(active)) return;
     if (Object.keys(captureFollowUpDrafts()).length > 0) return;
-    loadOpportunities();
+    // While a Discover compare holds its text for a sign-in, this refresh waits: nothing is requested until the sign-in is done.
+    if (typeof discoverTextHeld === "function" && discoverTextHeld()) return;
+    loadOpportunities({ background: true });
   };
   if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("focus", refreshIfVisible);
   if (document.addEventListener) document.addEventListener("visibilitychange", refreshIfVisible);

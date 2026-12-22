@@ -595,6 +595,19 @@
                 <button type="button" id="job-cancel-btn" class="btn-secondary">Cancel</button>
               </form>
               <div id="job-compare-error" class="error" role="alert" hidden></div>
+              <form id="job-resignin-form" hidden>
+                <p class="hint">Sign in again to keep working on this job description. Nothing is sent until you choose Compare.</p>
+                <label class="field">
+                  <span>Email</span>
+                  <input type="email" id="job-resignin-email" autocomplete="username" required>
+                </label>
+                <label class="field">
+                  <span>Password</span>
+                  <input type="password" id="job-resignin-password" autocomplete="current-password" required>
+                </label>
+                <button type="submit" id="job-resignin-btn">Sign in</button>
+                <div id="job-resignin-error" class="error" role="alert" hidden></div>
+              </form>
             </div>
 
             <div id="job-loading-state" class="processing-card" tabindex="-1" hidden aria-live="polite">

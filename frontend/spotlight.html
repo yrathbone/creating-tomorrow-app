@@ -196,7 +196,17 @@
       </div>
 
       <button type="button" id="review-btn" disabled class="btn-green">Review my profile →</button>
-      <div id="input-error" class="error" hidden></div>
+      <div id="input-error" class="error" role="alert" hidden></div>
+
+      <!-- Shown on this tab, outside the results, when the session ended after a review was made. Nothing is sent from it except the sign-in itself. -->
+      <form id="review-signin-form" hidden>
+        <p class="hint">Sign in to continue. If it is the same account, what you entered stays on this page.</p>
+        <label class="field"><span>Email</span><input type="email" id="review-signin-email" autocomplete="username" required /></label>
+        <label class="field"><span>Password</span><input type="password" id="review-signin-password" autocomplete="current-password" required /></label>
+        <button type="submit" id="review-signin-btn" class="btn-primary">Sign in</button>
+        <div id="review-signin-error" class="error" role="alert" hidden></div>
+      </form>
+      <p class="hint" id="review-signin-done" role="status" tabindex="-1" hidden>Signed in. Press Review my profile to continue.</p>
     </section>
 
     <section class="card" id="step-loading" hidden>
@@ -334,7 +344,8 @@
             <label class="field"><span>Password</span><input type="password" id="compare-password" autocomplete="current-password" required /></label>
             <button type="submit" id="compare-signin-btn" class="btn-green">Sign in and compare</button>
           </form>
-          <div id="compare-error" class="error" hidden></div>
+          <div id="compare-error" class="error" role="alert" hidden></div>
+          <p class="hint" id="compare-recovered" role="status" hidden></p>
           <div id="compare-results" hidden>
             <h4>Add these roles to your Career Profile</h4>
             <p class="hint">Roles your LinkedIn shows that aren’t in your Career Profile yet. LinkedIn doesn’t give us the dates, so after adding, open the role on your dashboard and fill in the start and end dates.</p>

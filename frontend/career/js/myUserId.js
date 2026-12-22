@@ -3,7 +3,7 @@
 // Relies on authedFetch() and passwordResetMessage() from login.js, requestPasswordReset() from js/auth.js, and profileBasics
 // from js/profileBasics.js. loadMyUserId() is called from showProfileStep() in login.js, after the profile basics load.
 
-const myUserIdState = { email: null };
+const myUserIdState = { email: null, id: null };
 
 function myUserIdNameText() {
   const name = typeof profileBasics !== "undefined" && profileBasics ? (profileBasics.display_name || "").trim() : "";
@@ -22,11 +22,13 @@ async function loadMyUserId() {
     if (!res.ok) throw new Error("my user id could not be loaded");
     const me = await res.json();
     myUserIdState.email = me.email || null;
+    myUserIdState.id = me.id || null;
     emailEl.textContent = me.email || "Not available";
     numberEl.textContent = String(me.id);
     codeBtn.disabled = !me.email;
   } catch (err) {
     myUserIdState.email = null;
+    myUserIdState.id = null;
     emailEl.textContent = "Couldn’t load that right now.";
     numberEl.textContent = "Couldn’t load that right now.";
     codeBtn.disabled = true;
