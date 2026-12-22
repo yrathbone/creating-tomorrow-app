@@ -222,6 +222,8 @@ function renderJobMatch(matchReport) {
     strengthsList.appendChild(li);
   });
 
+  if (typeof cpRenderJobComparison === "function") cpRenderJobComparison(jobState.jobDescription); // My Career Preferences: separate from skills evidence
+
   const gapsList = document.getElementById("job-gaps-list");
   gapsList.textContent = "";
   const gaps = matchReport.required_qualification_gaps || [];
@@ -751,7 +753,7 @@ function renderKeywordCards(alreadyCovered) {
     (typeof allExperiences !== "undefined" ? allExperiences : []).forEach((e) => {
       const opt = document.createElement("option");
       opt.value = String(e.id);
-      opt.textContent = e.title + " — " + e.organization;
+      opt.textContent = roleLabel(e);
       roleSelect.appendChild(opt);
     });
     roleLabel.appendChild(roleSelect);

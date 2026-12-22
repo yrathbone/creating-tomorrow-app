@@ -46,13 +46,13 @@ const today = new Date().toISOString().slice(0, 10);
 
 test("the dashboard offers both downloads, clearly named, with a plain explanation", () => {
   assert.match(html, /id="export-readable-btn"[^>]*>Download a readable copy \(Word\)<\/button>/);
-  assert.match(html, /id="export-profile-btn"[^>]*>Download data backup \(\.json\)<\/button>/);
+  assert.match(html, /id="export-profile-btn"[^>]*>Export data \(\.json\)<\/button>/);
   assert.match(html, /Readable Copy: Read, print, or share\./);
 });
 
 test("the delete panel offers both copies before anything is erased", () => {
   assert.match(html, /id="delete-readable-btn"[^>]*>Download a readable copy \(Word\)<\/button>/);
-  assert.match(html, /id="delete-backup-btn"[^>]*>Download data backup \(\.json\)<\/button>/);
+  assert.match(html, /id="delete-backup-btn"[^>]*>Export data \(\.json\)<\/button>/);
   assert.ok(!/full data backup/i.test(html), "no button or line calls the backup full or complete");
 });
 
@@ -71,7 +71,7 @@ test("the data button still saves the full snapshot as indented JSON", async () 
   const w = loadDownloads(() => ok({ json: async () => ({ experiences: [{ title: "Role" }] }) }));
   await w.handlers["export-profile-btn"]({ currentTarget: w.buttons["export-profile-btn"] });
   assert.deepStrictEqual(w.fetched, ["/api/career/export"]);
-  assert.strictEqual(w.saved[0].name, `career_profile_data_backup_${today}.json`);
+  assert.strictEqual(w.saved[0].name, `career_profile_export_data_${today}.json`);
   assert.strictEqual(w.sandbox.lastBlob.type, "application/json");
   assert.deepStrictEqual(JSON.parse(w.sandbox.lastBlob.parts[0]), { experiences: [{ title: "Role" }] });
 });
