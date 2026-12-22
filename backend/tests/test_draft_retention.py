@@ -126,8 +126,9 @@ class DraftRetention(OwnershipTestCase):
         self.onboard(self.a)
         self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=1))
         history = [{"id": "q1", "answer": "I ran a store"}]
+        token = self.call("GET", "/resume-draft", self.a).json()["state_token"]
         with mock.patch("career.routes.discover", return_value={"stage": "questions", "questions": [{"id": "q2"}]}) as ai:
-            res = self.call("POST", "/resume-discover", self.a, json={"resume_data": {"roles": []}, "history": history, "round_number": 1})
+            res = self.call("POST", "/resume-discover", self.a, json={"resume_data": {"roles": []}, "history": history, "round_number": 1, "state_token": token})
         self.assertEqual(res.status_code, 200, res.text)
         ai.assert_called_once()
         with self.Session() as s:

@@ -708,3 +708,136 @@ test("account change: a read left over from the previous account cannot touch th
   assert.strictEqual(next.getEl("resume-draft-restart-note").hidden, false, "account B is restart-only, as before");
   assert.strictEqual(next.getEl("resume-draft-continue-btn").hidden, true);
 });
+
+// -- State token (PR #74, S4 and S7b). The page sends back the token of the interview it is showing; the server refuses a
+// round whose token no longer matches the saved interview, with code interview_changed, and changes nothing. ------------
+
+const CHANGED_MESSAGE = "This interview was changed in another tab or on another device, so your answers were not sent. Copy anything you want to keep before you check for the latest interview.";
+const changedResponse = () => json(409, { detail: CHANGED_MESSAGE, code: "interview_changed" });
+
+function startWithToken(questions, token) {
+  return json(200, {
+    analysis_summary: "Synthetic summary",
+    roles: [{ title: "Front desk lead", company: "Example Clinic", bullets: [] }],
+    education: [],
+    certifications: [],
+    categories: ["roles", "skills"],
+    skills: [],
+    questions,
+    state_token: token,
+  });
+}
+
+async function uploadWithToken(page, questions, token) {
+  page.on("POST /api/career/resume-start", () => startWithToken(questions, token));
+  page.getEl("resume-file").files = [{ name: "synthetic-resume.txt" }];
+  await page.getEl("resume-upload-form").listeners.submit[0]({ preventDefault() {} });
+}
+
+test("the page sends the token from start, and each successful round replaces it", async () => {
+  const page = openPage();
+  await uploadWithToken(page, [Q1, Q2], "tok-start");
+  answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4], state_token: "tok-round-2" }));
+  await page.click("resume-questions-submit-btn");
+
+  answer(page, { q3: "yes", q4: "Weekly visit counts" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "confirm", discovered_facts: [], state_token: "tok-confirm" }));
+  await page.click("resume-questions-submit-btn");
+
+  assert.deepStrictEqual(page.discoverCalls().map((c) => c.body.state_token), ["tok-start", "tok-round-2"]);
+  assert.strictEqual(page.snapshot("resumeStateToken"), "tok-confirm", "the page now holds the token of the latest saved state");
+});
+
+test("a refused round shows a plain message, forgets the held answers, and offers the re-check; nothing is sent again", async () => {
+  const page = openPage();
+  await uploadWithToken(page, [Q1, Q2], "tok-start");
+  answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
+  page.on("POST /api/career/resume-discover", () => changedResponse());
+  await page.click("resume-questions-submit-btn");
+
+  const error = page.getEl("resume-questions-error");
+  assert.strictEqual(error.hidden, false, "the message is shown");
+  assert.strictEqual(error.textContent, CHANGED_MESSAGE);
+  assert.strictEqual(page.getEl("resume-questions-recheck-btn").hidden, false, "the re-check button is offered");
+  assert.strictEqual(page.getEl("resume-questions-state").hidden, false, "the questions stay on screen so the member can copy their text");
+  assert.strictEqual(page.answers.q1, "Ran the front desk", "the typed text is still in the box");
+  assert.strictEqual(page.snapshot("resumeStateToken"), null, "the stale token is forgotten");
+  assert.deepStrictEqual(page.snapshot("resumeState.history"), [], "held answers are dropped, never sent with another interview");
+  assert.strictEqual(page.snapshot("resumeHeldSnapshot"), null);
+  assert.strictEqual(page.discoverCalls().length, 1, "nothing is sent again automatically");
+  assert.doesNotMatch(error.textContent, /interview_changed|state_token|409|api|detail/i, "no internal words reach the member");
+});
+
+test("the re-check reads the saved interview, and the next round carries only that interview's token and answers", async () => {
+  const page = openPage();
+  await uploadWithToken(page, [Q1, Q2], "tok-start");
+  answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
+  page.on("POST /api/career/resume-discover", () => changedResponse());
+  await page.click("resume-questions-submit-btn");
+
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 1, pending_questions: [Q3], state_token: "tok-replacement" })));
+  await page.click("resume-questions-recheck-btn");
+  assert.strictEqual(page.getEl("resume-questions-recheck-btn").hidden, true, "the re-check button goes away once used");
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, false, "the member is shown the saved interview");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, false, "round 1 can continue");
+
+  page.answers = {};  // the replacement's question boxes are drawn fresh, so no earlier text is carried into them
+  await page.click("resume-draft-continue-btn");
+  answer(page, { q3: "yes" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q4], state_token: "tok-after" }));
+  await page.click("resume-questions-submit-btn");
+
+  const last = page.discoverCalls()[1];
+  assert.strictEqual(last.body.state_token, "tok-replacement", "the round carries the token of the saved interview it continues");
+  assert.deepStrictEqual(idsOf(last.body.history), ["q3"], "only the replacement's answer is sent");
+});
+
+test("a round in flight when the saved interview changed is refused, and the page applies nothing from it", async () => {
+  const page = openPage();
+  await uploadWithToken(page, [Q1, Q2], "tok-start");
+  answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
+  const gate = deferred();
+  page.on("POST /api/career/resume-discover", () => gate.promise);
+
+  const pending = page.click("resume-questions-submit-btn");
+  gate.resolve(changedResponse());  // the other tab's replacement landed while this round was analysed
+  await pending;
+
+  assert.strictEqual(page.getEl("resume-questions-error").textContent, CHANGED_MESSAGE);
+  assert.strictEqual(page.snapshot("resumeState.roundNumber"), 1, "the round did not advance");
+  assert.deepStrictEqual(page.snapshot("resumeState.history"), [], "no answers were committed");
+  assert.deepStrictEqual(page.snapshot("currentResumeQuestions").map((q) => q.id), ["q1", "q2"], "the page did not swap in another batch");
+  assert.strictEqual(page.snapshot("resumeSubmitInFlight"), false, "the in-flight flag is released");
+});
+
+test("after Start over the page sends only the new interview's token", async () => {
+  const page = openPage();
+  await uploadWithToken(page, [Q1, Q2], "tok-old");
+  await uploadWithToken(page, [Q1, Q2], "tok-new");
+  answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3], state_token: "tok-next" }));
+  await page.click("resume-questions-submit-btn");
+
+  assert.deepStrictEqual(page.discoverCalls().map((c) => c.body.state_token), ["tok-new"]);
+});
+
+test("the recovery control is in the markup, hidden until needed, named in plain words; the error is announced", () => {
+  const html = fs.readFileSync(path.join(ROOT, "frontend", "career", "login.html"), "utf8");
+  const button = /<button[^>]*id="resume-questions-recheck-btn"[^>]*>([^<]*)<\/button>/.exec(html);
+  assert.ok(button, "the re-check button exists");
+  assert.match(button[0], /\shidden[\s>]/, "it starts hidden");
+  assert.strictEqual(button[1].trim(), "Check for the latest interview");
+  assert.match(html, /<div id="resume-questions-error" class="error" role="alert" hidden><\/div>/, "the message is announced to screen readers");
+});
+
+test("the page's fallback message is the same text the server sends", () => {
+  const server = fs.readFileSync(path.join(ROOT, "backend", "career", "draft_state.py"), "utf8");
+  const block = /INTERVIEW_CHANGED_MESSAGE = \(([\s\S]*?)\)\n/.exec(server);
+  assert.ok(block, "the server message is defined");
+  const serverText = [...block[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("");
+  assert.strictEqual(serverText, CHANGED_MESSAGE, "the test's copy matches the server");
+  const fallback = /const INTERVIEW_CHANGED_FALLBACK = "([^"]*)";/.exec(RESUME_SOURCE);
+  assert.ok(fallback, "the page defines a fallback");
+  assert.strictEqual(fallback[1], CHANGED_MESSAGE, "the page's fallback matches the server message");
+});

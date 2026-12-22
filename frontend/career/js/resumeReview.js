@@ -199,6 +199,17 @@ let currentDraft = null;
 let resumeFlowId = 0;
 let resumeSubmitInFlight = false;
 
+// The state token of the interview this page is showing. The server issues it with the saved draft (read, start and each
+// successful round) and checks it before the AI call and again under a lock before the write (PR #74, S4 and S7b). It is
+// null when this page holds no current token; the server then refuses the round and changes nothing.
+let resumeStateToken = null;
+const INTERVIEW_CHANGED_CODE = "interview_changed";
+const INTERVIEW_CHANGED_FALLBACK = "This interview was changed in another tab or on another device, so your answers were not sent. Copy anything you want to keep before you check for the latest interview.";
+const resumeRecheckBtn = document.getElementById("resume-questions-recheck-btn");
+
+// The server refused a round because the saved interview is no longer the one this page is showing.
+class InterviewChangedError extends Error {}
+
 // The page's own copy of the interview state the server holds, taken only right after this page received that state from
 // the server. It is kept in memory only: never stored, logged, or sent. Question IDs are interview-local, so a replacement
 // interview in another tab or on another device can reuse them; this copy lets the page tell the two interviews apart.
@@ -295,9 +306,23 @@ function abandonResumeRequests() {
 function resetResumeFlow() {
   abandonResumeRequests();
   dropHeldEvidence();
+  resumeStateToken = null;
+  resumeRecheckBtn.hidden = true;
   resumeState.roundNumber = 1;
   currentResumeQuestions = [];
 }
+
+// The server refused this page's round: the saved interview changed in another tab or on another device. The page no
+// longer holds answers that belong to the saved interview, so they are dropped and nothing is sent with them again. The
+// typed text stays on screen (the member can copy it), and the re-check button reads the saved interview afresh.
+function showInterviewChanged(message) {
+  resumeStateToken = null;
+  dropHeldEvidence();
+  showResumeError(document.getElementById("resume-questions-error"), message || INTERVIEW_CHANGED_FALLBACK);
+  resumeRecheckBtn.hidden = false;
+}
+
+resumeRecheckBtn.addEventListener("click", () => checkForResumeDraft());
 
 // Persisted server-side (ResumeIngestionDraft), not just this tab's memory
 // - checked every time the candidate opens the resume-upload area, so
@@ -306,6 +331,7 @@ function resetResumeFlow() {
 async function checkForResumeDraft() {
   cancelResumeVoiceInput();
   abandonResumeRequests();
+  resumeRecheckBtn.hidden = true;
   // This read's generation. A later read, a restart, or a new upload moves resumeFlowId on, so a reply that returns after
   // any of them describes an older state of the interview. Such a reply must not change the page, replace the draft,
   // drop the answers this page holds, or bring back the upload step, on success or on error.
@@ -323,6 +349,7 @@ async function checkForResumeDraft() {
     const draft = await res.json();
     if (!stillCurrent()) return;
     currentDraft = draft;
+    resumeStateToken = currentDraft ? (currentDraft.state_token || null) : null;
 
     if (currentDraft) {
       document.getElementById("draft-updated-at").textContent = currentDraft.updated_at
@@ -422,6 +449,7 @@ resumeUploadForm.addEventListener("submit", async (e) => {
     }
     const data = await res.json();
 
+    resumeStateToken = data.state_token || null;
     resumeState.roles = data.roles || [];
     resumeState.education = data.education || [];
     resumeState.certifications = data.certifications || [];
@@ -625,6 +653,7 @@ async function submitResumeAnswers(forceFinish) {
   cancelResumeVoiceInput();
   const questionsError = document.getElementById("resume-questions-error");
   questionsError.hidden = true;
+  resumeRecheckBtn.hidden = true;
 
   // The outgoing history is a copy. The page's own history changes only after the AI answers, so a failed call leaves it
   // as it was and the retry sends each answer once.
@@ -652,14 +681,19 @@ async function submitResumeAnswers(forceFinish) {
         history: outgoingHistory,
         force_finish: effectiveForceFinish,
         round_number: resumeState.roundNumber,
+        state_token: resumeStateToken,
       }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      if (res.status === 409 && err.code === INTERVIEW_CHANGED_CODE) {
+        throw new InterviewChangedError(typeof err.detail === "string" ? err.detail : "");
+      }
       throw new Error(formatErrorDetail(err.detail, `Request failed (${res.status})`));
     }
     const data = await res.json();
     if (flowId !== resumeFlowId) return; // the interview was reset or the draft was read again while this round ran
+    resumeStateToken = data.state_token || null;  // the saved interview now has this state; the next round must send its token
 
     stopProcessingState(resumeLoadingState);
     resumeLoadingState.hidden = true;
@@ -690,6 +724,10 @@ async function submitResumeAnswers(forceFinish) {
     stopProcessingState(resumeLoadingState);
     resumeLoadingState.hidden = true;
     resumeQuestionsState.hidden = false;
+    if (err instanceof InterviewChangedError) {
+      showInterviewChanged(err.message);
+      return;
+    }
     showResumeError(questionsError, err.message || "Something went wrong. Please try again.");
   } finally {
     if (flowId === resumeFlowId) resumeSubmitInFlight = false;

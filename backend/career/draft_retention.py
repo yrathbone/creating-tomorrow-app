@@ -35,10 +35,17 @@ def _expired(draft: ResumeIngestionDraft, now: datetime) -> bool:
     return last is None or now - last >= DRAFT_RETENTION
 
 
-def live_draft(db: Session, career_profile_id: int, now: datetime | None = None) -> ResumeIngestionDraft | None:
-    """The profile's draft if it is still within retention. An expired draft is deleted here and None is returned."""
+def live_draft(db: Session, career_profile_id: int, now: datetime | None = None, *, for_update: bool = False) -> ResumeIngestionDraft | None:
+    """The profile's draft if it is still within retention. An expired draft is deleted here and None is returned.
+
+    for_update=True locks the draft row until the transaction ends (PostgreSQL; SQLite ignores the lock) and re-reads it,
+    so a check made under the lock sees the latest committed state, not what this session loaded earlier.
+    """
     now = now or datetime.now(timezone.utc)
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=career_profile_id).one_or_none()
+    query = db.query(ResumeIngestionDraft).filter_by(career_profile_id=career_profile_id)
+    if for_update:
+        query = query.with_for_update().populate_existing()
+    draft = query.one_or_none()
     if draft is None:
         return None
     if _expired(draft, now):

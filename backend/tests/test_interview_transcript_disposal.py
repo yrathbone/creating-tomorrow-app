@@ -39,11 +39,15 @@ class TranscriptDisposal(OwnershipTestCase):
         with self.Session() as s:
             return s.query(model).filter_by(career_profile_id=self.profile_id_for(SUB_A)).count()
 
+    def state_token(self):
+        """The token the page holds after reading the saved interview; each round must send it (see test_interview_state_guard)."""
+        return self.call("GET", "/resume-draft", self.a).json()["state_token"]
+
     def discover(self, history, result):
         with mock.patch("career.routes.discover", return_value=result) as ai:
             res = self.call("POST", "/resume-discover", self.a, json={
                 "resume_data": {"roles": [{"title": "Cashier"}]}, "categories": ["Customer service"],
-                "history": history, "round_number": 1,
+                "history": history, "round_number": 1, "state_token": self.state_token(),
             })
         return res, ai
 
@@ -81,6 +85,7 @@ class TranscriptDisposal(OwnershipTestCase):
         with mock.patch("career.routes.discover", side_effect=ElevateError("provider down")) as ai:
             res = self.call("POST", "/resume-discover", self.a, json={
                 "resume_data": {"roles": []}, "categories": [], "history": [{"id": "q1", "answer": RAW_ANSWER}], "round_number": 1,
+                "state_token": self.state_token(),
             })
         ai.assert_called_once()
         self.assertNotEqual(res.status_code, 200)
