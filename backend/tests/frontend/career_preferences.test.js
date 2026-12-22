@@ -281,3 +281,91 @@ test("a quota stated without a negation still reads as sales work; 'No quota' al
   assert.strictEqual(cpPostingFacts("Quota-carrying account executive.").work.selling, true);
   assert.strictEqual(cpPostingFacts("No quota. Sales support analyst.").work.selling, false);
 });
+
+// Issue #499: remaining interpretation corrections. Conservative explicit evidence only; when wording is unclear or
+// contradictory the row stays unknown. Synthetic postings only.
+test("#499 schedule: negated shift phrases are not evenings or weekends (unknown, never a false conflict)", () => {
+  for (const text of ["No rotating shifts.", "Weekend work, not required.", "No shift work.",
+    "Rotating shifts are not required.", "No rotating shifts or weekends."]) {
+    const facts = cpPostingFacts(text);
+    assert.strictEqual(facts.schedule, null, text);
+    assert.strictEqual(row(cpEvaluate(prefs({ schedule: { value: "flexible", level: "must" } }), facts), "schedule").status, "unknown", text);
+  }
+});
+
+test("#499 schedule positive controls: explicit weekday, flexible, rotating and weekend phrases still read", () => {
+  assert.strictEqual(cpPostingFacts("Monday to Friday. No weekend work.").schedule, "weekdays");
+  assert.strictEqual(cpPostingFacts("Flexible hours. No evenings.").schedule, "flexible");
+  assert.strictEqual(cpPostingFacts("Rotating shifts.").schedule, "evenings_weekends");
+  assert.strictEqual(cpPostingFacts("Weekend shifts required.").schedule, "evenings_weekends");
+});
+
+test("#499 sales: 'No sales targets' is no sales work; with revenue targets it is unknown", () => {
+  assert.strictEqual(cpPostingFacts("No sales targets.").work.selling, false);
+  assert.strictEqual(cpPostingFacts("No sales targets, but revenue targets apply.").work.selling, null);
+  assert.strictEqual(cpPostingFacts("Sales targets apply.").work.selling, true);
+  assert.strictEqual(cpPostingFacts("No quota.").work.selling, false);
+  assert.strictEqual(cpPostingFacts("No quota, but responsible for revenue targets.").work.selling, null);
+});
+
+test("#499 overnight: 'not required' is not a required overnight trip; mixed statements are unknown, never a match", () => {
+  assert.strictEqual(cpPostingFacts("Overnight travel is not required.").overnight, "not_required");
+  // A none preference cannot be confirmed from "not required" alone: unknown, not a match.
+  const noneRow = row(cpEvaluate(prefs({ overnight: { value: "none", level: "must" } }),
+    cpPostingFacts("Overnight travel is not required.")), "overnight");
+  assert.strictEqual(noneRow.status, "unknown");
+  // An occasional-overnights tolerance is satisfied when nothing is required.
+  const occRow = row(cpEvaluate(prefs({ overnight: { value: "occasional", level: "preferred" } }),
+    cpPostingFacts("Overnight travel is not required.")), "overnight");
+  assert.strictEqual(occRow.status, "meets");
+  const mixed = cpPostingFacts("No overnight travel, but overnight trips are required during training.");
+  assert.strictEqual(mixed.overnight, "mixed");
+  const mixedRow = row(cpEvaluate(prefs({ overnight: { value: "none", level: "must" } }), mixed), "overnight");
+  assert.strictEqual(mixedRow.status, "unknown");
+  assert.match(mixedRow.detail, /both/);
+});
+
+test("#499 overnight positive controls: no overnight trips meets a none preference; required trips are mentioned", () => {
+  assert.strictEqual(cpPostingFacts("No overnight trips.").overnight, "none");
+  assert.strictEqual(row(cpEvaluate(prefs({ overnight: { value: "none", level: "must" } }),
+    cpPostingFacts("No overnight trips.")), "overnight").status, "meets");
+  assert.strictEqual(cpPostingFacts("Overnight trips required.").overnight, "mentioned");
+});
+
+test("#499 travel: an impossible percentage or a hedged 'up to' percentage is unknown, not a travel level", () => {
+  assert.strictEqual(cpPostingFacts("Travel: 120%.").travel, null);
+  assert.strictEqual(cpPostingFacts("Travel is not required; up to 25% travel may be optional.").travel, null);
+  const hedged = row(cpEvaluate(prefs({ travel: { value: "little", level: "must" } }),
+    cpPostingFacts("Travel is not required; up to 25% travel may be optional.")), "travel");
+  assert.strictEqual(hedged.status, "unknown");
+  assert.strictEqual(row(cpEvaluate(prefs({ travel: { value: "little", level: "must" } }), cpPostingFacts("Travel: 120%.")), "travel").status, "unknown");
+});
+
+test("#499 travel positive controls: explicit 0, 25 and 80 percent still read as travel levels", () => {
+  assert.strictEqual(cpPostingFacts("Travel 0%.").travel, "little");
+  assert.strictEqual(cpPostingFacts("Requires 25% travel.").travel, "regular");
+  assert.strictEqual(cpPostingFacts("Requires 80% travel.").travel, "frequent");
+});
+
+test("#499 location: a remote or on-site word that names a task is not a work arrangement (unknown)", () => {
+  assert.strictEqual(cpPostingFacts("Remote monitoring required.").location, null);
+  assert.strictEqual(cpPostingFacts("On-site equipment maintenance.").location, null);
+  const r = row(cpEvaluate(prefs({ location: { value: "remote", level: "must" } }), cpPostingFacts("Remote monitoring required.")), "location");
+  assert.strictEqual(r.status, "unknown");
+});
+
+test("#499 location positive controls: explicit hybrid, remote and on-site arrangements still read", () => {
+  assert.strictEqual(cpPostingFacts("Hybrid role.").location, "hybrid");
+  assert.strictEqual(cpPostingFacts("Remote role.").location, "remote");
+  assert.strictEqual(cpPostingFacts("Fully remote.").location, "remote");
+  assert.strictEqual(cpPostingFacts("Remote work is available.").location, "remote");
+  assert.strictEqual(cpPostingFacts("On-site in our downtown office.").location, "onsite");
+  assert.strictEqual(cpPostingFacts("No remote work.").location, null);
+});
+
+test("#499 sales: a joined negated list ('No quota or sales targets') is no sales work; a mixed list stays unknown", () => {
+  assert.strictEqual(cpPostingFacts("No quota or sales targets.").work.selling, false);
+  assert.strictEqual(cpPostingFacts("No sales targets, no quota.").work.selling, false);
+  assert.strictEqual(cpPostingFacts("No quota or sales targets, but revenue ownership applies.").work.selling, null);
+  assert.strictEqual(cpPostingFacts("No quota, but responsible for revenue targets.").work.selling, null);
+});

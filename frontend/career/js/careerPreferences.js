@@ -117,12 +117,22 @@ function cpEvaluate(prefs, facts) {
     const got = f.overnight || null;
     let status = "unknown";
     let detail = "The posting does not say whether this job requires overnight trips.";
-    if (got === "mentioned") {
+    if (got === "mixed") {
+      detail = "The posting both says there is no overnight travel and mentions required overnight trips. Confirm before deciding.";
+    } else if (got === "mentioned") {
       if (want === "none") {
         status = "conflict";
         detail = "Conflicts with " + levelWord(prefs.overnight.level) + ": the posting mentions overnight travel, but not how often.";
       } else {
         detail = "The posting mentions overnight travel, but not how often. Confirm before deciding.";
+      }
+    } else if (got === "not_required") {
+      // "Not required" fits any tolerance for overnight trips. It cannot confirm a no-overnights preference, because optional trips are not ruled out.
+      if (want === "none") {
+        detail = "The posting says overnight trips are not required, but does not say whether any are optional.";
+      } else {
+        status = "meets";
+        detail = "Fits " + levelWord(prefs.overnight.level) + ": the posting says overnight trips are not required.";
       }
     } else if (got) {
       const ok = cpBandIndex(CP_OVERNIGHT_BANDS, got) <= cpBandIndex(CP_OVERNIGHT_BANDS, want);
@@ -197,7 +207,25 @@ function cpEvaluate(prefs, facts) {
 // The "term ... not" form allows only short linking words in between ("remote work is not available"). It never crosses a
 // conjunction or another positive word, so "Remote and not on-site" keeps "Remote" and drops only "not on-site".
 const CP_NEG_LOCATION = /\b(?:no|not|without|never|nor)\b(?!\s+only\b)(?:\s+[\w’'-]+){0,2}?\s+(?:remote|hybrid|on[- ]?site|in[- ]office)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:remote|hybrid|on[- ]?site|in[- ]office)\b)*|\b(?:remote|hybrid|on[- ]?site|in[- ]office)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:remote|hybrid|on[- ]?site|in[- ]office)\b)*(?:\s+(?:work|working|roles?|positions?|options?|shifts?|is|are|was|be|will)\b)*\s+(?:not|never|unavailable|isn[’']t|aren[’']t)\b/gi;
-const CP_NEG_SCHEDULE = /\b(?:no|not|without|never|nor)\b(?!\s+only\b)(?:\s+[\w’'-]+){0,2}?\s+(?:weekends?|evenings?)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:weekends?|evenings?)\b)*|\b(?:weekends?|evenings?)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:weekends?|evenings?)\b)*(?:\s+(?:work|working|shifts?|hours?|is|are|was|be|will)\b)*\s+(?:not|never|unavailable|isn[’']t|aren[’']t)\b/gi;
+const CP_NEG_SCHEDULE = /\b(?:no|not|without|never|nor)\b(?!\s+only\b)(?:\s+[\w’'-]+){0,2}?\s+(?:weekends?|evenings?|rotating\s+shifts?|shift\s+work)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:weekends?|evenings?|rotating\s+shifts?|shift\s+work)\b)*|\b(?:weekends?|evenings?|rotating\s+shifts?|shift\s+work)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:weekends?|evenings?|rotating\s+shifts?|shift\s+work)\b)*(?:\s+(?:work|working|shifts?|hours?|is|are|was|be|will)\b)*,?\s+(?:not|never|unavailable|isn[’']t|aren[’']t)\b/gi;
+
+// A location word counts only as a work arrangement: "Fully remote", "Remote role", "On-site in our office", or a word
+// that ends a clause or leads a list ("Remote and not on-site"). "Remote monitoring" or "on-site equipment" names a task.
+const CP_LOCATION_WORD = /\b(?:fully|entirely|primarily|mostly|is|are|be|100%)\s+(remote|hybrid|on[- ]?site|in[- ]office)\b|\b(remote|hybrid|on[- ]?site|in[- ]office)\b(?=\s+(?:role|roles|position|positions|job|jobs|work|working|option|options|arrangement|arrangements|team|teams|employees?|setting|settings|workplace|environment|basis|based|first|opportunity|opportunities|schedule|model|in|at|office|location|is|are|only|available|or|and|but|nor)\b|\s*[,.;:!?)]|\s*$|[- ]first\b)/gi;
+
+// Hedged travel figures ("up to 25% travel", "may be optional") are not firm requirements.
+const CP_HEDGE = /\b(?:up to|may|might|could|optional|not required|as needed|if needed|possible)\b/i;
+
+// The sentence or clause that holds position i of text.
+function cpSentenceAround(text, i) {
+  const before = Math.max(text.lastIndexOf(".", i), text.lastIndexOf(";", i), text.lastIndexOf("\n", i));
+  let end = text.length;
+  for (const ch of [".", ";", "\n"]) {
+    const j = text.indexOf(ch, i);
+    if (j !== -1 && j < end) end = j;
+  }
+  return text.slice(before + 1, end);
+}
 
 // Conservative reading of posting text. Only explicit words count; anything ambiguous stays null (unknown).
 function cpPostingFacts(text) {
@@ -205,7 +233,7 @@ function cpPostingFacts(text) {
   const facts = { travel: null, travel_percent: null, overnight: null, location: null, schedule: null, work: {} };
   // Sales work counts only when the posting says so. "No quota" is an explicit no; quota or revenue targets are an
   // explicit yes. When the posting says both ("No quota, but responsible for revenue targets"), it is ambiguous: unknown.
-  const quotaNo = /\b(?:no|without(?: a| any)?)\s+(?:sales\s+)?quotas?\b/i;
+  const quotaNo = /\b(?:no|without(?: a| any)?)\s+(?:(?:sales|revenue)\s+)?(?:quotas?|targets?)\b(?:\s*(?:,|or|and|nor)\s*(?:(?:sales|revenue)\s+)?(?:quotas?|targets?)\b)*/i;
   const quotaYes = /\bquotas?\b|\brevenue (?:ownership|targets?|responsibility)\b|\bsales targets?\b/i;
   const hasQuotaNo = quotaNo.test(t);
   const hasQuotaYes = quotaYes.test(t.replace(new RegExp(quotaNo.source, "gi"), " "));
@@ -213,21 +241,35 @@ function cpPostingFacts(text) {
   else if (hasQuotaNo) facts.work.selling = false;
   else if (hasQuotaYes) facts.work.selling = true;
   const locationText = t.replace(CP_NEG_LOCATION, " ");
-  const kinds = [];
-  if (/\bremote\b/i.test(locationText)) kinds.push("remote");
-  if (/\bhybrid\b/i.test(locationText)) kinds.push("hybrid");
-  if (/\bon[- ]?site\b|\bin[- ]office\b/i.test(locationText)) kinds.push("onsite");
-  if (kinds.length === 1) facts.location = kinds[0];
+  const kinds = new Set();
+  for (const m of locationText.matchAll(CP_LOCATION_WORD)) {
+    const word = (m[1] || m[2]).toLowerCase().replace(/[\s-]/g, "");
+    kinds.add(word === "onsite" || word === "inoffice" ? "onsite" : word);
+  }
+  if (kinds.size === 1) facts.location = [...kinds][0];
 
   const pct = t.match(/(\d{1,3})\s?%\s+(?:of\s+(?:the\s+|your\s+)?(?:time\s+)?)?travel/i) ||
     t.match(/travel\b[^.\n]{0,30}?(\d{1,3})\s?%/i);
   if (pct) {
     const n = parseInt(pct[1], 10);
-    facts.travel_percent = n;
-    facts.travel = n === 0 ? "little" : n <= 20 ? "occasional" : n <= 50 ? "regular" : "frequent";
+    // A figure above 100% is not a travel share, and a hedged figure is not a firm requirement.
+    if (n <= 100 && !CP_HEDGE.test(cpSentenceAround(t, pct.index))) {
+      facts.travel_percent = n;
+      facts.travel = n === 0 ? "little" : n <= 20 ? "occasional" : n <= 50 ? "regular" : "frequent";
+    }
   }
-  if (/no overnight|no overnights|not required to stay overnight/i.test(t)) facts.overnight = "none";
-  else if (/overnight (?:travel|trips?|stays?)/i.test(t)) facts.overnight = "mentioned";
+  // Negated overnight statements ("no overnight travel", "overnight travel is not required") are removed before a
+  // positive mention is looked for, so "not required" is never read as a required trip. Both kinds together are mixed.
+  const nightNone = /\bno overnights?\b|\bnot required to stay overnight\b/i;
+  const nightNotRequired = /\bovernight (?:travel|trips?|stays?)\b[^.\n;]{0,25}?\bnot required\b/i;
+  const nightRest = t.replace(new RegExp(nightNone.source, "gi"), " ").replace(new RegExp(nightNotRequired.source, "gi"), " ");
+  const nightMention = /\bovernight (?:travel|trips?|stays?)\b/i.test(nightRest);
+  const hasNightNone = nightNone.test(t);
+  const hasNightNotRequired = nightNotRequired.test(t);
+  if (nightMention && (hasNightNone || hasNightNotRequired)) facts.overnight = "mixed";
+  else if (nightMention) facts.overnight = "mentioned";
+  else if (hasNightNone) facts.overnight = "none";
+  else if (hasNightNotRequired) facts.overnight = "not_required";
 
   const scheduleText = t.replace(CP_NEG_SCHEDULE, " ");
   if (/\bevenings?\b|\bweekends?\b|\bshift work\b|\brotating shifts?\b/i.test(scheduleText)) facts.schedule = "evenings_weekends";
