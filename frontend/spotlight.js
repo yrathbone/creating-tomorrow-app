@@ -13,6 +13,7 @@ let lastReviewData = null; // the most recent completed review, for the download
 let reviewEpoch = 0; // goes up when an account change clears the review, so a late review reply is dropped
 let reviewSignInRun = null; // the Review tab's sign-in that is still pending, if any. Only its own finally releases the lock
 let buildRunOwner = null; // the Build run that holds the Build button. Set before its session check and kept until its request settles, so a page clear cannot start a second run
+let compareSignInRecovery = false; // the session ended during Compare on a page with a same-account review: the Compare sign-in form is offered in place. A sign-in here sends nothing; Compare is pressed again
 
 function showError(el, message) {
   // A message already on screen is not written again, so a screen reader does not announce the same text twice.
@@ -25,6 +26,28 @@ function showError(el, message) {
 // must not move focus into a field: on a phone that opens the on-screen keyboard. The same rule as the Discover sign-in (jobMatch.js).
 function pressedFromKeyboard(button) {
   return typeof button.matches === "function" && button.matches(":focus-visible");
+}
+
+// A sign-in form's submit is from the keyboard when the last key or pointer action inside the form was a key press. Enter in a
+// field, Space or Enter on the button, and Tab into the form all count; a tap or click after them does not. Read it at submit.
+function trackKeyboardSubmits(form) {
+  const tracker = { keyboard: false };
+  form.addEventListener("keydown", () => { tracker.keyboard = true; });
+  form.addEventListener("pointerdown", () => { tracker.keyboard = false; });
+  return tracker;
+}
+
+function takeKeyboardSubmit(tracker) {
+  const keyboard = tracker.keyboard;
+  tracker.keyboard = false;
+  return keyboard;
+}
+
+// Read before a sign-in form is hidden: a sign-in may move focus only while focus is still in its form or on nothing. If the person
+// has moved focus elsewhere since the press, that focus is left alone when the sign-in succeeds.
+function focusMayMove(form) {
+  const active = document.activeElement;
+  return !active || active === document.body || form.contains(active);
 }
 
 // --- Expandable input-option panels ---------------------------------------
@@ -514,7 +537,7 @@ function noteAccount(sub) {
 
 // Removes the signed-in output: the comparison, the Build draft, and the sign-in fields. Anything still in flight from
 // before this call is dropped when it arrives. The anonymous review is kept, so a person who signs in again can compare it.
-function clearPrivateOutput() {
+function clearPrivateOutput({ keepReviewSignIn = false } = {}) {
   privateEpoch += 1;
   resetCompare();
   compareRoles = [];
@@ -526,7 +549,10 @@ function clearPrivateOutput() {
   document.getElementById("build-password").value = "";
   document.getElementById("compare-password").value = "";
   document.getElementById("build-resume-input").value = "";
-  hideReviewSignIn();
+  // F4: a repeated Review press while its sign-in form is already open keeps the typed password. Every other clear still removes it.
+  if (!keepReviewSignIn) hideReviewSignIn();
+  compareSignInRecovery = false;
+  document.getElementById("compare-signin-btn").textContent = "Sign in and compare";
   for (const id of ["build-run-btn", "build-signin-btn", "compare-run-btn", "compare-signin-btn", "compare-roles-add-btn", "compare-add-btn"]) {
     if (id === "build-run-btn" && buildRunOwner !== null) continue; // an in-flight Build run keeps the button until it settles
     document.getElementById(id).disabled = false;
@@ -547,7 +573,7 @@ function resetForAccountChange() {
 function stopReviewForEndedSession({ focusSignIn = false } = {}) {
   // Read before the form is reset, so a repeated Review press while the form is already shown does not move focus again.
   const signInWasShown = !document.getElementById("review-signin-form").hidden;
-  clearPrivateOutput();
+  clearPrivateOutput({ keepReviewSignIn: signInWasShown }); // F4: the password typed into a form that is already shown is kept
   setBuildSignedIn(false);
   setCompareSignedIn(false);
   // The review input is the place to sign in again: its step is shown, with the results hidden, and the message beside the Review button.
@@ -868,6 +894,7 @@ let compareAccount = null; // account the comparison on the page belongs to; add
 function resetCompare() {
   document.getElementById("compare-results").hidden = true;
   document.getElementById("compare-error").hidden = true;
+  document.getElementById("compare-recovered").hidden = true;
   document.getElementById("compare-add-msg").hidden = true;
   document.getElementById("compare-profile-list").textContent = "";
   document.getElementById("compare-roles-list").textContent = "";
@@ -980,6 +1007,7 @@ async function compareWithSessionInTab() {
   const btn = document.getElementById("compare-run-btn");
   errorEl.hidden = true;
   if (!lastReviewData) return;
+  const keyboard = pressedFromKeyboard(btn); // read before the button is disabled below
   btn.disabled = true;
   let epoch = null; // set once the session is known; a change after that drops this comparison's output and errors
   try {
@@ -989,20 +1017,42 @@ async function compareWithSessionInTab() {
     await runCompare(session.token, session.sub);
   } catch (err) {
     if (epoch !== null && epoch !== privateEpoch) return;
-    handleCompareError(err, errorEl);
+    handleCompareError(err, errorEl, { keyboard });
   } finally {
     if (epoch === null || epoch === privateEpoch) btn.disabled = false;
   }
 }
 
 // Shows the right message for a failed comparison or addition, and brings the sign-in form back when the session has ended.
-function handleCompareError(err, errorEl) {
+function handleCompareError(err, errorEl, { keyboard = false, compareForm = true } = {}) {
   if (err && err.code === "ACCOUNT_CHANGED") {
     resetForAccountChange(); // shows the account-change message on the review page
     return;
   }
-  if (err && err.code === "SESSION_ENDED") endSignedInSession();
+  if (err && err.code === "SESSION_ENDED") {
+    // A Compare action on a page with a same-account review keeps the review: the sign-in form comes back beside Compare (F3).
+    // The Review tab's own sign-in keeps the older handling (compareForm: false).
+    if (compareForm && knownAccount !== null) {
+      offerCompareSignIn({ keyboard });
+      return;
+    }
+    endSignedInSession();
+  }
   showError(errorEl, (err && err.code === "TRANSIENT") ? SIGN_IN_UNREACHABLE_MESSAGE : ((err && err.message) || "Couldn’t compare. Please try again."));
+}
+
+// The session ended while Compare was used, on a page whose review belongs to the account that was signed in. The review and its
+// results stay on the page. The comparison and the Build draft are removed, and the Compare sign-in form returns here, beside
+// Compare, with the message. Nothing is sent. A same-account sign-in offers Compare again (compareSignInRecovery); a different
+// account resets the page, so the review is not kept for it. Focus moves to the email field only for a keyboard press.
+function offerCompareSignIn({ keyboard = false } = {}) {
+  clearPrivateOutput(); // also drops any reply still on its way, and clears the Compare password
+  compareSignInRecovery = true;
+  setBuildSignedIn(false);
+  setCompareSignedIn(false);
+  document.getElementById("compare-signin-btn").textContent = "Sign in";
+  showError(document.getElementById("compare-error"), SESSION_ENDED_MESSAGE);
+  if (keyboard) document.getElementById("compare-email").focus();
 }
 
 // The additions below must come from the same account the comparison belongs to. A different account resets the page instead.
@@ -1015,8 +1065,11 @@ async function sessionForAddition() {
 
 document.getElementById("compare-run-btn").addEventListener("click", compareWithSessionInTab);
 
+const compareSignInKeys = trackKeyboardSubmits(document.getElementById("compare-signin-form"));
+
 document.getElementById("compare-signin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const keyboard = takeKeyboardSubmit(compareSignInKeys);
   const btn = document.getElementById("compare-signin-btn");
   const errorEl = document.getElementById("compare-error");
   errorEl.hidden = true;
@@ -1031,14 +1084,29 @@ document.getElementById("compare-signin-form").addEventListener("submit", async 
     // A first sign-in with an invitation password needs a new password first; this page does not handle that step.
     if (result.newPasswordRequired) throw sessionError("NEW_PASSWORD", "Couldn’t sign in or compare. Please try again.");
     document.getElementById("compare-password").value = "";
+    const recovering = compareSignInRecovery; // read after the sign-in: a page reset during it has already cleared this
     const session = await currentSpotlightSession();
-    noteAccount(session.sub);
+    noteAccount(session.sub); // a different account resets the page here, and nothing from the earlier account is kept
     epoch = privateEpoch;
+    if (recovering) {
+      // The same account signed in again beside Compare. Nothing is sent: Compare is offered, and the person presses it (F3).
+      compareSignInRecovery = false;
+      document.getElementById("compare-signin-btn").textContent = "Sign in and compare";
+      if (!lastReviewData) return; // a different account: the page was reset, and it says so
+      const keyboardMove = keyboard && focusMayMove(document.getElementById("compare-signin-form")); // before the form is hidden
+      setCompareSignedIn(true);
+      const recovered = document.getElementById("compare-recovered");
+      recovered.textContent = "Signed in again. Your review is still here. Press Compare with my Career Profile to continue.";
+      recovered.hidden = false;
+      // The sign-in form that held focus is hidden now. A keyboard sign-in moves focus to Compare, the next action.
+      if (keyboardMove) document.getElementById("compare-run-btn").focus();
+      return;
+    }
     setCompareSignedIn(true);
     await runCompare(session.token, session.sub);
   } catch (err) {
     if (epoch !== null && epoch !== privateEpoch) return;
-    handleCompareError(err, errorEl);
+    handleCompareError(err, errorEl, { keyboard });
   } finally {
     if (epoch === null || epoch === privateEpoch) btn.disabled = false;
   }
@@ -1046,8 +1114,11 @@ document.getElementById("compare-signin-form").addEventListener("submit", async 
 
 // Sign-in from the Review tab after the session ended. It sends nothing: the review is only sent by Review my profile, so the
 // person presses it again after signing in. A different account clears the review first (noteAccount), so nothing is kept for it.
+const reviewSignInKeys = trackKeyboardSubmits(document.getElementById("review-signin-form"));
+
 document.getElementById("review-signin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const keyboard = takeKeyboardSubmit(reviewSignInKeys);
   // One sign-in at a time: a submit while one is pending does nothing, so it cannot start a second attempt.
   if (reviewSignInRun !== null) return;
   const btn = document.getElementById("review-signin-btn");
@@ -1071,14 +1142,22 @@ document.getElementById("review-signin-form").addEventListener("submit", async (
     const session = await currentSpotlightSession();
     noteAccount(session.sub); // a different account resets the review and hides this form
     if (epoch !== reviewEpoch) return;
+    const keyboardMove = keyboard && focusMayMove(document.getElementById("review-signin-form")); // before the form is hidden
     document.getElementById("review-signin-form").hidden = true;
     inputError.hidden = true;
     inputError.textContent = "";
     document.getElementById("review-signin-done").hidden = false;
     updateReviewButtonState();
+    // The form that held focus is hidden now, so a keyboard sign-in would leave focus on the page body. Focus goes to the next action,
+    // Review my profile; when it cannot be pressed yet, to the message. A tap moves no focus, and neither does focus the person has
+    // moved elsewhere.
+    if (keyboardMove) {
+      if (!reviewBtn.disabled) reviewBtn.focus();
+      else document.getElementById("review-signin-done").focus();
+    }
   } catch (err) {
     if (epoch !== reviewEpoch) return;
-    handleCompareError(err, errorEl);
+    handleCompareError(err, errorEl, { compareForm: false });
   } finally {
     // Only this attempt releases the lock, and only when it is still the pending one.
     if (reviewSignInRun === run) {

@@ -29,7 +29,7 @@ function makeHarness() {
   const calls = [];
   const focusLog = []; // the id of each element that was given keyboard focus, in order (F1: focus after a Review press)
   const textWrites = []; // [id, text] for each text write to a named element (F1: the same message is not announced twice)
-  const auth = { session: null, signInAs: null, signInCalls: 0, delaySignIn: false, pendingSignIns: [] };
+  const auth = { session: null, signInAs: null, signInCalls: 0, delaySignIn: false, signInFails: false, pendingSignIns: [] };
 
   function makeEl(id, tag) {
     const el = {
@@ -43,6 +43,7 @@ function makeHarness() {
       append(...nodes) { nodes.forEach((n) => this.appendChild(n)); },
       remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); },
       closest(sel) { let n = this; while (n) { if (n.tagName === sel.toUpperCase()) return n; n = n.parent; } return null; },
+      contains(node) { for (let n = node; n; n = n.parent) if (n === this) return true; return false; },
       querySelector() { return null; },
       setAttribute() {}, focus() { focusLog.push(this.id); }, scrollIntoView() {}, select() {},
     };
@@ -149,6 +150,7 @@ function makeHarness() {
     },
     signIn() {
       auth.signInCalls += 1;
+      if (auth.signInFails) return Promise.reject(Object.assign(new Error("Incorrect email or password."), { code: "NotAuthorizedException" }));
       const who = auth.signInAs; // the account this sign-in is for, fixed when it starts
       if (!auth.delaySignIn) {
         auth.session = who;
@@ -206,7 +208,7 @@ function makeHarness() {
     experience: [], questions: ["Fictional question?"],
   };
 
-  return { el, fire, fireWindow, calls, callsTo, auth, radios, runReview, COMPARE_DATA, BUILD_DATA, windowListeners, focusLog, textWrites };
+  return { el, fire, fireWindow, calls, callsTo, auth, radios, runReview, COMPARE_DATA, BUILD_DATA, windowListeners, focusLog, textWrites, document };
 }
 
 // Helpers that read the page the way a person would see it.
@@ -598,17 +600,21 @@ test("switching A to B at the Build click sends one request for B, even when pre
   assert.equal(builds[0].headers.Authorization, "Bearer token-b");
 });
 
-test("a 401 on Compare ends the whole prior session: the review, its inputs and results are cleared before sign-in", async () => {
+// #458 F3 (changed): a 401 on Compare on a page with the same account's review keeps that review, as a Compare press that finds the
+// session ended does. The sign-in form is offered beside Compare, in place. A different account still clears it (see the F3 tests).
+test("a 401 on Compare keeps the same account's review and offers sign-in beside Compare: the request is not sent again", async () => {
   const h = makeHarness();
   h.auth.session = USER_A;
   await h.runReview();
+  showReviewSections(h);
   h.fire("compare-run-btn");
   await settle();
   h.callsTo("/api/career/linkedin-skill-compare")[0].settle(401, {});
   await settle();
-  assert.equal(h.el("paste-about").value, "", "the review input is cleared");
-  assert.ok(!visible(h, "step-results"), "the review results are hidden");
-  assert.match(h.el("input-error").textContent, /Sign in again, then review your profile to continue\./);
+  assert.equal(h.el("paste-about").value, "Fictional about text", "the review input is kept for the same account");
+  assert.ok(shownToPerson(h, "step-results"), "the review results stay on screen");
+  assert.ok(shownToPerson(h, "compare-signin-form") && !shownToPerson(h, "compare-run-btn"), "sign-in is offered beside Compare");
+  assert.equal(h.el("compare-error").textContent, SESSION_ENDED);
   assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 1, "the request is not sent again");
 });
 
@@ -1065,4 +1071,270 @@ test("#462: a pending sign-in for a different account clears A's review on compl
   assert.equal(h.el("review-signin-email").value, "", "the sign-in email for the earlier account is cleared");
   assert.ok(h.el("input-error").textContent.startsWith(ACCOUNT_CHANGED_PREFIX), "the account-change message is shown");
   assert.equal(h.el("review-signin-btn").disabled, false, "the sign-in button is unlocked after the attempt settles");
+});
+
+// --- #458 F2 to F4 (synthetic, fake DOM; no real sign-in, no AI, no member data) -----------------------------------------------------
+
+// F2: a keyboard sign-in hides its own button, so focus must go to the next action when it succeeds. A tap moves nothing.
+test("F2: a keyboard sign-in on the Review tab moves focus to Review my profile once it succeeds, and the success is announced", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: true });
+  h.auth.signInAs = USER_A;
+  h.el("review-signin-password").value = "fictional-password";
+  h.focusLog.length = 0;
+  h.fire("review-signin-form", "keydown");
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.ok(shownToPerson(h, "review-signin-done"), "the success message is shown (its wording is in the page markup)");
+  assert.deepStrictEqual(h.focusLog, ["review-btn"], "focus moves once, to the next action");
+});
+
+test("F2: a keyboard sign-in that succeeds after focus moved elsewhere leaves that focus alone", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: true });
+  h.auth.signInAs = USER_A;
+  h.el("review-signin-password").value = "fictional-password";
+  h.focusLog.length = 0;
+  h.fire("review-signin-form", "keydown");
+  h.fire("review-signin-form", "submit");
+  h.auth.delaySignIn = false;
+  h.document.activeElement = h.el("paste-about"); // the person tabbed to the review text while the sign-in was pending
+  await settle();
+  assert.ok(shownToPerson(h, "review-signin-done"), "the success message is shown");
+  assert.deepStrictEqual(h.focusLog, [], "focus that the person moved is not taken");
+});
+
+test("F2: a tap on the sign-in button moves no focus when it succeeds", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: false });
+  h.auth.signInAs = USER_A;
+  h.el("review-signin-password").value = "fictional-password";
+  h.focusLog.length = 0;
+  h.fire("review-signin-form", "pointerdown");
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.ok(shownToPerson(h, "review-signin-done"), "the success message is shown");
+  assert.deepStrictEqual(h.focusLog, [], "a tap moves no focus, so a phone does not change its focus");
+});
+
+test("F2: a key press followed by a tap is a tap: the later sign-in moves no focus", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: true });
+  h.auth.signInAs = USER_A;
+  h.el("review-signin-password").value = "fictional-password";
+  h.focusLog.length = 0;
+  h.fire("review-signin-form", "keydown");
+  h.fire("review-signin-form", "pointerdown");
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.deepStrictEqual(h.focusLog, [], "the tap after the key press decides it");
+});
+
+test("F2: when Review cannot be pressed yet, a keyboard sign-in moves focus to the success message", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: true });
+  h.auth.signInAs = USER_A;
+  h.el("paste-about").value = ""; // no content: Review is disabled once the form is hidden
+  h.el("review-signin-password").value = "fictional-password";
+  h.focusLog.length = 0;
+  h.fire("review-signin-form", "keydown");
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.equal(h.el("review-btn").disabled, true, "Review cannot be pressed without content");
+  assert.deepStrictEqual(h.focusLog, ["review-signin-done"], "focus goes to the message, not the page body");
+});
+
+test("F2: a keyboard sign-in that fails moves no focus and keeps the password for a retry", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: true });
+  h.auth.signInAs = USER_A;
+  h.auth.signInFails = true;
+  h.el("review-signin-password").value = "fictional-wrong";
+  h.focusLog.length = 0;
+  h.fire("review-signin-form", "keydown");
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.match(h.el("review-signin-error").textContent, /Incorrect email or password/);
+  assert.equal(h.el("review-signin-password").value, "fictional-wrong", "the typed password is kept for a retry");
+  assert.deepStrictEqual(h.focusLog, [], "no focus move on a failed attempt");
+});
+
+// F4: a repeated Review press while its sign-in form is open must not clear the password typed into it.
+test("F4: repeated keyboard Review presses while the sign-in form is open keep the typed password and send nothing", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: true });
+  h.el("review-signin-password").value = "fictional-password";
+  h.fire("review-btn");
+  await settle();
+  h.fire("review-btn");
+  await settle();
+  assert.equal(h.el("review-signin-password").value, "fictional-password", "the typed password is kept");
+  assert.ok(shownToPerson(h, "review-signin-form"), "the form is still shown");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "only the review sent while the session was valid");
+});
+
+test("F4: repeated taps on Review while the sign-in form is open keep the typed password", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: false });
+  h.el("review-signin-password").value = "fictional-password";
+  h.fire("review-btn");
+  await settle();
+  h.fire("review-btn");
+  await settle();
+  assert.equal(h.el("review-signin-password").value, "fictional-password", "the typed password is kept across taps");
+});
+
+test("F4: a Review press while a Review sign-in is pending keeps the password typed for it, and the lock", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  h.auth.signInAs = USER_A;
+  h.auth.delaySignIn = true;
+  h.el("review-signin-password").value = "fictional-password";
+  h.fire("review-signin-form", "submit");
+  await settle();
+  h.fire("review-btn");
+  await settle();
+  assert.equal(h.el("review-signin-password").value, "fictional-password", "the password for the pending sign-in is kept");
+  assert.equal(h.el("review-signin-btn").disabled, true, "the sign-in stays locked");
+  assert.equal(h.auth.signInCalls, 1, "the Review press started no second sign-in");
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.el("review-signin-password").value, "", "the submitted password is cleared on success");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "nothing is sent by the sign-in or the press");
+});
+
+test("F4: going to Build and back to Review keeps the typed password while the same session is still ended", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  h.el("review-signin-password").value = "fictional-password";
+  h.fire("tab-build");
+  await settle();
+  h.fire("tab-review");
+  await settle();
+  assert.equal(h.el("review-signin-password").value, "fictional-password", "the same form and session keep the password");
+  assert.ok(shownToPerson(h, "review-signin-form"), "the sign-in form is back");
+});
+
+test("F4: a page restored from history clears the typed Review sign-in password", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  h.el("review-signin-password").value = "fictional-password";
+  for (const fn of h.windowListeners.pageshow || []) fn({ persisted: true });
+  await settle();
+  assert.equal(h.el("review-signin-password").value, "", "the restored page keeps no password");
+  assert.ok(shownToPerson(h, "review-signin-form"), "the session is still ended, so the sign-in form is offered again, empty");
+});
+
+test("F4: a different account signing in from Build clears the typed Review sign-in password and the review", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  h.el("review-signin-password").value = "fictional-password-a";
+  h.fire("tab-build");
+  await settle();
+  h.auth.signInAs = USER_B;
+  h.el("build-email").value = "fictional-member-b";
+  h.el("build-password").value = "fictional-password-b";
+  h.fire("build-signin-form", "submit");
+  await settle();
+  assert.equal(h.el("review-signin-password").value, "", "A's typed password is cleared");
+  assert.equal(h.el("paste-about").value, "", "A's review text is cleared");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "nothing is sent for B");
+});
+
+// The Compare block sits in the review sections, which a review with results shows. The harness answers with "insufficient
+// information" (no sections), so these tests show the sections as a review with results would.
+function showReviewSections(h) {
+  h.el("results-sections").hidden = false;
+}
+
+// F3: a Compare press that finds the session ended, on a page whose review belongs to the same account signed in before.
+async function comparePressWithSessionEnded(h, { keyboard = false } = {}) {
+  h.auth.session = USER_A;
+  await h.runReview();
+  showReviewSections(h);
+  h.el("compare-run-btn").matches = (sel) => keyboard && sel === ":focus-visible";
+  h.auth.session = null;
+  h.fire("compare-run-btn");
+  await settle();
+}
+
+test("F3: a Compare press that finds the session ended keeps the review and offers sign-in beside Compare, in place", async () => {
+  const h = makeHarness();
+  await comparePressWithSessionEnded(h);
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "nothing is sent");
+  assert.equal(h.el("paste-about").value, "Fictional about text", "the review is kept");
+  assert.ok(shownToPerson(h, "step-results"), "the review results stay on screen");
+  assert.ok(shownToPerson(h, "compare-signin-form"), "the Compare sign-in form is shown where the person pressed Compare");
+  assert.ok(!shownToPerson(h, "compare-run-btn"), "Compare waits for the sign-in");
+  assert.ok(shownToPerson(h, "compare-error") && h.el("compare-error").textContent === SESSION_ENDED, "the message is beside the form");
+  assert.equal(h.el("compare-signin-btn").textContent, "Sign in", "the button says what it does: it does not compare");
+});
+
+test("F3: a same-account sign-in beside Compare sends nothing; Compare is pressed again, and sends the review once with the new token", async () => {
+  const h = makeHarness();
+  await comparePressWithSessionEnded(h);
+  h.auth.signInAs = USER_A;
+  h.el("compare-email").value = "fictional-member-a@example.test";
+  h.el("compare-password").value = "fictional-password";
+  h.fire("compare-signin-form", "submit");
+  await settle();
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "the sign-in sends no comparison");
+  assert.ok(shownToPerson(h, "compare-run-btn") && !shownToPerson(h, "compare-signin-form"), "Compare is offered again");
+  assert.equal(h.el("compare-password").value, "", "the password is cleared on success");
+  assert.ok(shownToPerson(h, "compare-recovered"), "the same-account message is shown");
+  assert.match(h.el("compare-recovered").textContent, /Signed in again\. Your review is still here\. Press Compare with my Career Profile to continue\./);
+  assert.equal(h.el("compare-signin-btn").textContent, "Sign in and compare", "the label goes back to its first-time wording");
+  h.fire("compare-run-btn");
+  await settle();
+  const sent = h.callsTo("/api/career/linkedin-skill-compare");
+  assert.equal(sent.length, 1, "Compare sends the review once, when pressed");
+  assert.equal(sent[0].headers.Authorization, "Bearer token-a", "with the token of the session checked at the press");
+});
+
+test("F3: a keyboard Compare press moves focus to the sign-in email, and a keyboard sign-in moves it to Compare", async () => {
+  const h = makeHarness();
+  await comparePressWithSessionEnded(h, { keyboard: true });
+  assert.equal(h.focusLog.at(-1), "compare-email", "focus is on the sign-in email");
+  h.auth.signInAs = USER_A;
+  h.focusLog.length = 0;
+  h.fire("compare-signin-form", "keydown");
+  h.fire("compare-signin-form", "submit");
+  await settle();
+  assert.deepStrictEqual(h.focusLog, ["compare-run-btn"], "focus moves to Compare, the next action");
+});
+
+test("F3: a tap on Compare that finds the session ended moves no focus", async () => {
+  const h = makeHarness();
+  await comparePressWithSessionEnded(h, { keyboard: false });
+  assert.ok(!h.focusLog.includes("compare-email"), "no focus move for a tap");
+});
+
+test("F3: a wrong password beside Compare shows the error, keeps the form and the typed password, and sends nothing", async () => {
+  const h = makeHarness();
+  await comparePressWithSessionEnded(h);
+  h.auth.signInAs = USER_A;
+  h.auth.signInFails = true;
+  h.el("compare-password").value = "fictional-wrong";
+  h.fire("compare-signin-form", "submit");
+  await settle();
+  assert.match(h.el("compare-error").textContent, /Incorrect email or password/);
+  assert.ok(shownToPerson(h, "compare-signin-form") && !shownToPerson(h, "compare-run-btn"), "the form stays, and Compare stays hidden");
+  assert.equal(h.el("compare-password").value, "fictional-wrong", "the typed password is kept for a retry");
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "nothing is sent");
+});
+
+test("F3: a different account signing in beside Compare clears A's review and typed fields, and sends nothing for B", async () => {
+  const h = makeHarness();
+  await comparePressWithSessionEnded(h);
+  h.auth.signInAs = USER_B;
+  h.el("compare-email").value = "fictional-member-b@example.test";
+  h.el("compare-password").value = "fictional-password-b";
+  h.fire("compare-signin-form", "submit");
+  await settle();
+  assert.equal(h.el("paste-about").value, "", "A's review text is cleared");
+  assert.ok(!shownToPerson(h, "step-results"), "A's results are hidden");
+  assert.ok(h.el("input-error").textContent.startsWith(ACCOUNT_CHANGED_PREFIX), "the account-change message is shown");
+  assert.equal(h.el("compare-password").value, "", "the typed password is cleared");
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "nothing is sent for B");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "only A's review, sent while A was signed in");
 });
