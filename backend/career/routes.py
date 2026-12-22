@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -106,10 +106,11 @@ AI_ROUTE_GUARDS = [Depends(user_ai_guard), Depends(require_profile)]
 
 
 @router.get("/me")
-async def career_me(current_user: User = Depends(get_current_user)):
+async def career_me(request: Request, current_user: User = Depends(get_current_user)):
+    # Stored email is never filled at sign-up yet; fall back to the signed access token's sign-in name, if it is an email.
     return {
         "id": current_user.id,
-        "email": current_user.email,
+        "email": current_user.email or getattr(request.state, "account_email", None),
         "consent_given": current_user.consent_given_at is not None,
     }
 

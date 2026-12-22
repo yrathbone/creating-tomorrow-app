@@ -18,7 +18,7 @@ import os
 import time
 import urllib.request
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 from jwt import PyJWTError as JWTError
@@ -97,9 +97,21 @@ def _get_signing_key(kid: str) -> dict:
     raise JWTError("Signing key not found in Cognito’s published JWKS.")
 
 
+def _email_from_username_claim(value) -> str | None:
+    """Cognito's `username` claim is the sign-in name. It is the member's own email only when the pool signs people in with
+    email as the username; otherwise it is an opaque id. Accept it only when it is shaped like one email address."""
+    if not isinstance(value, str) or len(value) > 254 or value.count("@") != 1:
+        return None
+    local, _, domain = value.partition("@")
+    if not local or not domain or "." not in domain or any(c.isspace() for c in value):
+        return None
+    return value
+
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(_bearer),
     db: Session = Depends(get_db_session),
+    request: Request = None,
 ) -> User:
     if not COGNITO_REGION or not COGNITO_USER_POOL_ID or not COGNITO_APP_CLIENT_ID:
         raise HTTPException(status_code=503, detail="Authentication is not configured on this server.")
@@ -127,6 +139,10 @@ def get_current_user(
     cognito_sub = claims.get("sub")
     if not cognito_sub:
         raise HTTPException(status_code=401, detail="Token is missing a subject claim.")
+    # Signed-token identity for this request only (never stored): lets the account page show the sign-in email when the
+    # stored column is empty.
+    if request is not None:
+        request.state.account_email = _email_from_username_claim(claims.get("username"))
 
     user = db.query(User).filter_by(cognito_sub=cognito_sub).one_or_none()
     if user is None:
