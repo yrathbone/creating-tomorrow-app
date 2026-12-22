@@ -207,6 +207,7 @@ const INTERVIEW_CHANGED_CODE = "interview_changed";
 const INTERVIEW_CHANGED_FALLBACK = "This interview was changed in another tab or on another device, so your answers were not sent. Copy anything you want to keep before you check for the latest interview.";
 const resumeRecheckBtn = document.getElementById("resume-questions-recheck-btn");
 const resumeSaveRecheckBtn = document.getElementById("resume-save-recheck-btn");
+const resumeSaveBtn = document.getElementById("resume-save-btn");
 
 // The server refused a round because the saved interview is no longer the one this page is showing.
 class InterviewChangedError extends Error {}
@@ -299,6 +300,8 @@ function showDraftPrompt(draft) {
 function abandonResumeRequests() {
   resumeFlowId += 1;
   resumeSubmitInFlight = false;
+  // A save still on its way belongs to the abandoned flow, so the page's own Save button is usable again (#493).
+  resumeSaveBtn.disabled = false;
   stopProcessingState(resumeLoadingState);
   resumeLoadingState.hidden = true;
 }
@@ -1014,11 +1017,21 @@ function renderResumeFacts() {
 }
 
 document.getElementById("resume-save-btn").addEventListener("click", async () => {
+  // A repeated press while a save is pending sends nothing more.
+  if (resumeSaveBtn.disabled) return;
   const saveError = document.getElementById("resume-save-error");
   saveError.hidden = true;
   resumeSaveRecheckBtn.hidden = true;
-  const saveBtn = document.getElementById("resume-save-btn");
-  saveBtn.disabled = true;
+  resumeSaveBtn.disabled = true;
+
+  // This save's generation. Start over, a new upload, or a re-check moves resumeFlowId on, and a reply that returns after that
+  // describes an older interview. Such a reply must not change the page, its state or its token, or show its own success or
+  // failure. The skills are the ones ticked when Save was pressed, not the ones on the page when the reply comes back.
+  const saveFlowId = resumeFlowId;
+  const isCurrentSave = () => saveFlowId === resumeFlowId;
+  const selectedSkills = Array.from(document.querySelectorAll("#resume-skills-list input[type=checkbox]"))
+    .filter((box) => box.checked)
+    .map((box) => box.dataset.skill);
 
   try {
     const res = await authedFetch("/api/career/resume-save", {
@@ -1044,55 +1057,62 @@ document.getElementById("resume-save-btn").addEventListener("click", async () =>
     }
     const saved = await res.json();
 
-    // New skills the candidate left ticked, saved one by one through the normal skills route.
+    // New skills ticked when Save was pressed, saved one by one through the normal skills route. The profile write is
+    // already committed, so these finish even if the page has moved on; they change only the Career Profile.
     let skillsAdded = 0;
-    for (const box of document.querySelectorAll("#resume-skills-list input[type=checkbox]")) {
-      if (!box.checked) continue;
+    for (const skill of selectedSkills) {
       const skillRes = await authedFetch("/api/career/skills", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: box.dataset.skill, source_text: null, experience_id: null }),
+        body: JSON.stringify({ name: skill, source_text: null, experience_id: null }),
       });
       if (skillRes.ok) skillsAdded += 1;
     }
 
-    resumeReviewState.hidden = true;
-    resumeState.skills = [];
-    resumeState.roles = [];
-    resumeState.education = [];
-    resumeState.certifications = [];
-    resumeState.discoveredFacts = [];
-    resumeState.history = [];
-    resumeHeldSnapshot = null;
-    resumeState.roundNumber = 1;
-    // Clear the answer boxes and the pending questions: the typed or spoken answers are no longer needed once saved.
-    disposeResumeVoiceInput();
-    currentResumeQuestions = [];
-    const questionsList = document.getElementById("resume-questions-list");
-    if (questionsList) questionsList.replaceChildren();
-    currentDraft = null;
-    resumeStateToken = null;  // the interview is saved and its draft is gone; nothing on this page may be saved again
+    // Only the save that belongs to the interview on this page may change it. A late success leaves the page as it is.
+    if (isCurrentSave()) {
+      resumeReviewState.hidden = true;
+      resumeState.skills = [];
+      resumeState.roles = [];
+      resumeState.education = [];
+      resumeState.certifications = [];
+      resumeState.discoveredFacts = [];
+      resumeState.history = [];
+      resumeHeldSnapshot = null;
+      resumeState.roundNumber = 1;
+      // Clear the answer boxes and the pending questions: the typed or spoken answers are no longer needed once saved.
+      disposeResumeVoiceInput();
+      currentResumeQuestions = [];
+      const questionsList = document.getElementById("resume-questions-list");
+      if (questionsList) questionsList.replaceChildren();
+      currentDraft = null;
+      resumeStateToken = null;  // the interview is saved and its draft is gone; nothing on this page may be saved again
 
-    const parts = [];
-    if (saved.created_count) parts.push(saved.created_count + " new");
-    if (saved.updated_count) parts.push(saved.updated_count + " updated in your existing profile");
-    if (skillsAdded) parts.push(skillsAdded + (skillsAdded === 1 ? " skill" : " skills") + " added");
-    document.getElementById("resume-save-summary-text").textContent =
-      parts.length ? "Saved to your Career Profile: " + parts.join(", ") + "." : "Your changes were saved to your Career Profile.";
-    document.getElementById("resume-save-summary").hidden = false;
+      const parts = [];
+      if (saved.created_count) parts.push(saved.created_count + " new");
+      if (saved.updated_count) parts.push(saved.updated_count + " updated in your existing profile");
+      if (skillsAdded) parts.push(skillsAdded + (skillsAdded === 1 ? " skill" : " skills") + " added");
+      document.getElementById("resume-save-summary-text").textContent =
+        parts.length ? "Saved to your Career Profile: " + parts.join(", ") + "." : "Your changes were saved to your Career Profile.";
+      document.getElementById("resume-save-summary").hidden = false;
+    }
 
+    // The Career Profile lists show the saved profile, whichever interview the page is on now.
     await loadExperiences();
     await loadEducation();
     await loadCertifications();
     if (skillsAdded && typeof loadSkills === "function") await loadSkills();
   } catch (err) {
+    // A refusal or failure from a save for an interview this page no longer shows is not shown here.
+    if (!isCurrentSave()) return;
     if (err instanceof InterviewChangedError) {
       showSaveInterviewChanged(err.message);
       return;
     }
     showResumeError(saveError, err.message || "Something went wrong saving your roles.");
   } finally {
-    saveBtn.disabled = false;
+    // A late save leaves the page's Save button to the interview the page now shows.
+    if (isCurrentSave()) resumeSaveBtn.disabled = false;
   }
 });
 

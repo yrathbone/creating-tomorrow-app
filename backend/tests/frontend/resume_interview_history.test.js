@@ -68,6 +68,7 @@ function openPage({ account = "member-a" } = {}) {
     elements: {},
     answers: {},
     radios: {},
+    skillBoxes: [],  // the skill checkboxes on the page, as { checked, dataset: { skill } }
   };
   const sandbox = {};
   sandbox.window = sandbox;
@@ -91,7 +92,7 @@ function openPage({ account = "member-a" } = {}) {
       if (m) return page.radios[m[1]] !== undefined ? { value: page.radios[m[1]] } : null;
       return null;
     },
-    querySelectorAll() { return []; },
+    querySelectorAll(sel) { return sel === "#resume-skills-list input[type=checkbox]" ? page.skillBoxes : []; },
   };
   // The mocked API: every request is recorded; a handler decides the response for that method and path.
   sandbox.authedFetch = async (url, init = {}) => {
@@ -846,6 +847,10 @@ test("the page's fallback message is the same text the server sends", () => {
 
 // Reaches the review step through two ordinary rounds and the confirmation, as a member would.
 async function reachSaveReview(page, confirmToken) {
+  // The save panel starts hidden in the markup (login.html); the harness's elements start visible, so set it here.
+  page.getEl("resume-save-summary").hidden = true;
+  page.getEl("resume-save-error").hidden = true;
+  page.getEl("resume-save-recheck-btn").hidden = true;
   await uploadWithToken(page, [Q1, Q2], "tok-start");
   answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
   page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4], state_token: "tok-round-2" }));
@@ -938,4 +943,186 @@ test("the save recovery control is in the markup, hidden until needed, named in 
   assert.match(button[0], /\shidden[\s>]/, "it starts hidden");
   assert.strictEqual(button[1].trim(), "Check for the latest interview");
   assert.match(html, /<div id="resume-save-error" class="error" role="alert" hidden><\/div>/, "the save error is announced to screen readers");
+});
+
+// -- Late final-save replies (PR #74, #493): a reply that returns after the page has moved on changes nothing ---------
+
+const replacementDraft = () => draftPayload({
+  roles: [{ title: "Machine technician", company: "Example Repair Co", bullets: [] }],
+  pending_questions: [],
+  round_number: 1,
+  state_token: "tok-replacement",
+});
+
+const skillNames = (page) => page.calls.filter((c) => c.url === "/api/career/skills").map((c) => c.body.name);
+
+// Re-opens Resume entry and continues a replacement interview, as when the member starts one in another tab.
+async function continueReplacement(page) {
+  page.on("GET /api/career/resume-draft", () => json(200, replacementDraft()));
+  await page.run("checkForResumeDraft()");
+  await page.click("resume-draft-continue-btn");
+}
+
+// Waits until a request has been sent, so a test can act while that request is still pending.
+async function until(condition) {
+  for (let i = 0; i < 100 && !condition(); i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(condition(), "the expected request was sent");
+}
+
+// The replacement interview is still what the page shows, and the old save left no trace on it.
+function expectReplacementOnPage(page) {
+  assert.strictEqual(page.snapshot("resumeStateToken"), "tok-replacement", "the replacement's token is still the page's token");
+  assert.strictEqual(page.snapshot("resumeState.roles")[0].title, "Machine technician", "the replacement's roles are still on the page");
+  assert.strictEqual(page.getEl("resume-review-state").hidden, false, "the replacement's review is still showing");
+  assert.strictEqual(page.getEl("resume-save-summary").hidden, true, "the old save's success is not shown");
+  assert.strictEqual(page.getEl("resume-save-summary-text").textContent, "", "no success text is written");
+  assert.strictEqual(page.getEl("resume-save-error").hidden, true, "the old save's refusal or failure is not shown");
+  assert.strictEqual(page.getEl("resume-save-recheck-btn").hidden, true, "no re-check is offered for the old save");
+  assert.strictEqual(page.getEl("resume-save-btn").disabled, false, "the page's Save button is usable");
+}
+
+test("a late save success after the member continues a replacement interview leaves its token, roles and screen alone", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  const gate = deferred();
+  page.on("POST /api/career/resume-save", () => gate.promise);
+  const saving = page.click("resume-save-btn");
+
+  await continueReplacement(page);
+  gate.resolve(savedOk());
+  await saving;
+
+  expectReplacementOnPage(page);
+  assert.strictEqual(saveCalls(page).length, 1, "the save was sent once and is not sent again");
+});
+
+test("a late refusal after the member continues a replacement interview shows nothing; the replacement's own save still works", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  const gate = deferred();
+  page.on("POST /api/career/resume-save", () => gate.promise);
+  const saving = page.click("resume-save-btn");
+
+  await continueReplacement(page);
+  gate.resolve(changedResponse());
+  await saving;
+
+  expectReplacementOnPage(page);
+  assert.strictEqual(saveCalls(page).length, 1, "the refused save is not sent again");
+
+  page.on("POST /api/career/resume-save", savedOk);
+  await page.click("resume-save-btn");
+  assert.deepStrictEqual(saveCalls(page).map((c) => c.body.state_token), ["tok-confirm", "tok-replacement"], "the replacement saves with its own token");
+  assert.strictEqual(page.getEl("resume-save-summary").hidden, false, "the replacement's own success is shown");
+});
+
+test("a late save failure after the member continues a replacement interview is not shown on the replacement", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  const gate = deferred();
+  page.on("POST /api/career/resume-save", () => gate.promise);
+  const saving = page.click("resume-save-btn");
+
+  await continueReplacement(page);
+  gate.resolve(json(500, { detail: "Something went wrong on our side." }));
+  await saving;
+
+  expectReplacementOnPage(page);
+});
+
+test("a late save success adds only the skills ticked when Save was pressed, never the replacement's skills", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  page.skillBoxes = [{ checked: true, dataset: { skill: "Scheduling software" } }, { checked: false, dataset: { skill: "Payments" } }];
+  const gate = deferred();
+  page.on("POST /api/career/resume-save", () => gate.promise);
+  page.on("POST /api/career/skills", () => json(201, { id: "skill-1" }));
+  const saving = page.click("resume-save-btn");
+
+  await continueReplacement(page);
+  page.skillBoxes = [{ checked: true, dataset: { skill: "Machine repair" } }];  // the replacement's own skill list
+  gate.resolve(savedOk());
+  await saving;
+
+  assert.deepStrictEqual(skillNames(page), ["Scheduling software"], "only the skill ticked at the press is added");
+  expectReplacementOnPage(page);
+});
+
+test("the member re-opens the interview while a ticked skill is being saved: the replacement stays, and no summary is shown", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  page.skillBoxes = [{ checked: true, dataset: { skill: "Scheduling software" } }];
+  const skillGate = deferred();
+  page.on("POST /api/career/resume-save", savedOk);
+  page.on("POST /api/career/skills", () => skillGate.promise);
+  const saving = page.click("resume-save-btn");
+
+  await until(() => skillNames(page).length === 1);
+  await continueReplacement(page);
+  skillGate.resolve(json(201, { id: "skill-1" }));
+  await saving;
+
+  expectReplacementOnPage(page);
+  assert.deepStrictEqual(skillNames(page), ["Scheduling software"], "the ticked skill is sent once");
+});
+
+test("an ordinary save adds each ticked skill once, reports the count, and leaves no token on the page", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  page.skillBoxes = [{ checked: true, dataset: { skill: "Scheduling software" } }, { checked: false, dataset: { skill: "Payments" } }];
+  page.on("POST /api/career/resume-save", savedOk);
+  page.on("POST /api/career/skills", () => json(201, { id: "skill-1" }));
+
+  await page.click("resume-save-btn");
+
+  assert.deepStrictEqual(skillNames(page), ["Scheduling software"]);
+  assert.strictEqual(page.getEl("resume-save-summary-text").textContent, "Saved to your Career Profile: 1 new, 1 skill added.");
+  assert.strictEqual(page.snapshot("resumeStateToken"), null);
+});
+
+test("a repeated Save press while the save is pending sends it once", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  const gate = deferred();
+  page.on("POST /api/career/resume-save", () => gate.promise);
+  const saving = page.click("resume-save-btn");
+  const repeated = page.click("resume-save-btn");  // the button is disabled while the save is pending
+  gate.resolve(savedOk());
+  await Promise.all([saving, repeated]);
+
+  assert.strictEqual(saveCalls(page).length, 1, "one save is sent");
+  assert.strictEqual(page.getEl("resume-save-summary").hidden, false, "the one save shows its success");
+});
+
+test("a late save success after Start over leaves the upload step showing, with no summary and no questions", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  const gate = deferred();
+  page.on("POST /api/career/resume-save", () => gate.promise);
+  page.on("DELETE /api/career/resume-draft", () => json(200, { discarded: true }));
+  const saving = page.click("resume-save-btn");
+
+  await page.click("resume-draft-discard-btn");  // Start over while the save is pending
+  gate.resolve(savedOk());
+  await saving;
+
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, false, "the member is still at the upload step");
+  assert.strictEqual(page.getEl("resume-save-summary").hidden, true, "the old save's success is not shown");
+  assert.deepStrictEqual(page.snapshot("currentResumeQuestions"), [], "no questions come back");
+  assert.strictEqual(page.snapshot("resumeStateToken"), null, "no token is set");
+  assert.strictEqual(page.getEl("resume-save-btn").disabled, false, "the page's Save button is usable");
+  assert.strictEqual(saveCalls(page).length, 1, "the old save is not sent again");
+});
+
+test("after a save fails with a server error, the member can press Save again and the same token is sent", async () => {
+  const page = openPage();
+  await reachSaveReview(page, "tok-confirm");
+  page.on("POST /api/career/resume-save", () => json(500, { detail: "Something went wrong on our side." }));
+  await page.click("resume-save-btn");
+
+  page.on("POST /api/career/resume-save", savedOk);
+  await page.click("resume-save-btn");
+
+  assert.deepStrictEqual(saveCalls(page).map((c) => c.body.state_token), ["tok-confirm", "tok-confirm"], "the retry carries the same token");
+  assert.strictEqual(page.getEl("resume-save-summary").hidden, false, "the retry shows its success");
 });

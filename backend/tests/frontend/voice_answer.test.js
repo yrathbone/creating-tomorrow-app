@@ -435,7 +435,7 @@ test("resume question cards: sending answers cancels listening first; replaced a
   assert.match(submit, /cancelResumeVoiceInput\(\);/, "submit cancels listening before answers are read");
   const confirm = between('if (data.stage === "confirm")', "} else {");
   assert.ok(confirm.indexOf("disposeResumeVoiceInput();") > 0 && confirm.indexOf("disposeResumeVoiceInput();") < confirm.indexOf("replaceChildren()"), "disposed before the answer boxes are removed");
-  const save = between('document.getElementById("resume-save-btn").addEventListener', "saveBtn.disabled = false;");
+  const save = between('document.getElementById("resume-save-btn").addEventListener', "if (isCurrentSave()) resumeSaveBtn.disabled = false;");
   assert.ok(save.indexOf("disposeResumeVoiceInput();") > 0 && save.indexOf("disposeResumeVoiceInput();") < save.indexOf("currentResumeQuestions = [];"), "disposed after a successful save");
   assert.match(between("async function checkForResumeDraft(", "resumeDraftPrompt.hidden = true;"), /cancelResumeVoiceInput\(\);/, "leaving the upload step cancels listening");
 });
