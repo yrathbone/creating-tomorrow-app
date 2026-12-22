@@ -252,6 +252,10 @@ test("a negated location phrase is dropped, but a positive mention of the same k
   assert.strictEqual(cpPostingFacts("Fully remote customer success role.").location, "remote");
   // "not only" is a positive idiom: remote and on-site are both named, so the location stays unknown.
   assert.strictEqual(cpPostingFacts("Not only remote, but also on-site.").location, null);
+  // A negation after a conjunction negates only the term it touches; the positive term before it is kept.
+  assert.strictEqual(cpPostingFacts("Remote and not on-site.").location, "remote");
+  assert.strictEqual(cpPostingFacts("Remote work available not on-site.").location, "remote");
+  assert.strictEqual(cpPostingFacts("On-site and not remote.").location, "onsite");
   // Existing rule kept: naming both remote and on-site is not read as one setting.
   assert.strictEqual(cpPostingFacts("Remote-friendly, with on-site days as needed.").location, null);
 });

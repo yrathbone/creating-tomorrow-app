@@ -194,8 +194,10 @@ function cpEvaluate(prefs, facts) {
 // A negated mention ("no remote work", "not a remote role", "remote work is not available", "no weekend work") says what
 // the posting does NOT offer, so it is removed before the term is read. "not only" is a positive idiom and is kept.
 // A negated list ("no evenings or weekends", "no remote or hybrid") is removed as a whole: the tail after the first term counts too.
-const CP_NEG_LOCATION = /\b(?:no|not|without|never|nor)\b(?!\s+only\b)(?:\s+[\w’'-]+){0,2}?\s+(?:remote|hybrid|on[- ]?site|in[- ]office)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:remote|hybrid|on[- ]?site|in[- ]office)\b)*|\b(?:remote|hybrid|on[- ]?site|in[- ]office)\b(?:\s+[\w’'-]+){0,3}?\s+(?:is|are|was|will be)?\s*(?:not|never|unavailable|isn[’']t|aren[’']t)\b/gi;
-const CP_NEG_SCHEDULE = /\b(?:no|not|without|never|nor)\b(?!\s+only\b)(?:\s+[\w’'-]+){0,2}?\s+(?:weekends?|evenings?)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:weekends?|evenings?)\b)*|\b(?:weekends?|evenings?)\b(?:\s+[\w’'-]+){0,3}?\s+(?:is|are|was|will be)?\s*(?:not|never|unavailable|isn[’']t|aren[’']t)\b/gi;
+// The "term ... not" form allows only short linking words in between ("remote work is not available"). It never crosses a
+// conjunction or another positive word, so "Remote and not on-site" keeps "Remote" and drops only "not on-site".
+const CP_NEG_LOCATION = /\b(?:no|not|without|never|nor)\b(?!\s+only\b)(?:\s+[\w’'-]+){0,2}?\s+(?:remote|hybrid|on[- ]?site|in[- ]office)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:remote|hybrid|on[- ]?site|in[- ]office)\b)*|\b(?:remote|hybrid|on[- ]?site|in[- ]office)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:remote|hybrid|on[- ]?site|in[- ]office)\b)*(?:\s+(?:work|working|roles?|positions?|options?|shifts?|is|are|was|be|will)\b)*\s+(?:not|never|unavailable|isn[’']t|aren[’']t)\b/gi;
+const CP_NEG_SCHEDULE = /\b(?:no|not|without|never|nor)\b(?!\s+only\b)(?:\s+[\w’'-]+){0,2}?\s+(?:weekends?|evenings?)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:weekends?|evenings?)\b)*|\b(?:weekends?|evenings?)\b(?:(?:,?\s+(?:or|and|nor)|,)\s+(?:weekends?|evenings?)\b)*(?:\s+(?:work|working|shifts?|hours?|is|are|was|be|will)\b)*\s+(?:not|never|unavailable|isn[’']t|aren[’']t)\b/gi;
 
 // Conservative reading of posting text. Only explicit words count; anything ambiguous stays null (unknown).
 function cpPostingFacts(text) {
