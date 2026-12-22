@@ -15,8 +15,16 @@ let reviewSignInRun = null; // the Review tab's sign-in that is still pending, i
 let buildRunOwner = null; // the Build run that holds the Build button. Set before its session check and kept until its request settles, so a page clear cannot start a second run
 
 function showError(el, message) {
+  // A message already on screen is not written again, so a screen reader does not announce the same text twice.
+  if (!el.hidden && el.textContent === message) return;
   el.textContent = message;
   el.hidden = false;
+}
+
+// True only when the button was pressed from the keyboard (it shows a keyboard focus ring, :focus-visible). A mouse or touch tap
+// must not move focus into a field: on a phone that opens the on-screen keyboard. The same rule as the Discover sign-in (jobMatch.js).
+function pressedFromKeyboard(button) {
+  return typeof button.matches === "function" && button.matches(":focus-visible");
 }
 
 // --- Expandable input-option panels ---------------------------------------
@@ -156,6 +164,7 @@ const PROCESSING_MESSAGES = [
 ];
 
 reviewBtn.addEventListener("click", async () => {
+  const focusSignIn = pressedFromKeyboard(reviewBtn); // read before the button is disabled below, which would lose its focus ring
   inputError.hidden = true;
   reviewBtn.disabled = true; // before the account check below, so a second press cannot start a second review
 
@@ -168,7 +177,7 @@ reviewBtn.addEventListener("click", async () => {
     // A page that has seen a signed-in account stops here when that session has ended: the review would be discarded as soon
     // as its reply arrived, so nothing is sent. Otherwise the review stays anonymous, as it always was.
     if (err && err.code === "SESSION_ENDED" && knownAccount !== null) {
-      stopReviewForEndedSession();
+      stopReviewForEndedSession({ focusSignIn });
       return;
     }
   }
@@ -535,7 +544,9 @@ function resetForAccountChange() {
 // Review was pressed after the signed-in session ended. Nothing is sent. The signed-in output and the sign-in forms are
 // cleared and shown, but the typed text, files and the review on this page are kept, so nothing the person entered is lost
 // while they sign in again.
-function stopReviewForEndedSession() {
+function stopReviewForEndedSession({ focusSignIn = false } = {}) {
+  // Read before the form is reset, so a repeated Review press while the form is already shown does not move focus again.
+  const signInWasShown = !document.getElementById("review-signin-form").hidden;
   clearPrivateOutput();
   setBuildSignedIn(false);
   setCompareSignedIn(false);
@@ -544,17 +555,20 @@ function stopReviewForEndedSession() {
   setReviewBlock("step-loading", true);
   setReviewBlock("step-input", false);
   showError(inputError, SESSION_ENDED_MESSAGE);
-  showReviewSignIn();
+  showReviewSignIn({ focusEmail: focusSignIn && !signInWasShown });
   updateReviewButtonState();
 }
 
 // The sign-in form on the Review tab, beside the message. It sits outside the results, so it is reachable while they stay hidden.
-function showReviewSignIn() {
+function showReviewSignIn({ focusEmail = false } = {}) {
   document.getElementById("review-signin-done").hidden = true;
   document.getElementById("review-signin-error").hidden = true;
   // A sign-in still pending keeps its lock across a reset; only the sign-in that holds it releases it, when it settles.
   document.getElementById("review-signin-btn").disabled = reviewSignInRun !== null;
   document.getElementById("review-signin-form").hidden = false;
+  // The Review button is disabled while its press is handled, so the keyboard focus it held is lost. When the form appears
+  // after a Review press, focus goes to its email field. No other path moves focus.
+  if (focusEmail) document.getElementById("review-signin-email").focus();
 }
 
 function hideReviewSignIn() {

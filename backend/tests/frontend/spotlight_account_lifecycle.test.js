@@ -27,12 +27,16 @@ function makeHarness() {
   const byId = new Map();
   const windowListeners = {};
   const calls = [];
+  const focusLog = []; // the id of each element that was given keyboard focus, in order (F1: focus after a Review press)
+  const textWrites = []; // [id, text] for each text write to a named element (F1: the same message is not announced twice)
   const auth = { session: null, signInAs: null, signInCalls: 0, delaySignIn: false, pendingSignIns: [] };
 
   function makeEl(id, tag) {
     const el = {
       id: id || "", tagName: (tag || "div").toUpperCase(), parent: null, children: [], listeners: {},
-      hidden: false, disabled: false, checked: false, type: "", name: "", dataset: {}, files: [], className: "",
+      // An element starts hidden when spotlight.html gives it the hidden attribute, as a browser would show it.
+      hidden: Boolean(id) && new RegExp(`<[^>]*\\bid="${id}"[^>]*\\bhidden\\b`).test(SPOTLIGHT_HTML),
+      disabled: false, checked: false, type: "", name: "", dataset: {}, files: [], className: "",
       classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
       addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
       appendChild(child) { child.parent = this; this.children.push(child); return child; },
@@ -40,7 +44,7 @@ function makeHarness() {
       remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); },
       closest(sel) { let n = this; while (n) { if (n.tagName === sel.toUpperCase()) return n; n = n.parent; } return null; },
       querySelector() { return null; },
-      setAttribute() {}, focus() {}, scrollIntoView() {}, select() {},
+      setAttribute() {}, focus() { focusLog.push(this.id); }, scrollIntoView() {}, select() {},
     };
     let value = "";
     Object.defineProperty(el, "value", {
@@ -50,7 +54,7 @@ function makeHarness() {
     let text = "";
     Object.defineProperty(el, "textContent", {
       get() { return text; },
-      set(v) { text = String(v); if (text === "") el.children = []; },
+      set(v) { text = String(v); if (id) textWrites.push([id, text]); if (text === "") el.children = []; },
     });
     Object.defineProperty(el, "innerHTML", {
       get() { return ""; },
@@ -202,7 +206,7 @@ function makeHarness() {
     experience: [], questions: ["Fictional question?"],
   };
 
-  return { el, fire, fireWindow, calls, callsTo, auth, radios, runReview, COMPARE_DATA, BUILD_DATA, windowListeners };
+  return { el, fire, fireWindow, calls, callsTo, auth, radios, runReview, COMPARE_DATA, BUILD_DATA, windowListeners, focusLog, textWrites };
 }
 
 // Helpers that read the page the way a person would see it.
@@ -849,16 +853,74 @@ test("Build ends with the sign-in form and an enabled button when the session ha
 });
 
 // Each test below is run against the page's markup. A sign-in form placed inside the hidden results cannot be reached.
-async function expireOnReview(h) {
+// keyboard: true when the Review press comes from the keyboard (the button shows a focus ring, :focus-visible); false for a tap.
+async function expireOnReview(h, { keyboard = false } = {}) {
   h.auth.session = USER_A;
   await h.runReview();
   h.fire("start-over-btn");
   await settle();
   h.el("paste-about").value = "Fictional about text, typed again";
   h.auth.session = null;
+  h.el("review-btn").matches = (sel) => keyboard && sel === ":focus-visible";
   h.fire("review-btn");
   await settle();
 }
+
+// F1 (#487, correcting #458): the Review tab's messages are announced, and a Review press that shows the sign-in form moves
+// focus to its email field, because the Review button that held focus is disabled while the press is handled.
+test("F1: the Review tab's session-ended message and sign-in error are alerts, as the Discover sign-in error is", () => {
+  assert.match(SPOTLIGHT_HTML, /<div id="input-error" class="error" role="alert" hidden><\/div>/);
+  assert.match(SPOTLIGHT_HTML, /<div id="review-signin-error" class="error" role="alert" hidden><\/div>/);
+});
+
+test("F1: a keyboard Review press that finds the session ended moves focus to the sign-in email once the form is shown", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: true });
+  assert.ok(shownToPerson(h, "review-signin-form"), "the sign-in form is shown");
+  assert.equal(h.focusLog.at(-1), "review-signin-email", "keyboard focus is on the sign-in email");
+});
+
+test("F1: a tap on Review that finds the session ended does not move focus, so a phone does not open its keyboard", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: false });
+  assert.ok(shownToPerson(h, "review-signin-form"), "the sign-in form is still shown for the tap");
+  assert.ok(!h.focusLog.includes("review-signin-email"), "no focus move for a tap");
+});
+
+test("F1: a repeated keyboard Review press while the sign-in form is already shown does not move focus again", async () => {
+  const h = makeHarness();
+  await expireOnReview(h, { keyboard: true });
+  h.focusLog.length = 0;
+  h.el("review-signin-password").focus(); // the person has moved on to the password field
+  h.fire("review-btn");
+  await settle();
+  assert.deepEqual(h.focusLog, ["review-signin-password"], "focus stays where the person put it");
+  assert.ok(shownToPerson(h, "review-signin-form"), "the form is still shown");
+});
+
+test("F1: a session that ends while the Build tab is checked shows the sign-in form without moving focus", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview(); // A is the known account; the anonymous review is kept
+  h.auth.session = null;
+  h.focusLog.length = 0;
+  h.fire("tab-build");
+  await settle();
+  assert.equal(h.el("review-signin-form").hidden, false, "the sign-in form is shown for the Review tab");
+  assert.ok(!h.focusLog.includes("review-signin-email"), "no focus move from the Build tab check");
+});
+
+test("F1: the same session-ended message is not written to the alert again while it is already shown", async () => {
+  const h = makeHarness();
+  await expireOnReview(h);
+  const writesOf = () => h.textWrites.filter(([id, text]) => id === "input-error" && text === SESSION_ENDED).length;
+  const before = writesOf();
+  assert.equal(before, 1, "the message is written once when the Review press finds the session ended");
+  h.fire("tab-build"); // the Build check reaches the same session-ended state while the message is still on screen
+  await settle();
+  assert.equal(writesOf(), before, "the identical message is not written again, so it is not announced twice");
+  assert.equal(h.el("input-error").textContent, SESSION_ENDED);
+});
 
 test("Review after the known account's session ended: a sign-in form is shown on the Review tab, and the old results stay hidden", async () => {
   const h = makeHarness();
