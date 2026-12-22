@@ -247,7 +247,7 @@ class BeforeMigration0019(OwnershipTestCase):
     def test_listing_and_saving_say_plainly_that_the_upgrade_is_missing(self):
         res = self.call("GET", "/military-services", self.a)
         self.assertEqual(res.status_code, 503, res.text)
-        self.assertIn("migration 0019", res.json()["detail"])
+        self.assertIn("database upgrade has not been applied", res.json()["detail"])
         res = self.call("POST", "/military-services", self.a, json=record())
         self.assertEqual(res.status_code, 503, res.text)
 
@@ -256,7 +256,7 @@ class BeforeMigration0019(OwnershipTestCase):
         self.assertEqual(export.status_code, 200, export.text)
         body = export.json()
         self.assertEqual(body["military_services"], [])
-        self.assertIn("migration 0019", body["military_services_unavailable"])
+        self.assertIn("database upgrade has not been applied", body["military_services_unavailable"])
 
     def test_the_linkedin_text_still_builds_without_the_table(self):
         with self.Session() as s:

@@ -242,7 +242,8 @@ class BeforeMigration0017(OwnershipTestCase):
     def test_flagging_a_role_says_plainly_that_the_upgrade_is_missing(self):
         res = self.call("POST", "/experiences", self.a, json=DRAFT)
         self.assertEqual(res.status_code, 503, res.text)
-        self.assertIn("migration 0017", res.json()["detail"])
+        self.assertIn("until the database upgrade is applied", res.json()["detail"])
+        self.assertNotIn("migration", res.json()["detail"])
 
     def test_the_backup_and_the_readable_copy_still_work(self):
         self.call("POST", "/experiences", self.a, json=CONFIRMED)

@@ -745,7 +745,7 @@ document.getElementById("export-profile-btn").addEventListener("click", (e) =>
   downloadProfileCopy(
     "/api/career/export",
     async (res) => new Blob([JSON.stringify(await res.json(), null, 2)], { type: "application/json" }),
-    "career_profile_data_backup_" + new Date().toISOString().slice(0, 10) + ".json",
+    "career_profile_export_data_" + new Date().toISOString().slice(0, 10) + ".json",
     e.currentTarget,
   ));
 
@@ -867,6 +867,7 @@ document.getElementById("nav-signout").addEventListener("click", async (e) => {
 });
 
 function showLoginForm(message) {
+  if (window.careerPrefsApi) window.careerPrefsApi.reset(); // My Career Preferences: never carried into a signed-out page
   document.body.classList.remove("dashboard-v4");
   document.getElementById("session-check").hidden = true;
   document.getElementById("nav-signout").hidden = true;

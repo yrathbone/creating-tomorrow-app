@@ -73,7 +73,7 @@ def schema_upgrade_guard(db: Session, what: str, migration: str = "0008"):
             logger.error("Database schema not upgraded for %s (run `alembic upgrade head`): %s", what, e.__class__.__name__)
             raise HTTPException(
                 status_code=503,
-                detail=f"{what} are not available yet: the database upgrade (migration {migration}) has not been applied.",
+                detail=f"{what} are not available yet: the database upgrade has not been applied.",
             ) from e
         raise
 
@@ -174,7 +174,7 @@ def _check_role_fields(req: ExperienceIn, ready: bool) -> tuple[str, str, str | 
     title, organization = req.title.strip(), req.organization.strip()
     if req.needs_confirmation:
         if not ready:
-            raise HTTPException(status_code=503, detail="A role can’t be marked as needing confirmation until the database upgrade (migration 0017) is applied.")
+            raise HTTPException(status_code=503, detail="A role can’t be marked as needing confirmation until the database upgrade is applied.")
         if req.confirmation_reason is None:
             raise HTTPException(status_code=400, detail="Choose why this role needs confirmation.")
         return title, organization, req.confirmation_reason
@@ -1732,12 +1732,26 @@ MAX_LINKEDIN_RESUME_BYTES = 5 * 1024 * 1024
 
 
 def _has_saved_facts(db: Session, profile: CareerProfile) -> bool:
-    """True when at least one role, education entry, certification, skill or language is saved. The profile text always has
-    its section headings, so it can't be used to tell an empty profile from a full one."""
+    """True when at least one role, education entry, certification, skill or language is saved, or a volunteer or military service
+    the member chose to include for LinkedIn. The profile text always has its section headings, so it can't be used to tell an
+    empty profile from a full one."""
     for model in (Experience, Education, Certification, Skill, Language):
         if db.query(model.id).filter_by(career_profile_id=profile.id).first() is not None:
             return True
-    return False
+    return _has_linkedin_service(db, profile, VolunteerService) or _has_linkedin_service(db, profile, MilitaryService)
+
+
+def _has_linkedin_service(db: Session, profile: CareerProfile, model) -> bool:
+    """An opted-in volunteer or military record counts only when include_in_linkedin is on, the same condition the draft uses.
+    Before its migration is applied the table is missing: that is logged and counts as no records, never as a crash."""
+    try:
+        return db.query(model.id).filter_by(career_profile_id=profile.id, include_in_linkedin=True).first() is not None
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        logger.error("LinkedIn draft: %s table missing (run `alembic upgrade head`): %s", model.__tablename__, e.__class__.__name__)
+        return False
 
 
 @router.post("/linkedin-build", dependencies=AI_ROUTE_GUARDS)
@@ -2933,15 +2947,15 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
     professional = _saved_professional(db, profile)
     result["professional_profile"] = professional or {"headline": None, "summary": None}
     if professional is None:
-        result["professional_profile_unavailable"] = "The headline and summary could not be included: the database upgrade (migration 0016) has not been applied."
+        result["professional_profile_unavailable"] = "The headline and summary could not be included: the database upgrade has not been applied."
     if languages_unavailable:
-        result["languages_unavailable"] = "Languages could not be included: the database upgrade (migration 0008) has not been applied."
+        result["languages_unavailable"] = "Languages could not be included: the database upgrade has not been applied."
     result["volunteer_services"] = [_volunteer_to_dict(v) for v in volunteer]
     if volunteer_unavailable:
-        result["volunteer_services_unavailable"] = "Volunteer service records could not be included: the database upgrade (migration 0018) has not been applied."
+        result["volunteer_services_unavailable"] = "Volunteer service records could not be included: the database upgrade has not been applied."
     result["military_services"] = [_military_to_dict(m) for m in military]
     if military_unavailable:
-        result["military_services_unavailable"] = "Military service records could not be included: the database upgrade (migration 0019) has not been applied."
+        result["military_services_unavailable"] = "Military service records could not be included: the database upgrade has not been applied."
     return result
 
 

@@ -150,13 +150,13 @@ class BeforeMigration0016(OwnershipTestCase):
     def test_saving_the_headline_says_plainly_that_the_upgrade_is_missing(self):
         res = self.call("PUT", "/profile/summary", self.a, json={"headline": "Data analyst"})
         self.assertEqual(res.status_code, 503, res.text)
-        self.assertIn("migration 0016", res.json()["detail"])
+        self.assertIn("database upgrade has not been applied", res.json()["detail"])
 
     def test_the_backup_says_the_text_was_not_included(self):
         export = self.call("GET", "/export", self.a)
         self.assertEqual(export.status_code, 200, export.text)
         self.assertEqual(export.json()["professional_profile"], {"headline": None, "summary": None})
-        self.assertIn("migration 0016", export.json()["professional_profile_unavailable"])
+        self.assertIn("database upgrade has not been applied", export.json()["professional_profile_unavailable"])
 
 
 if __name__ == "__main__":

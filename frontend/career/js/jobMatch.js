@@ -222,6 +222,8 @@ function renderJobMatch(matchReport) {
     strengthsList.appendChild(li);
   });
 
+  if (typeof cpRenderJobComparison === "function") cpRenderJobComparison(jobState.jobDescription); // My Career Preferences: separate from skills evidence
+
   const gapsList = document.getElementById("job-gaps-list");
   gapsList.textContent = "";
   const gaps = matchReport.required_qualification_gaps || [];

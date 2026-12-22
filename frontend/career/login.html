@@ -737,6 +737,13 @@
                 <h4>What would close the gaps</h4>
                 <ul id="job-fit-close-list"></ul>
               </div>
+              <div id="career-fit-block" class="cp-fit" hidden aria-labelledby="career-fit-heading">
+                <h4 id="career-fit-heading">Your Career Preferences, compared with this posting</h4>
+                <p class="hint">This is separate from the skills evidence above. It compares the posting with the choices you made in My Career Preferences. It is not a score, and it does not decide whether to apply.</p>
+                <p id="career-fit-conflicts" class="cp-conflicts" role="status" hidden></p>
+                <ul id="career-fit-list" class="cp-fit-list"></ul>
+                <p class="hint">A posting that doesn’t state something shows as “Not stated.” That is unknown, not a match.</p>
+              </div>
               <p><strong>Match: </strong><span id="job-match-level"></span></p>
               <p id="job-match-rationale"></p>
               <div id="job-strengths-block">
@@ -1088,7 +1095,7 @@
             <button type="button" id="export-menu-btn" class="btn-secondary" aria-expanded="false" aria-controls="export-menu">Download my information</button>
             <div id="export-menu" class="export-menu" role="group" aria-label="Choose a download" hidden>
               <button type="button" id="export-readable-btn" class="btn-secondary">Download a readable copy (Word)</button>
-              <button type="button" id="export-profile-btn" class="btn-secondary">Download data backup (.json)</button>
+              <button type="button" id="export-profile-btn" class="btn-secondary">Export data (.json)</button>
             </div>
           </div>
           <p class="hint export-hint" hidden>Readable Copy: Read, print, or share.</p>
@@ -1108,7 +1115,7 @@
             <p>Want a copy first?</p>
             <div class="export-row">
               <button type="button" id="delete-readable-btn" class="btn-secondary">Download a readable copy (Word)</button>
-              <button type="button" id="delete-backup-btn" class="btn-secondary">Download data backup (.json)</button>
+              <button type="button" id="delete-backup-btn" class="btn-secondary">Export data (.json)</button>
             </div>
             <label class="field">
               <span>To confirm, type <strong>DELETE</strong></span>
@@ -1120,6 +1127,19 @@
             </div>
             <p class="error" id="delete-error" role="alert" hidden></p>
           </section>
+        </div>
+
+        <div class="card span-2 data-card" id="career-prefs-card" aria-labelledby="career-prefs-heading">
+          <div class="dashboard-card-header"><h2 id="career-prefs-heading" tabindex="-1">My Career Preferences</h2></div>
+          <p class="cp-intro"><strong>What would you like your next job to make possible for you?</strong></p>
+          <p class="hint">Optional. Skip any question without giving a reason. Your choices are temporary: they stay on this page only and are cleared when you sign out, switch accounts, or leave this page.</p>
+          <div id="career-prefs-summary" aria-live="polite"></div>
+          <form id="career-prefs-form" hidden aria-label="My Career Preferences"></form>
+          <div class="cp-actions" id="career-prefs-actions">
+            <button type="button" id="career-prefs-edit-btn" class="btn-primary" aria-expanded="false" aria-controls="career-prefs-form">Edit</button>
+            <button type="button" id="career-prefs-clear-btn" class="btn-secondary">Clear</button>
+          </div>
+          <p class="hint" id="career-prefs-status" role="status" hidden></p>
         </div>
 
         <div class="card span-2 data-card" id="my-user-id-card">
@@ -1164,6 +1184,7 @@
   <script src="login.js"></script>
   <script src="js/profileBasics.js"></script>
   <script src="js/myUserId.js"></script>
+  <script src="js/careerPreferences.js"></script>
   <script src="js/languages.js"></script>
   <script src="js/volunteer.js"></script>
   <script src="js/military.js"></script>
