@@ -14,6 +14,7 @@ let reviewEpoch = 0; // goes up when an account change clears the review, so a l
 let reviewSignInRun = null; // the Review tab's sign-in that is still pending, if any. Only its own finally releases the lock
 let buildRunOwner = null; // the Build run that holds the Build button. Set before its session check and kept until its request settles, so a page clear cannot start a second run
 let compareSignInRecovery = false; // the session ended during Compare on a page with a same-account review: the Compare sign-in form is offered in place. A sign-in here sends nothing; Compare is pressed again
+let compareSignInRun = null; // the Compare sign-in that is still pending, if any (#492). Only its own finally releases the lock
 
 function showError(el, message) {
   // A message already on screen is not written again, so a screen reader does not announce the same text twice.
@@ -555,6 +556,7 @@ function clearPrivateOutput({ keepReviewSignIn = false } = {}) {
   document.getElementById("compare-signin-btn").textContent = "Sign in and compare";
   for (const id of ["build-run-btn", "build-signin-btn", "compare-run-btn", "compare-signin-btn", "compare-roles-add-btn", "compare-add-btn"]) {
     if (id === "build-run-btn" && buildRunOwner !== null) continue; // an in-flight Build run keeps the button until it settles
+    if (id === "compare-signin-btn" && compareSignInRun !== null) continue; // a pending Compare sign-in keeps its button until it settles (#492)
     document.getElementById(id).disabled = false;
   }
 }
@@ -1070,21 +1072,30 @@ const compareSignInKeys = trackKeyboardSubmits(document.getElementById("compare-
 document.getElementById("compare-signin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const keyboard = takeKeyboardSubmit(compareSignInKeys);
+  // One sign-in at a time: a press while one is pending does nothing, so it cannot start a second attempt (#492).
+  if (compareSignInRun !== null) return;
   const btn = document.getElementById("compare-signin-btn");
   const errorEl = document.getElementById("compare-error");
+  const passwordEl = document.getElementById("compare-password");
   errorEl.hidden = true;
   if (!lastReviewData) return;
+  // What this press is for is fixed before anything is awaited (#492). A recovery sign-in restores the session and never sends a
+  // comparison by itself, even when the page is cleared while it is pending (a Build visit, a reset, an account change).
+  const recovering = compareSignInRecovery;
+  const run = {};
+  compareSignInRun = run;
   btn.disabled = true;
   let epoch = null;
+  const typedPassword = passwordEl.value;
   try {
     const result = await signIn(
       document.getElementById("compare-email").value.trim(),
-      document.getElementById("compare-password").value
+      typedPassword
     );
     // A first sign-in with an invitation password needs a new password first; this page does not handle that step.
     if (result.newPasswordRequired) throw sessionError("NEW_PASSWORD", "Couldn’t sign in or compare. Please try again.");
-    document.getElementById("compare-password").value = "";
-    const recovering = compareSignInRecovery; // read after the sign-in: a page reset during it has already cleared this
+    // Clear only the password that was submitted: text typed after a reset while this sign-in was pending is kept.
+    if (passwordEl.value === typedPassword) passwordEl.value = "";
     const session = await currentSpotlightSession();
     noteAccount(session.sub); // a different account resets the page here, and nothing from the earlier account is kept
     epoch = privateEpoch;
@@ -1094,6 +1105,17 @@ document.getElementById("compare-signin-form").addEventListener("submit", async 
       document.getElementById("compare-signin-btn").textContent = "Sign in and compare";
       if (!lastReviewData) return; // a different account: the page was reset, and it says so
       const keyboardMove = keyboard && focusMayMove(document.getElementById("compare-signin-form")); // before the form is hidden
+      // A Build visit during the sign-in showed the review's session-ended state, which hides the results and Compare with them.
+      // The review is still this account's, so its results view comes back as it was (the state after a completed review).
+      setReviewBlock("step-loading", true);
+      setReviewBlock("step-input", true);
+      setReviewBlock("step-results", false);
+      document.getElementById("review-signin-form").hidden = true;
+      document.getElementById("review-signin-done").hidden = true;
+      document.getElementById("review-signin-error").hidden = true;
+      inputError.hidden = true;
+      inputError.textContent = "";
+      updateReviewButtonState();
       setCompareSignedIn(true);
       const recovered = document.getElementById("compare-recovered");
       recovered.textContent = "Signed in again. Your review is still here. Press Compare with my Career Profile to continue.";
@@ -1108,7 +1130,11 @@ document.getElementById("compare-signin-form").addEventListener("submit", async 
     if (epoch !== null && epoch !== privateEpoch) return;
     handleCompareError(err, errorEl, { keyboard });
   } finally {
-    if (epoch === null || epoch === privateEpoch) btn.disabled = false;
+    // Only this attempt releases the lock and the button; a page clear while it was pending left the button locked (#492).
+    if (compareSignInRun === run) {
+      compareSignInRun = null;
+      btn.disabled = false;
+    }
   }
 });
 

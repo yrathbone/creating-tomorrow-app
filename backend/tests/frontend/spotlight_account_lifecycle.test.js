@@ -1338,3 +1338,160 @@ test("F3: a different account signing in beside Compare clears A's review and ty
   assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "nothing is sent for B");
   assert.equal(h.callsTo("/api/profile-review").length, 1, "only A's review, sent while A was signed in");
 });
+
+// --- #492 (Codex P2 on #458): a Compare recovery sign-in keeps its intent while it is pending (synthetic; fictional accounts) -------
+
+const COMPARE_URL = "/api/career/linkedin-skill-compare";
+
+// A slow Compare recovery sign-in: the session ended on Compare, the person signs in from the form beside it, and the
+// authentication round trip is held open until the test completes it.
+async function startDelayedCompareRecoverySignIn(h, who, email) {
+  await comparePressWithSessionEnded(h);
+  assert.ok(shownToPerson(h, "compare-signin-form") && h.el("compare-signin-btn").textContent === "Sign in", "recovery form is offered");
+  h.auth.delaySignIn = true;
+  h.auth.signInAs = who;
+  h.el("compare-email").value = email;
+  h.el("compare-password").value = "fictional-password";
+  h.fire("compare-signin-form", "submit");
+  await settle();
+  assert.equal(h.auth.pendingSignIns.length, 1, "one Compare sign-in is pending");
+  assert.equal(h.el("compare-signin-btn").disabled, true, "its button is locked while it is pending");
+}
+
+test("#492: a slow same-account Compare sign-in sends nothing when Build is visited and left while it is pending; one explicit press sends once", async () => {
+  const h = makeHarness();
+  await startDelayedCompareRecoverySignIn(h, USER_A, "fictional-member-a@example.test");
+  h.fire("tab-build", "click");
+  await settle();
+  h.fire("tab-review", "click");
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 0, "nothing is sent while the sign-in is pending");
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 0, "the completed sign-in sends no comparison: it was a sign-in-only attempt");
+  assert.ok(shownToPerson(h, "compare-run-btn") && !shownToPerson(h, "compare-signin-form"), "Compare is offered again");
+  assert.match(h.el("compare-recovered").textContent, /Signed in again\. Your review is still here\./);
+  h.fire("compare-run-btn");
+  await settle();
+  const sent = h.callsTo(COMPARE_URL);
+  assert.equal(sent.length, 1, "one request, after the explicit Compare press");
+  assert.equal(sent[0].headers.Authorization, "Bearer token-a", "with the token of the session checked at that press");
+});
+
+test("#492: the same account signing in while Build is open sends nothing; Compare, pressed on return, sends once", async () => {
+  const h = makeHarness();
+  await startDelayedCompareRecoverySignIn(h, USER_A, "fictional-member-a@example.test");
+  h.fire("tab-build", "click");
+  await settle();
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 0, "nothing is sent while Build is open");
+  h.fire("tab-review", "click");
+  await settle();
+  assert.ok(shownToPerson(h, "compare-run-btn"), "Compare is offered on return");
+  assert.equal(h.callsTo(COMPARE_URL).length, 0, "returning to Review sends nothing");
+  h.fire("compare-run-btn");
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 1, "one request for the explicit press");
+});
+
+test("#492 guard: a same-account Compare sign-in that completes with no tab change sends nothing, and one press sends once", async () => {
+  const h = makeHarness();
+  await startDelayedCompareRecoverySignIn(h, USER_A, "fictional-member-a@example.test");
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 0, "nothing is sent by the sign-in");
+  assert.ok(shownToPerson(h, "compare-recovered"), "the same-account message is shown");
+  h.fire("compare-run-btn");
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 1, "one request for one press");
+});
+
+test("#492: a second press of the Compare sign-in while one is pending starts no second sign-in, even after a Build visit re-enabled its button", async () => {
+  const h = makeHarness();
+  await startDelayedCompareRecoverySignIn(h, USER_A, "fictional-member-a@example.test");
+  h.fire("tab-build", "click");
+  await settle();
+  h.fire("tab-review", "click");
+  await settle();
+  assert.equal(h.el("compare-signin-btn").disabled, true, "still locked while the first sign-in is pending");
+  h.fire("compare-signin-form", "submit");
+  await settle();
+  assert.equal(h.auth.signInCalls, 1, "no second sign-in starts while one is pending");
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 0, "nothing is sent");
+  assert.equal(h.el("compare-signin-btn").disabled, false, "the button is released once the sign-in has settled");
+});
+
+test("#492: a Review sign-in that completes first, then the pending Compare recovery sign-in, sends nothing for either", async () => {
+  const h = makeHarness();
+  await startDelayedCompareRecoverySignIn(h, USER_A, "fictional-member-a@example.test");
+  h.fire("tab-build", "click");
+  await settle();
+  h.fire("tab-review", "click");
+  await settle();
+  // The Review button is pressed on the same page and its sign-in form is used while the Compare sign-in is still pending.
+  h.fire("review-btn");
+  await settle();
+  h.el("review-signin-email").value = "fictional-member-a@example.test";
+  h.el("review-signin-password").value = "fictional-password";
+  h.fire("review-signin-form", "submit");
+  await settle();
+  assert.equal(h.auth.pendingSignIns.length, 2, "two sign-ins are pending, one per form");
+  h.auth.pendingSignIns[1].complete(); // the later sign-in finishes first (reordered callbacks)
+  await settle();
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 0, "neither sign-in sends a comparison");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "only the review sent before the session ended");
+  h.fire("compare-run-btn");
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 1, "one request, after the explicit Compare press");
+});
+
+test("#492: a different account completing a pending Compare recovery sign-in clears A's review and sends nothing for B", async () => {
+  const h = makeHarness();
+  await startDelayedCompareRecoverySignIn(h, USER_B, "fictional-member-b@example.test");
+  h.fire("tab-build", "click");
+  await settle();
+  h.fire("tab-review", "click");
+  await settle();
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 0, "nothing is sent for B");
+  assert.equal(h.el("paste-about").value, "", "A's review text is cleared");
+  assert.ok(h.el("input-error").textContent.startsWith(ACCOUNT_CHANGED_PREFIX), "the account-change message is shown");
+});
+
+test("#492: a history restore while the Compare recovery sign-in is pending clears the review, and the late completion sends nothing", async () => {
+  const h = makeHarness();
+  await startDelayedCompareRecoverySignIn(h, USER_A, "fictional-member-a@example.test");
+  h.fireWindow("pageshow", { persisted: true });
+  await settle();
+  h.auth.pendingSignIns[0].complete();
+  await settle();
+  assert.equal(h.callsTo(COMPARE_URL).length, 0, "nothing is sent by the late completion");
+  assert.equal(h.el("paste-about").value, "", "the review was cleared by the restore");
+});
+
+test("#492 guard: a Sign in and compare press that was not a recovery still compares once after sign-in", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  showReviewSections(h);
+  h.auth.session = null;
+  h.fire("tab-build", "click");
+  await settle();
+  h.fire("tab-review", "click");
+  await settle();
+  assert.equal(h.el("compare-signin-btn").textContent, "Sign in and compare", "the ordinary label is shown");
+  h.auth.signInAs = USER_A;
+  h.el("compare-email").value = "fictional-member-a@example.test";
+  h.el("compare-password").value = "fictional-password";
+  h.fire("compare-signin-form", "submit");
+  await settle();
+  const sent = h.callsTo(COMPARE_URL);
+  assert.equal(sent.length, 1, "the ordinary Sign in and compare press compares once");
+  assert.equal(sent[0].headers.Authorization, "Bearer token-a");
+});
