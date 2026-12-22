@@ -194,11 +194,166 @@ const resumeDraftPrompt = document.getElementById("resume-draft-prompt");
 
 let currentDraft = null;
 
+// Bumps whenever a request is abandoned: the interview is reset, or the saved draft is read again. A late reply from an
+// older request then cannot change the page. The in-flight flag stops a repeated click or key press from sending a round twice.
+let resumeFlowId = 0;
+let resumeSubmitInFlight = false;
+
+// The state token of the interview this page is showing. The server issues it with the saved draft (read, start and each
+// successful round) and checks it before the AI call and again under a lock before the write (PR #74, S4 and S7b). It is
+// null when this page holds no current token; the server then refuses the round and changes nothing.
+let resumeStateToken = null;
+const INTERVIEW_CHANGED_CODE = "interview_changed";
+const INTERVIEW_CHANGED_FALLBACK = "This interview was changed in another tab or on another device, so your answers were not sent. Copy anything you want to keep before you check for the latest interview.";
+const resumeRecheckBtn = document.getElementById("resume-questions-recheck-btn");
+const resumeSaveRecheckBtn = document.getElementById("resume-save-recheck-btn");
+const resumeSaveBtn = document.getElementById("resume-save-btn");
+
+// The server refused a round because the saved interview is no longer the one this page is showing.
+class InterviewChangedError extends Error {}
+
+// The page's own copy of the interview state the server holds, taken only right after this page received that state from
+// the server. It is kept in memory only: never stored, logged, or sent. Question IDs are interview-local, so a replacement
+// interview in another tab or on another device can reuse them; this copy lets the page tell the two interviews apart.
+let resumeHeldSnapshot = null;
+
+// JSON with keys in sorted order, so the same state compares equal however the server orders its keys.
+function stableJson(value) {
+  if (Array.isArray(value)) return "[" + value.map((item) => stableJson(item)).join(",") + "]";
+  if (value !== null && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map((key) => JSON.stringify(key) + ":" + stableJson(value[key])).join(",") + "}";
+  }
+  return value === undefined ? "null" : JSON.stringify(value);
+}
+
+// The interview state this page is running: roles, categories, education, certifications, round and pending questions.
+function interviewStateKey(state) {
+  return stableJson({
+    roles: state.roles || [],
+    education: state.education || [],
+    certifications: state.certifications || [],
+    categories: state.categories || [],
+    round: state.round || 1,
+    pending: state.pending || [],
+  });
+}
+
+function heldInterviewKey() {
+  return interviewStateKey({
+    roles: resumeState.roles,
+    education: resumeState.education,
+    certifications: resumeState.certifications,
+    categories: resumeState.categories,
+    round: resumeState.roundNumber,
+    pending: currentResumeQuestions,
+  });
+}
+
+function draftInterviewKey(draft) {
+  return interviewStateKey({
+    roles: draft.roles,
+    education: draft.education,
+    certifications: draft.certifications,
+    categories: draft.categories,
+    round: draft.round_number,
+    pending: draft.pending_questions,
+  });
+}
+
+// Forgets the answers this page holds, so they cannot be sent with an interview they do not belong to.
+function dropHeldEvidence() {
+  resumeState.history = [];
+  resumeHeldSnapshot = null;
+}
+
+// Round 2 and later build on the answers from earlier rounds. The server keeps none of them (only structured results are
+// saved), so a reload loses them. This page can supply them only while it still holds them from this session, and only when
+// the saved draft is the same interview: the same roles, categories, education, certifications, round and question batch as
+// the state this page last received. Matching round numbers and question IDs are not enough, because a replacement
+// interview started in another tab can reuse both.
+function pageHoldsEvidenceFor(draft) {
+  return resumeState.history.length > 0
+    && resumeHeldSnapshot !== null
+    && resumeHeldSnapshot === draftInterviewKey(draft);
+}
+
+// True when questions are waiting that need earlier answers this page no longer has. Round one and the review step need
+// no earlier answers, so they are never blocked.
+function draftNeedsRestart(draft) {
+  const pending = (draft && draft.pending_questions) || [];
+  if (!pending.length || (draft.round_number || 1) <= 1) return false;
+  return !pageHoldsEvidenceFor(draft);
+}
+
+// Continue is offered only when the interview can carry on safely. Otherwise the restart note shows, and Start over,
+// chosen by the member, is the only way forward. Nothing is deleted or sent again automatically.
+function showDraftPrompt(draft) {
+  const restart = draftNeedsRestart(draft);
+  // Answers this page holds that do not match the saved interview are forgotten now, so no later step can send them.
+  if (!pageHoldsEvidenceFor(draft)) dropHeldEvidence();
+  document.getElementById("resume-draft-restart-note").hidden = !restart;
+  document.getElementById("resume-draft-continue-btn").hidden = restart;
+  resumeDraftPrompt.hidden = false;
+}
+
+// Stops a round that is still in flight from being applied when it returns, and clears its loading state.
+function abandonResumeRequests() {
+  resumeFlowId += 1;
+  resumeSubmitInFlight = false;
+  // A save still on its way belongs to the abandoned flow, so the page's own Save button is usable again (#493).
+  resumeSaveBtn.disabled = false;
+  stopProcessingState(resumeLoadingState);
+  resumeLoadingState.hidden = true;
+}
+
+// Starts the interview again from nothing on this page.
+function resetResumeFlow() {
+  abandonResumeRequests();
+  dropHeldEvidence();
+  resumeStateToken = null;
+  resumeRecheckBtn.hidden = true;
+  resumeSaveRecheckBtn.hidden = true;
+  resumeState.roundNumber = 1;
+  currentResumeQuestions = [];
+}
+
+// The server refused this page's round: the saved interview changed in another tab or on another device. The page no
+// longer holds answers that belong to the saved interview, so they are dropped and nothing is sent with them again. The
+// typed text stays on screen (the member can copy it), and the re-check button reads the saved interview afresh.
+function showInterviewChanged(message) {
+  resumeStateToken = null;
+  dropHeldEvidence();
+  showResumeError(document.getElementById("resume-questions-error"), message || INTERVIEW_CHANGED_FALLBACK);
+  resumeRecheckBtn.hidden = false;
+}
+
+// The server refused the final save because the saved interview changed. Nothing reached the Career Profile and the draft
+// is still there. The roles and suggestions on screen stay, so the member can copy them; the held answers are forgotten, and
+// the re-check button reads the saved interview afresh.
+function showSaveInterviewChanged(message) {
+  resumeStateToken = null;
+  dropHeldEvidence();
+  showResumeError(document.getElementById("resume-save-error"), message || INTERVIEW_CHANGED_FALLBACK);
+  resumeSaveRecheckBtn.hidden = false;
+}
+
+resumeRecheckBtn.addEventListener("click", () => checkForResumeDraft());
+resumeSaveRecheckBtn.addEventListener("click", () => checkForResumeDraft());
+
 // Persisted server-side (ResumeIngestionDraft), not just this tab's memory
 // - checked every time the candidate opens the resume-upload area, so
 // leaving mid-interview and coming back later (or from another device)
 // doesn't lose their place.
 async function checkForResumeDraft() {
+  cancelResumeVoiceInput();
+  abandonResumeRequests();
+  resumeRecheckBtn.hidden = true;
+  resumeSaveRecheckBtn.hidden = true;
+  // This read's generation. A later read, a restart, or a new upload moves resumeFlowId on, so a reply that returns after
+  // any of them describes an older state of the interview. Such a reply must not change the page, replace the draft,
+  // drop the answers this page holds, or bring back the upload step, on success or on error.
+  const readFlowId = resumeFlowId;
+  const stillCurrent = () => readFlowId === resumeFlowId;
   resumeDraftPrompt.hidden = true;
   resumeUploadState.hidden = true;
   resumeQuestionsState.hidden = true;
@@ -206,18 +361,25 @@ async function checkForResumeDraft() {
 
   try {
     const res = await authedFetch("/api/career/resume-draft");
+    if (!stillCurrent()) return;
     if (!res.ok) throw new Error();
-    currentDraft = await res.json();
+    const draft = await res.json();
+    if (!stillCurrent()) return;
+    currentDraft = draft;
+    resumeStateToken = currentDraft ? (currentDraft.state_token || null) : null;
 
     if (currentDraft) {
       document.getElementById("draft-updated-at").textContent = currentDraft.updated_at
         ? new Date(currentDraft.updated_at).toLocaleString()
         : "earlier";
-      resumeDraftPrompt.hidden = false;
+      showDraftPrompt(currentDraft);
     } else {
+      // The server holds no interview, so any answers still on this page belong to one that no longer exists.
+      dropHeldEvidence();
       resumeUploadState.hidden = false;
     }
   } catch (err) {
+    if (!stillCurrent()) return;
     // If the check itself fails, don't block the candidate - just fall
     // back to a fresh upload.
     resumeUploadState.hidden = false;
@@ -225,11 +387,19 @@ async function checkForResumeDraft() {
 }
 
 function loadDraftIntoState(draft) {
+  if (draftNeedsRestart(draft)) {
+    showDraftPrompt(draft);
+    return;
+  }
+  // Read before roundNumber changes below: answers this page already holds for the same round are kept.
+  const keepHeldAnswers = pageHoldsEvidenceFor(draft);
   resumeState.roles = draft.roles || [];
   resumeState.education = draft.education || [];
   resumeState.certifications = draft.certifications || [];
   resumeState.categories = draft.categories || [];
-  resumeState.history = draft.history || [];
+  resumeState.history = keepHeldAnswers ? resumeState.history : (draft.history || []);
+  // Held answers keep their snapshot. Answers taken from the saved draft are, by definition, that draft's state.
+  if (!keepHeldAnswers) resumeHeldSnapshot = resumeState.history.length ? draftInterviewKey(draft) : null;
   resumeState.discoveredFacts = draft.discovered_facts || [];
   resumeState.skills = [];  // not kept in the saved draft; re-import to see skills again
   resumeState.roundNumber = draft.round_number || 1;
@@ -253,6 +423,7 @@ document.getElementById("resume-draft-continue-btn").addEventListener("click", (
 document.getElementById("resume-draft-discard-btn").addEventListener("click", async () => {
   await authedFetch("/api/career/resume-draft", { method: "DELETE" });
   currentDraft = null;
+  resetResumeFlow();
   resumeDraftPrompt.hidden = true;
   resumeUploadState.hidden = false;
 });
@@ -273,6 +444,8 @@ resumeUploadForm.addEventListener("submit", async (e) => {
     return;
   }
 
+  // A new upload starts a new interview: any round still in flight from the old one is abandoned.
+  resetResumeFlow();
   const formData = new FormData();
   formData.append("resume_file", uploadFile);
 
@@ -293,11 +466,12 @@ resumeUploadForm.addEventListener("submit", async (e) => {
     }
     const data = await res.json();
 
+    resumeStateToken = data.state_token || null;
     resumeState.roles = data.roles || [];
     resumeState.education = data.education || [];
     resumeState.certifications = data.certifications || [];
     resumeState.categories = data.categories || [];
-    resumeState.history = [];
+    dropHeldEvidence();
     resumeState.roundNumber = 1;
     resumeState.discoveredFacts = [];
     resumeState.skills = data.skills || [];
@@ -326,6 +500,8 @@ resumeUploadForm.addEventListener("submit", async (e) => {
 });
 
 function renderResumeQuestionsBatch(questions) {
+  // The cards are about to be replaced: stop listening and forget their speech controllers first.
+  disposeResumeVoiceInput();
   const container = document.getElementById("resume-questions-list");
   container.innerHTML = "";
 
@@ -346,6 +522,7 @@ function renderResumeQuestionsBatch(questions) {
       textarea.placeholder = "Your answer, in your own words...";
       label.appendChild(textarea);
       card.appendChild(label);
+      attachVoiceAnswer(card, textarea);
     } else {
       const options = document.createElement("div");
       options.className = "question-options";
@@ -358,6 +535,110 @@ function renderResumeQuestionsBatch(questions) {
     }
 
     container.appendChild(card);
+  });
+}
+
+// Speak-your-answer controllers for the question cards on this page. cancelResumeVoiceInput() stops any listening and keeps
+// the cards usable. disposeResumeVoiceInput() also forgets the controllers of cards that are being removed.
+const resumeVoiceCards = window.VoiceAnswer
+  ? window.VoiceAnswer.createVoiceRegistry()
+  : { add: (controller) => controller, cancelAll: () => {}, disposeAll: () => {} };
+function cancelResumeVoiceInput() { resumeVoiceCards.cancelAll(); }
+function disposeResumeVoiceInput() { resumeVoiceCards.disposeAll(); }
+
+// Leaving the question step stops listening: manual entry hides the resume section, or the profile step is hidden.
+(function stopSpeechWhenLeavingStep() {
+  const watched = ["resume-entry-section", "step-profile"]
+    .map((id) => document.getElementById(id))
+    .filter(Boolean);
+  if (!watched.length || typeof MutationObserver !== "function") return;
+  const observer = new MutationObserver(() => {
+    if (watched.some((el) => el.hidden)) cancelResumeVoiceInput();
+  });
+  for (const el of watched) observer.observe(el, { attributes: true, attributeFilter: ["hidden"] });
+})();
+
+// Leaving the page stops listening as well.
+window.addEventListener("pagehide", () => cancelResumeVoiceInput());
+
+// Optional "Speak my answer" for a detail answer. Offered only when the browser has the on-device speech API.
+// The typed box stays the answer; the transcript is appended to it and is sent only by the existing Continue button.
+// See js/voiceAnswer.js for the rules and sources. No audio is recorded or stored.
+function attachVoiceAnswer(card, textarea) {
+  const VA = window.VoiceAnswer;
+  const SR = VA && VA.getRecognitionCtor(window);
+  if (!SR) return; // typed answer only
+
+  const lang = document.documentElement.lang || VA.DEFAULT_LANG;
+  const row = document.createElement("div");
+  row.className = "voice-row";
+  const micBtn = document.createElement("button");
+  micBtn.type = "button";
+  micBtn.className = "secondary-btn voice-mic-btn";
+  micBtn.textContent = "Speak my answer";
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "secondary-btn voice-cancel-btn";
+  cancelBtn.textContent = "Cancel";
+  cancelBtn.hidden = true;
+  const status = document.createElement("p");
+  status.className = "voice-status";
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+  row.append(micBtn, cancelBtn, status);
+  card.appendChild(row);
+
+  let controller = null;
+  const show = (state, message) => {
+    status.textContent = message || "";
+    const listening = state === "listening";
+    micBtn.textContent = listening ? "Stop" : "Speak my answer";
+    cancelBtn.hidden = !listening;
+  };
+  controller = resumeVoiceCards.add(VA.createVoiceInput({
+    SR,
+    lang,
+    onState: show,
+    onFinal: (heard) => {
+      textarea.value = VA.appendTranscript(textarea.value, heard);
+    },
+  }));
+
+  cancelBtn.addEventListener("click", () => controller.cancel());
+
+  let awaitingPackApproval = false;
+  micBtn.addEventListener("click", async () => {
+    if (controller.isListening()) { controller.stop(); return; }
+    // Each click takes a start ticket. Cancel, submit, replacement or leaving the step makes it stale, so an availability
+    // answer that arrives late cannot start listening on a card the member has already left.
+    const ticket = controller.beginStart();
+    if (awaitingPackApproval) {
+      // Second click = the member's explicit approval of the language-pack download. Nothing downloads before this.
+      awaitingPackApproval = false;
+      micBtn.disabled = true;
+      const ok = await VA.installPack(SR, lang);
+      micBtn.disabled = false;
+      if (!controller.isCurrentStart(ticket)) return;
+      micBtn.textContent = "Speak my answer";
+      status.textContent = ok
+        ? "Speech pack installed. Press Speak my answer to start."
+        : "The speech pack could not be installed. You can type your answer instead.";
+      return;
+    }
+    const state = await VA.checkOnDevice(SR, lang);
+    if (!controller.isCurrentStart(ticket)) return; // cancelled, submitted, replaced or left while the check ran
+    if (state === "available") {
+      controller.start();
+      return;
+    }
+    if (state === "downloadable") {
+      awaitingPackApproval = true;
+      status.textContent = "Speech on this device needs a language pack. Press Download speech pack to approve it.";
+      micBtn.textContent = "Download speech pack";
+      return;
+    }
+    status.textContent = "Speech on this device is not available here. You can type your answer instead.";
+    micBtn.disabled = true;
   });
 }
 
@@ -383,11 +664,20 @@ function collectResumeAnswers() {
 }
 
 async function submitResumeAnswers(forceFinish) {
+  // A round already being analyzed is not sent again: a repeated click or key press does nothing.
+  if (resumeSubmitInFlight) return;
+  // Sending answers ends any listening first. Text already heard is in the answer box; anything still pending is dropped.
+  cancelResumeVoiceInput();
   const questionsError = document.getElementById("resume-questions-error");
   questionsError.hidden = true;
+  resumeRecheckBtn.hidden = true;
 
+  // The outgoing history is a copy. The page's own history changes only after the AI answers, so a failed call leaves it
+  // as it was and the retry sends each answer once.
   const answered = collectResumeAnswers();
-  resumeState.history.push(...answered);
+  const outgoingHistory = [...resumeState.history, ...answered];
+  const flowId = resumeFlowId;
+  resumeSubmitInFlight = true;
 
   resumeQuestionsState.hidden = true;
   resumeLoadingState.hidden = false;
@@ -405,35 +695,59 @@ async function submitResumeAnswers(forceFinish) {
       body: JSON.stringify({
         resume_data: { roles: resumeState.roles },
         categories: resumeState.categories,
-        history: resumeState.history,
+        history: outgoingHistory,
         force_finish: effectiveForceFinish,
         round_number: resumeState.roundNumber,
+        state_token: resumeStateToken,
       }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      if (res.status === 409 && err.code === INTERVIEW_CHANGED_CODE) {
+        throw new InterviewChangedError(typeof err.detail === "string" ? err.detail : "");
+      }
       throw new Error(formatErrorDetail(err.detail, `Request failed (${res.status})`));
     }
     const data = await res.json();
+    if (flowId !== resumeFlowId) return; // the interview was reset or the draft was read again while this round ran
+    resumeStateToken = data.state_token || null;  // the saved interview now has this state; the next round must send its token
 
     stopProcessingState(resumeLoadingState);
     resumeLoadingState.hidden = true;
 
     if (data.stage === "confirm") {
+      // Analysis has produced the structured suggestions. The raw answers are no longer needed on this page:
+      // clear them now, while the member reviews the suggestions, so nothing is held in memory or in the answer boxes.
+      // Suggestions and the review screen are kept. A failed call (catch below) keeps the answers so the member can retry.
+      resumeState.history = [];
+      resumeHeldSnapshot = null;
+      currentResumeQuestions = [];
+      disposeResumeVoiceInput();
+      const answerBoxes = document.getElementById("resume-questions-list");
+      if (answerBoxes) answerBoxes.replaceChildren();
       resumeState.discoveredFacts = data.discovered_facts || [];
       renderResumeReview();
       resumeReviewState.hidden = false;
     } else {
+      resumeState.history = outgoingHistory;  // committed only now that the AI has answered
       currentResumeQuestions = data.questions || [];
       resumeState.roundNumber += 1;
+      resumeHeldSnapshot = heldInterviewKey();  // the committed answers belong to exactly this state
       renderResumeQuestionsBatch(currentResumeQuestions);
       resumeQuestionsState.hidden = false;
     }
   } catch (err) {
+    if (flowId !== resumeFlowId) return; // an abandoned round reports nothing onto the page
     stopProcessingState(resumeLoadingState);
     resumeLoadingState.hidden = true;
     resumeQuestionsState.hidden = false;
+    if (err instanceof InterviewChangedError) {
+      showInterviewChanged(err.message);
+      return;
+    }
     showResumeError(questionsError, err.message || "Something went wrong. Please try again.");
+  } finally {
+    if (flowId === resumeFlowId) resumeSubmitInFlight = false;
   }
 }
 
@@ -703,10 +1017,21 @@ function renderResumeFacts() {
 }
 
 document.getElementById("resume-save-btn").addEventListener("click", async () => {
+  // A repeated press while a save is pending sends nothing more.
+  if (resumeSaveBtn.disabled) return;
   const saveError = document.getElementById("resume-save-error");
   saveError.hidden = true;
-  const saveBtn = document.getElementById("resume-save-btn");
-  saveBtn.disabled = true;
+  resumeSaveRecheckBtn.hidden = true;
+  resumeSaveBtn.disabled = true;
+
+  // This save's generation. Start over, a new upload, or a re-check moves resumeFlowId on, and a reply that returns after that
+  // describes an older interview. Such a reply must not change the page, its state or its token, or show its own success or
+  // failure. The skills are the ones ticked when Save was pressed, not the ones on the page when the reply comes back.
+  const saveFlowId = resumeFlowId;
+  const isCurrentSave = () => saveFlowId === resumeFlowId;
+  const selectedSkills = Array.from(document.querySelectorAll("#resume-skills-list input[type=checkbox]"))
+    .filter((box) => box.checked)
+    .map((box) => box.dataset.skill);
 
   try {
     const res = await authedFetch("/api/career/resume-save", {
@@ -720,52 +1045,74 @@ document.getElementById("resume-save-btn").addEventListener("click", async () =>
           bullet_text: f.bullet_text,
           role_index: f.roleIndex,
         })),
+        state_token: resumeStateToken,  // the saved interview this page is showing; the server refuses anything stale
       }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      if (res.status === 409 && err.code === INTERVIEW_CHANGED_CODE) {
+        throw new InterviewChangedError(typeof err.detail === "string" ? err.detail : "");
+      }
       throw new Error(formatErrorDetail(err.detail, `Request failed (${res.status})`));
     }
     const saved = await res.json();
 
-    // New skills the candidate left ticked, saved one by one through the normal skills route.
+    // New skills ticked when Save was pressed, saved one by one through the normal skills route. The profile write is
+    // already committed, so these finish even if the page has moved on; they change only the Career Profile.
     let skillsAdded = 0;
-    for (const box of document.querySelectorAll("#resume-skills-list input[type=checkbox]")) {
-      if (!box.checked) continue;
+    for (const skill of selectedSkills) {
       const skillRes = await authedFetch("/api/career/skills", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: box.dataset.skill, source_text: null, experience_id: null }),
+        body: JSON.stringify({ name: skill, source_text: null, experience_id: null }),
       });
       if (skillRes.ok) skillsAdded += 1;
     }
 
-    resumeReviewState.hidden = true;
-    resumeState.skills = [];
-    resumeState.roles = [];
-    resumeState.education = [];
-    resumeState.certifications = [];
-    resumeState.discoveredFacts = [];
-    resumeState.history = [];
-    resumeState.roundNumber = 1;
-    currentDraft = null;
+    // Only the save that belongs to the interview on this page may change it. A late success leaves the page as it is.
+    if (isCurrentSave()) {
+      resumeReviewState.hidden = true;
+      resumeState.skills = [];
+      resumeState.roles = [];
+      resumeState.education = [];
+      resumeState.certifications = [];
+      resumeState.discoveredFacts = [];
+      resumeState.history = [];
+      resumeHeldSnapshot = null;
+      resumeState.roundNumber = 1;
+      // Clear the answer boxes and the pending questions: the typed or spoken answers are no longer needed once saved.
+      disposeResumeVoiceInput();
+      currentResumeQuestions = [];
+      const questionsList = document.getElementById("resume-questions-list");
+      if (questionsList) questionsList.replaceChildren();
+      currentDraft = null;
+      resumeStateToken = null;  // the interview is saved and its draft is gone; nothing on this page may be saved again
 
-    const parts = [];
-    if (saved.created_count) parts.push(saved.created_count + " new");
-    if (saved.updated_count) parts.push(saved.updated_count + " updated in your existing profile");
-    if (skillsAdded) parts.push(skillsAdded + (skillsAdded === 1 ? " skill" : " skills") + " added");
-    document.getElementById("resume-save-summary-text").textContent =
-      parts.length ? "Saved to your Career Profile: " + parts.join(", ") + "." : "Your changes were saved to your Career Profile.";
-    document.getElementById("resume-save-summary").hidden = false;
+      const parts = [];
+      if (saved.created_count) parts.push(saved.created_count + " new");
+      if (saved.updated_count) parts.push(saved.updated_count + " updated in your existing profile");
+      if (skillsAdded) parts.push(skillsAdded + (skillsAdded === 1 ? " skill" : " skills") + " added");
+      document.getElementById("resume-save-summary-text").textContent =
+        parts.length ? "Saved to your Career Profile: " + parts.join(", ") + "." : "Your changes were saved to your Career Profile.";
+      document.getElementById("resume-save-summary").hidden = false;
+    }
 
+    // The Career Profile lists show the saved profile, whichever interview the page is on now.
     await loadExperiences();
     await loadEducation();
     await loadCertifications();
     if (skillsAdded && typeof loadSkills === "function") await loadSkills();
   } catch (err) {
+    // A refusal or failure from a save for an interview this page no longer shows is not shown here.
+    if (!isCurrentSave()) return;
+    if (err instanceof InterviewChangedError) {
+      showSaveInterviewChanged(err.message);
+      return;
+    }
     showResumeError(saveError, err.message || "Something went wrong saving your roles.");
   } finally {
-    saveBtn.disabled = false;
+    // A late save leaves the page's Save button to the interview the page now shows.
+    if (isCurrentSave()) resumeSaveBtn.disabled = false;
   }
 });
 

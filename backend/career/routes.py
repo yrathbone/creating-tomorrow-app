@@ -24,7 +24,7 @@ from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import inspect
 from sqlalchemy.exc import OperationalError, ProgrammingError
@@ -40,6 +40,8 @@ from career.resume_quality import candidate_answers_text, denials_from_history, 
 from career import suggestions
 from career.term_pipeline import build_checked_resume, dedupe_skills, keyword_check_with_plan, suggest_skill_keywords, tidy_candidates
 from career.skill_scan import SkillScanError, start_skill_scan
+from career.draft_retention import DRAFT_GONE_MESSAGE, live_draft
+from career.draft_state import INTERVIEW_CHANGED_CODE, INTERVIEW_CHANGED_MESSAGE, interview_state_token, token_matches
 from db import get_db_session, release_db_connection
 from extractor import extract_text_async
 from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
@@ -613,8 +615,11 @@ async def get_resume_draft(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
-    return _draft_to_dict(draft) if draft is not None else None
+    draft = live_draft(db, profile.id)  # an expired draft is deleted here and never returned
+    if draft is None:
+        return None
+    # The page keeps this token and sends it with its next round (see /resume-discover).
+    return {**_draft_to_dict(draft), "state_token": interview_state_token(profile.id, draft)}
 
 
 @router.delete("/resume-draft")
@@ -662,7 +667,7 @@ async def resume_start(
         raise internal_error(e)
 
     profile = get_career_profile_or_404(db, current_user)
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
+    draft = live_draft(db, profile.id)
     if draft is None:
         draft = ResumeIngestionDraft(career_profile_id=profile.id)
         db.add(draft)
@@ -677,7 +682,7 @@ async def resume_start(
     draft.round_number = 1
     db.commit()
 
-    return result
+    return {**result, "state_token": interview_state_token(profile.id, draft)}
 
 
 class ResumeDiscoverRequest(BaseModel):
@@ -686,6 +691,13 @@ class ResumeDiscoverRequest(BaseModel):
     history: BoundedList = []
     force_finish: bool = False
     round_number: int = Field(1, ge=1, le=50)  # Q2: stays inside the database integer; real interviews use a few rounds
+    # The token from the page's last read, start or successful round. Missing or stale means the page is out of date.
+    state_token: str | None = Field(default=None, max_length=128)
+
+
+def _interview_changed_response() -> JSONResponse:
+    # Plain English for the member, plus a code the page checks. Nothing from the request is echoed back.
+    return JSONResponse(status_code=409, content={"detail": INTERVIEW_CHANGED_MESSAGE, "code": INTERVIEW_CHANGED_CODE})
 
 
 @router.post("/resume-discover", dependencies=AI_ROUTE_GUARDS)
@@ -694,6 +706,15 @@ async def resume_discover(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
+    # Check the draft and its state token BEFORE the AI call: an expired, discarded or replaced interview must not send
+    # its submitted answers to the AI.
+    profile = get_career_profile_or_404(db, current_user)
+    draft = live_draft(db, profile.id)
+    if draft is None:
+        raise HTTPException(status_code=409, detail=DRAFT_GONE_MESSAGE)
+    if not token_matches(profile.id, draft, req.state_token):
+        return _interview_changed_response()
+
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
         result = await run_in_threadpool(
@@ -704,20 +725,29 @@ async def resume_discover(
     except Exception as e:
         raise internal_error(e)
 
-    profile = get_career_profile_or_404(db, current_user)
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
-    if draft is not None:
-        draft.history = req.history
-        draft.categories = req.categories
-        if result.get("stage") == "confirm":
-            draft.discovered_facts = result.get("discovered_facts") or []
-            draft.pending_questions = []
-        else:
-            draft.pending_questions = result.get("questions") or []
-            draft.round_number = req.round_number + 1
-        db.commit()
+    # Write phase: lock the draft row and re-check it under the lock. The AI call took seconds, and another tab or device
+    # may have replaced the interview meanwhile. Nothing is written unless the token still matches the saved state.
+    draft = live_draft(db, profile.id, for_update=True)
+    if draft is None:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=DRAFT_GONE_MESSAGE)
+    if not token_matches(profile.id, draft, req.state_token):
+        db.rollback()  # releases the row lock; the stale round is discarded without a write
+        return _interview_changed_response()
+    # The member's raw answers are NOT kept in the saved draft once the AI has analysed them (2026-11-22 direction).
+    # Only structured results are stored: the questions still to ask and the suggested facts for review.
+    # The answers live in the member's own browser page for the duration of the interview and are cleared on save.
+    draft.history = []
+    draft.categories = req.categories
+    if result.get("stage") == "confirm":
+        draft.discovered_facts = result.get("discovered_facts") or []
+        draft.pending_questions = []
+    else:
+        draft.pending_questions = result.get("questions") or []
+        draft.round_number = req.round_number + 1
+    db.commit()
 
-    return result
+    return {**result, "state_token": interview_state_token(profile.id, draft)}
 
 
 class ConfirmedFactAssignment(BaseModel):
@@ -730,6 +760,8 @@ class ResumeSaveRequest(BaseModel):
     education: BoundedDictList = []
     certifications: BoundedDictList = []
     confirmed_facts: list[ConfirmedFactAssignment] = Field(default_factory=list, max_length=500)
+    # The token from the page's last read, start or successful round (see /resume-discover). Missing or stale means the page is out of date.
+    state_token: str | None = Field(default=None, max_length=128)
 
 
 @router.post("/resume-save")
@@ -739,6 +771,17 @@ async def save_resume_roles(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
+    # Saving interview results needs a live interview draft. An expired or discarded draft saves nothing to the profile.
+    # The draft row is locked, and the state token is checked under that lock (PR #74, S4 and S7b). A stale, missing,
+    # malformed or cross-account token writes nothing and deletes nothing, so a page left open in another tab cannot
+    # save over, or delete, a newer interview. The profile writes and the draft deletion commit together, at the end.
+    draft = live_draft(db, profile.id, for_update=True)
+    if draft is None:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=DRAFT_GONE_MESSAGE)
+    if not token_matches(profile.id, draft, req.state_token):
+        db.rollback()  # releases the row lock; nothing is written
+        return _interview_changed_response()
 
     roles = [dict(r) for r in req.roles]
     for fact in req.confirmed_facts:
@@ -853,7 +896,14 @@ async def save_resume_roles(
         db.add(certification)
         created_certifications.append(certification)
 
-    db.commit()
+    # One commit: the profile writes and the draft deletion succeed or fail together. A failure rolls both back, so the
+    # member keeps the draft and can try again, and nothing is saved twice.
+    db.delete(draft)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     all_rows = (
         created_experiences + updated_experiences
         + created_education + updated_education
@@ -861,11 +911,6 @@ async def save_resume_roles(
     )
     for row in all_rows:
         db.refresh(row)
-
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
-    if draft is not None:
-        db.delete(draft)
-        db.commit()
 
     return {
         "experiences": [_experience_to_dict(e) for e in created_experiences + updated_experiences],
@@ -1228,7 +1273,12 @@ async def job_build_resume(
     )
     db.add(version)
 
-    # (The gap-interview Q&A was already saved onto the scan before the AI call, above.)
+    # The gap-interview Q&A was saved onto the scan before the AI call (so a failed build can be retried). Now that the
+    # tailored resume is built, the raw answers are no longer needed: remove only that key, in the same commit as the resume.
+    # Everything else in the scan's result_data (the term plan, the match details) is kept.
+    if scan is not None and "qa_history" in (scan.result_data or {}):
+        scan.result_data = {k: v for k, v in scan.result_data.items() if k != "qa_history"}
+        db.add(scan)
     db.commit()
     db.refresh(version)
 
