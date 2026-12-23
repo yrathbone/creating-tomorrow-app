@@ -119,3 +119,26 @@ Use the three job postings in `fixtures/job-postings/` and the synthetic skill s
 - horizontal scrolling, clipped text, or an overlapping control at any width.
 
 Record each stop in your evidence with the exact step and width. Do not continue past a stop condition.
+
+## Synthetic job journey (#522, review only)
+
+`journey_harness.py` runs the existing harness unchanged, plus one fictional member (C, fictional military transferable skills) and
+fixed mock answers written for the three fictional postings in `fixtures/job-postings/`. `job-journey-check.cjs` then drives the real
+UI through: a comparison, the typed interview, the facts review (an edit then Remove on the same answer, counting recomputation
+requests), a tailored résumé, the `.docx` download (checked for the member's own evidence and for invented employers, titles or
+tools), the tracker, a reload, a stale-response check, the AI rate limit (11 requests in a minute, expecting a plain 429), and account
+isolation for members A and B. A keyboard-only pass covers the second posting.
+
+Run it from the repository root, with the harness started on loopback and the approved SDK copy, then the check:
+
+```
+CT_LOCAL_HARNESS=1 python scripts/local-acceptance/journey_harness.py --port 8765 --workdir <scratch folder> --sdk-path <approved copy>
+CT_WIDTH=390 CT_OUT=<scratch folder> node scripts/local-acceptance/job-journey-check.cjs
+```
+
+Restart the harness before each run: its database and its AI rate limiter live in memory. The check waits out the one-minute window
+between postings, because the application limits each account to 10 AI requests a minute.
+
+What it does not cover: real AI output (every answer is a fixed mock, so it tests the application's handling of answers, not a
+model's judgement); Amazon Cognito (sign-in is synthetic); a real database beyond the disposable SQLite file; screen readers; tablet
+or desktop widths unless `CT_WIDTH` is set; and the founder's own browser and SDK copy.
