@@ -81,3 +81,5 @@ body.auth-v5 .invite-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; ali
 /* both actions: one height, one border width (the primary button gets a border in its own colour so the two match), and a keyboard focus ring that is never removed */
 body.auth-v5 .invite-actions a { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; margin-top: 0; border: 2px solid var(--blue); }
 body.auth-v5 .invite-actions a:focus-visible { outline: 3px solid #003395; outline-offset: 3px; }
+/* Deletion outcome (issue 513): the text carries the contact email, which has no break points. Without this, at 320 px the text spilled out of its box and the page scrolled sideways. */
+body.auth-v5 #deleted-message { overflow-wrap: anywhere; }

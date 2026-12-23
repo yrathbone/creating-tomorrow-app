@@ -22,6 +22,8 @@ const jobState = {
   opportunityId: null,
 };
 let currentJobQuestions = [];
+let jobFitBaseline = null; // the fit from the comparison itself, before any answers
+let jobFitSeq = 0; // bumped by every edit, removal, or job switch; replies to older requests are ignored
 const JOB_MAX_ROUNDS = 4;
 
 const jobTargetEmpty = document.getElementById("job-target-empty");
@@ -144,6 +146,7 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
 
     renderJobMatch(data.match_report);
     jobState.jobFit = data.job_fit || null;
+    jobFitBaseline = jobState.jobFit;
     jobState.jobTitle = data.job_title || "";
     renderJobFit(jobState.jobFit);
 
@@ -185,28 +188,58 @@ function renderJobFit(fit) {
   }
 }
 
-// After the gap interview, gaps the candidate confirmed count as met.
+// Job Fit is computed from the posting and the answers the member has reviewed (the server does the arithmetic; no AI call).
+// Editing or removing an answer makes the grade on screen stale, so it is hidden at once; one recomputation then runs against
+// the same comparison (same posting and version). A reply applies only while its request is still the latest, and the comparison
+// and the account are unchanged. The note reports up, down, or unchanged against the comparison's own fit. It never claims a
+// better score by itself.
+function invalidateJobFit() {
+  jobFitSeq += 1; // any reply still in flight was computed from the old wording and is ignored
+  jobState.jobFit = null;
+  renderJobFit(null);
+  document.getElementById("job-fit-after").hidden = true;
+}
+
+function showJobFitUnavailable() {
+  jobState.jobFit = null;
+  renderJobFit(null);
+  const note = document.getElementById("job-fit-after");
+  note.textContent = "Job Fit could not be updated for these answers. Your resume is unchanged.";
+  note.hidden = false;
+}
+
 async function refreshJobFit() {
   const note = document.getElementById("job-fit-after");
   note.hidden = true;
-  if (!jobState.jobFit || !jobState.matchReport || !jobState.discoveredFacts.length) return;
+  if (!jobState.matchReport || !jobFitBaseline) return;
+  const seq = ++jobFitSeq;
+  const report = jobState.matchReport;
+  const baseline = jobFitBaseline;
+  const account = currentPageAccount();
+  const facts = jobState.discoveredFacts.map((f) => ({ ...f })); // the answers this request is about
+  const stillCurrent = () => seq === jobFitSeq && report === jobState.matchReport && account === currentPageAccount();
   try {
     const res = await authedFetch("/api/career/job-fit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ match_report: jobState.matchReport, confirmed_facts: jobState.discoveredFacts }),
+      body: JSON.stringify({ match_report: report, confirmed_facts: facts }),
     });
-    if (!res.ok) return;
+    if (!stillCurrent()) return;
+    if (!res.ok) return showJobFitUnavailable();
     const data = await res.json();
-    if (!data.job_fit) return;
-    const before = jobState.jobFit;
+    if (!stillCurrent()) return;
+    if (!data.job_fit) return showJobFitUnavailable();
     jobState.jobFit = data.job_fit;
     renderJobFit(data.job_fit);
-    note.textContent = "Job Fit after your answers: " + data.job_fit.letter + " (" + data.job_fit.band + ")" +
-      (data.job_fit.letter !== before.letter ? ", up from " + before.letter + "." : ".");
+    if (facts.length === 0) return; // no answers left: this is the comparison's own fit, so there is no change to report
+    const now = data.job_fit.letter;
+    const was = baseline.letter;
+    const change = now === was ? "" : (now < was ? ", up from " : ", down from ") + was;
+    note.textContent = "Job Fit after your answers: " + now + " (" + data.job_fit.band + ")" + change + ".";
     note.hidden = false;
   } catch (err) {
     // The fit is informational; never block building the resume on it.
+    if (stillCurrent()) showJobFitUnavailable();
   }
 }
 
@@ -221,6 +254,8 @@ function renderJobMatch(matchReport) {
     li.textContent = s;
     strengthsList.appendChild(li);
   });
+
+  if (typeof cpRenderJobComparison === "function") cpRenderJobComparison(jobState.jobDescription); // My Career Preferences: separate from skills evidence
 
   const gapsList = document.getElementById("job-gaps-list");
   gapsList.textContent = "";
@@ -392,9 +427,12 @@ function factNeedsDetail(text) {
   const words = (text || "").trim().split(/\s+/).filter(Boolean).length;
   return words < 9 || STOCK_FACT.test(text || "");
 }
+// Each render starts a new generation; listeners on an earlier render's elements do nothing (see commitEdit below).
+let factsReviewGen = 0;
 function renderFactsReview() {
   const block = document.getElementById("job-facts-review");
   const list = document.getElementById("job-facts-list");
+  const gen = ++factsReviewGen;
   list.textContent = "";
   block.hidden = jobState.discoveredFacts.length === 0;
   jobState.discoveredFacts.forEach((fact) => {
@@ -416,18 +454,38 @@ function renderFactsReview() {
     nudge.hidden = !factNeedsDetail(box.value);
     li.appendChild(nudge);
 
-    box.addEventListener("input", () => {
-      fact.bullet_text = box.value;
-      nudge.hidden = !factNeedsDetail(box.value);
-    });
-
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "entry-remove-btn";
     remove.textContent = "Remove";
+
+    // One recomputation per committed edit. An edit is committed when focus leaves the answer for anything other than this
+    // answer's Remove button, which recomputes once by itself. A mouse press on Remove does not move focus (mousedown is
+    // cancelled), so the edit is not committed on the way to the button. Chromium also fires focusout when the list is
+    // rebuilt; the generation check makes that event do nothing.
+    let committed = box.value;
+    const commitEdit = () => {
+      if (gen !== factsReviewGen || box.value === committed) return;
+      committed = box.value;
+      refreshJobFit();
+    };
+    box.addEventListener("input", () => {
+      fact.bullet_text = box.value;
+      nudge.hidden = !factNeedsDetail(box.value);
+      invalidateJobFit();
+    });
+    box.addEventListener("focusout", (e) => {
+      if (e.relatedTarget !== remove) commitEdit();
+    });
+    remove.addEventListener("mousedown", (e) => e.preventDefault());
+    remove.addEventListener("focusout", (e) => {
+      if (e.relatedTarget !== box) commitEdit(); // focus left Remove without removing the answer
+    });
     remove.addEventListener("click", () => {
       jobState.discoveredFacts = jobState.discoveredFacts.filter((f) => f !== fact);
+      invalidateJobFit();
       renderFactsReview();
+      refreshJobFit();
     });
     li.appendChild(remove);
     list.appendChild(li);
@@ -751,7 +809,7 @@ function renderKeywordCards(alreadyCovered) {
     (typeof allExperiences !== "undefined" ? allExperiences : []).forEach((e) => {
       const opt = document.createElement("option");
       opt.value = String(e.id);
-      opt.textContent = e.title + " — " + e.organization;
+      opt.textContent = roleLabel(e);
       roleSelect.appendChild(opt);
     });
     roleLabel.appendChild(roleSelect);
@@ -935,7 +993,40 @@ function suggestionsEls() {
   };
 }
 
+// Suggestion scope (#280 audit, #509). A suggestion card, its Add button and the Undo button belong to ONE resume version and ONE account:
+// the scope they were loaded for. A switch of resume, a rebuild, a reset or a change of account retires that scope. A retired scope shows no
+// late answer and sends no change, so an old card or a slow response can never touch the resume now on screen.
+let suggestionGeneration = 0;
+let undoScope = null;
+
+function currentPageAccount() {
+  return typeof currentPageOwnerSub === "function" ? currentPageOwnerSub() : null;
+}
+
+function currentSuggestionScope() {
+  return { gen: suggestionGeneration, resumeId: jobState.resumeVersionId, owner: currentPageAccount() };
+}
+
+// The page is still on the same resume and account the scope was made for. A change saved to that resume can be shown then, even if the
+// suggestions were reloaded in the meantime (two Adds in flight, for example). A switch of resume or account means nothing here is shown.
+function isSameResumeAndAccount(scope) {
+  return !!scope && !!scope.owner && !!scope.resumeId && scope.resumeId === jobState.resumeVersionId && scope.owner === currentPageAccount();
+}
+
+// A card, or a load, from an earlier generation is retired: a reload of the same resume replaced it.
+function isLiveSuggestionScope(scope) {
+  return isSameResumeAndAccount(scope) && scope.gen === suggestionGeneration;
+}
+
+// A card for a resume or an account that is no longer on screen is taken off the page. Nothing is sent.
+function retireSuggestionCard(card) {
+  card.remove();
+  suggestionsEls().status.textContent = "That suggestion was for a resume you are no longer viewing, so nothing was changed.";
+}
+
 function clearSuggestions() {
+  suggestionGeneration += 1; // retires every scope handed out so far
+  undoScope = null;
   const els = suggestionsEls();
   els.block.hidden = true;
   els.list.textContent = "";
@@ -943,31 +1034,52 @@ function clearSuggestions() {
   els.undo.hidden = true;
 }
 
+// Suggestion changes (Add, Undo) are sent ONE AT A TIME, in the order the person made them (#510, from the #509 audit). A change waits until the one
+// before it has been answered, so the server's answers reach the page in the order the changes were saved: an older answer can never replace a newer
+// one, and no committed edit is dropped. A change made while the page is idle is sent at once. A queued change checks its resume and account again
+// when its turn comes, so nothing is sent for a resume or an account the page has left.
+let suggestionChangeTail = null;
+function queueSuggestionChange(task) {
+  const run = suggestionChangeTail ? suggestionChangeTail.then(task) : task();
+  const settled = run.then(() => undefined, () => undefined);
+  suggestionChangeTail = settled;
+  settled.then(() => { if (suggestionChangeTail === settled) suggestionChangeTail = null; });
+  return run;
+}
+
+// Whether a card is still on the page (a reload of the suggestions removes the cards it replaced).
+function suggestionCardIsShown(card) {
+  return Array.from(suggestionsEls().list.children).includes(card);
+}
+
 async function loadSuggestions(message) {
   clearSuggestions();
-  const id = jobState.resumeVersionId;
-  if (!id) return;
+  const scope = currentSuggestionScope();
+  if (!scope.resumeId) return;
   let data;
   try {
-    const res = await authedFetch("/api/career/resume-versions/" + id + "/suggestions");
+    const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions");
     if (!res.ok) return; // suggestions are optional: a failure leaves the resume exactly as built
     data = await res.json();
   } catch (err) {
     return;
   }
-  renderSuggestions(data.suggestions || [], data.applied || [], message);
+  // A late answer for a resume, or an account, the page has left is dropped: it is never shown under the resume now on screen.
+  if (!isLiveSuggestionScope(scope)) return;
+  renderSuggestions(scope, data.suggestions || [], data.applied || [], message);
 }
 
-function renderSuggestions(items, applied, message) {
+function renderSuggestions(scope, items, applied, message) {
   const els = suggestionsEls();
   els.list.textContent = "";
+  undoScope = applied.length ? scope : null;
   els.undo.hidden = applied.length === 0;
   els.block.hidden = items.length === 0 && applied.length === 0;
   els.status.textContent = message || (applied.length ? applied.length + (applied.length === 1 ? " bullet was" : " bullets were") + " added from your suggestions." : "");
-  items.forEach((s) => els.list.appendChild(suggestionCard(s)));
+  items.forEach((s) => els.list.appendChild(suggestionCard(s, scope)));
 }
 
-function suggestionCard(s) {
+function suggestionCard(s, scope) {
   const card = document.createElement("div");
   card.className = "question-card suggestion-card";
 
@@ -1052,26 +1164,52 @@ function suggestionCard(s) {
   });
   add.addEventListener("click", async () => {
     error.hidden = true;
+    // A card for a resume or an account that is no longer on screen changes nothing: nothing is sent.
+    if (!isLiveSuggestionScope(scope)) {
+      retireSuggestionCard(card);
+      return;
+    }
+    // The wording is the one on the card when Add is pressed (#512). The change can wait behind an earlier one, so the box is read-only
+    // until the change is answered: what the card shows is what gets saved.
+    const wording = text.value.trim();
     add.disabled = true;
+    text.readOnly = true;
     try {
-      const res = await authedFetch("/api/career/resume-versions/" + jobState.resumeVersionId + "/suggestions/apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ choices: [{ term: s.term, experience_index: s.experience_index, text: text.value.trim() }] }),
+      await queueSuggestionChange(async () => {
+        // The change waits for the changes before it. If the page has moved to another resume or account by then, nothing is sent.
+        if (!isSameResumeAndAccount(scope)) {
+          retireSuggestionCard(card);
+          return;
+        }
+        const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ choices: [{ term: s.term, experience_index: s.experience_index, text: wording }] }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(formatErrorDetail(err.detail, "Couldn’t add that wording (" + res.status + ")."));
+        }
+        const data = await res.json();
+        // The wording was saved to the resume this card was for. If the page has moved to another resume or account, nothing is shown here.
+        if (!isSameResumeAndAccount(scope)) return;
+        jobState.tailoredResumeData = data.resume_data;
+        renderTermReport(data.resume_data.term_report || []);
+        await loadSuggestions("Added “" + s.term + "” wording under " + s.role + ". Your saved roles and skills were not changed.");
+        announceJob("Added to this resume.");
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(formatErrorDetail(err.detail, "Couldn’t add that wording (" + res.status + ")."));
-      }
-      const data = await res.json();
-      jobState.tailoredResumeData = data.resume_data;
-      renderTermReport(data.resume_data.term_report || []);
-      await loadSuggestions("Added “" + s.term + "” wording under " + s.role + ". Your saved roles and skills were not changed.");
-      announceJob("Added to this resume.");
     } catch (err) {
-      error.textContent = err.message || "Couldn’t add that wording.";
+      if (!isSameResumeAndAccount(scope)) return;
+      const message = err.message || "Couldn’t add that wording.";
+      // The list was reloaded while this change waited, so the card is gone: the message goes to the status line instead.
+      if (!suggestionCardIsShown(card)) {
+        suggestionsEls().status.textContent = message;
+        return;
+      }
+      error.textContent = message;
       error.hidden = false;
       add.disabled = false;
+      text.readOnly = false;
       focusJob(add);
     }
   });
@@ -1080,16 +1218,32 @@ function suggestionCard(s) {
 
 document.getElementById("job-suggestions-undo-btn").addEventListener("click", async () => {
   const btn = document.getElementById("job-suggestions-undo-btn");
+  const scope = undoScope;
+  // Undo acts only on the resume whose suggestions are on screen. If that has changed, nothing is undone.
+  if (!isLiveSuggestionScope(scope)) {
+    suggestionsEls().status.textContent = "Your resume changed, so nothing was undone. Nothing was changed.";
+    return;
+  }
   btn.disabled = true;
   try {
-    const res = await authedFetch("/api/career/resume-versions/" + jobState.resumeVersionId + "/suggestions/undo", { method: "POST" });
-    if (!res.ok) throw new Error("Couldn’t undo that (" + res.status + ").");
-    const data = await res.json();
-    jobState.tailoredResumeData = data.resume_data;
-    renderTermReport(data.resume_data.term_report || []);
-    await loadSuggestions("Undone: your resume is back as it was built.");
-    announceJob("Undone.");
+    // Waits for any change still being saved, so the undo is answered after it (#510).
+    await queueSuggestionChange(async () => {
+      if (!isSameResumeAndAccount(scope)) {
+        suggestionsEls().status.textContent = "Your resume changed, so nothing was undone. Nothing was changed.";
+        return;
+      }
+      const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions/undo", { method: "POST" });
+      if (!res.ok) throw new Error("Couldn’t undo that (" + res.status + ").");
+      const data = await res.json();
+      // Undone on the resume it was for. If the page has moved to another resume or account, nothing is shown here.
+      if (!isSameResumeAndAccount(scope)) return;
+      jobState.tailoredResumeData = data.resume_data;
+      renderTermReport(data.resume_data.term_report || []);
+      await loadSuggestions("Undone: your resume is back as it was built.");
+      announceJob("Undone.");
+    });
   } catch (err) {
+    if (!isSameResumeAndAccount(scope)) return;
     suggestionsEls().status.textContent = err.message || "Couldn’t undo that.";
   } finally {
     btn.disabled = false;
@@ -1320,6 +1474,8 @@ function resetJobTarget() {
   jobState.tailoredResumeData = null;
   jobState.scanHistoryId = null;
   jobState.jobFit = null;
+  jobFitBaseline = null;
+  jobFitSeq += 1;
   jobState.jobTitle = "";
   jobState.resumeVersionId = null;
   clearOpportunityContext();
@@ -1495,6 +1651,8 @@ function openJobTarget(latest) {
 
   renderJobMatch(jobState.matchReport);
   jobState.jobFit = data.job_fit || null;
+  jobFitBaseline = jobState.jobFit;
+  jobFitSeq += 1;
   jobState.jobTitle = latest.job_title || data.job_title || "";
   renderJobFit(jobState.jobFit);
   hideAllJobStates();
