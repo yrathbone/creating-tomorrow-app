@@ -86,12 +86,69 @@ function hasStoredSessionKeys() {
 // Remove every SDK key for this app client from this tab's storage (the current
 // user's, any other user's leftovers, device keys). Other keys are left alone.
 function clearCognitoSessionKeys() {
+  moveSessionEpoch(); // (#516) a session call that started before this clear must not write its tokens back
   const mine = [];
   for (let i = 0; i < cognitoSessionStorage.length; i++) {
     const key = cognitoSessionStorage.key(i);
     if (key && key.indexOf(COGNITO_KEY_PREFIX) === 0) mine.push(key);
   }
   mine.forEach((key) => cognitoSessionStorage.removeItem(key));
+}
+
+// (#516) Session epoch. Each deliberate change of this tab's sign-in (a sign-in, a sign-out, a deletion, a clear of the SDK keys) moves it on. An
+// SDK session call that started in an earlier epoch is stale when Cognito answers: nothing it returns is written to this tab or handed back.
+let sessionEpoch = 0;
+function moveSessionEpoch() {
+  sessionEpoch += 1;
+}
+// The account whose session this tab last verified for a request (#516). A forced refresh is only ever for that account.
+let verifiedUsername = null;
+
+// login.js sets this. It is false once the page is locked, so no session call starts from a locked page and none lands after the lock.
+let sessionStillCurrent = () => true;
+function setSessionCurrencyCheck(check) {
+  sessionStillCurrent = check;
+}
+
+function staleSessionError() {
+  return Object.assign(new Error("The sign-in changed while this request was running."), { code: "ACCOUNT_CHANGED" });
+}
+
+// (#516) The SDK writes tokens and the LastAuthUser pointer, and on a NotAuthorizedException it removes them, when Cognito answers. A session call
+// therefore runs against a staged copy of this tab's storage: reads fall through to the tab, writes and removals stay in memory until
+// commitStagedIfCurrent() applies them.
+function createStagedStorage(base) {
+  const ops = new Map(); // key -> value, or null for a removal
+  const stagedKeys = () => {
+    const names = [];
+    for (let i = 0; i < base.length; i += 1) {
+      const key = base.key(i);
+      if (key) names.push(key);
+    }
+    ops.forEach((value, key) => { if (names.indexOf(key) < 0) names.push(key); });
+    return names.filter((key) => !(ops.has(key) && ops.get(key) === null));
+  };
+  return {
+    get length() { return stagedKeys().length; },
+    key(i) { return stagedKeys()[i] || null; },
+    getItem(key) { return ops.has(key) ? ops.get(key) : base.getItem(key); },
+    setItem(key, value) { ops.set(key, String(value)); },
+    removeItem(key) { ops.set(key, null); },
+    clear() { stagedKeys().forEach((key) => ops.set(key, null)); },
+    commit() {
+      ops.forEach((value, key) => { if (value === null) base.removeItem(key); else base.setItem(key, value); });
+      ops.clear();
+    },
+  };
+}
+
+// Applies a staged session call to this tab only if it is still current: same epoch, the page still open, and the sign-in pointer still names this
+// account (or names nothing). A stale call writes nothing (#516).
+function commitStagedIfCurrent(staged, epoch, username) {
+  const pointer = cognitoSessionStorage.getItem(COGNITO_LAST_USER_KEY);
+  if (sessionEpoch !== epoch || !sessionStillCurrent() || (pointer && pointer !== username)) return false;
+  staged.commit();
+  return true;
 }
 
 // Restores the saved session through the SDK. Resolves with a valid
@@ -101,10 +158,18 @@ let sessionInFlight = null;
 function getValidSession() {
   if (sessionInFlight) return sessionInFlight;
   sessionInFlight = new Promise((resolve, reject) => {
-    const cognitoUser = userPool.getCurrentUser();
-    if (!cognitoUser) return reject(new Error("No saved session."));
+    const current = userPool.getCurrentUser();
+    if (!current) return reject(new Error("No saved session."));
+    if (!sessionStillCurrent()) return reject(staleSessionError());
+    const username = current.getUsername();
+    const epoch = sessionEpoch;
+    const staged = createStagedStorage(cognitoSessionStorage);
+    const cognitoUser = new AmazonCognitoIdentity.CognitoUser({ Username: username, Pool: userPool, Storage: staged });
     cognitoUser.getSession((err, session) => {
+      const applied = commitStagedIfCurrent(staged, epoch, username);
+      if (!applied) return reject(staleSessionError());
       if (err || !session || !session.isValid()) return reject(err || new Error("Session is not valid."));
+      verifiedUsername = username;
       resolve(session);
     });
   });
@@ -115,14 +180,27 @@ function getValidSession() {
 
 // Asks the SDK for a brand-new access token with the stored refresh token. Used
 // once when the backend rejects a token the browser still believed was valid.
-function forceRefreshSession() {
+// (#516) ownerSub is the account this page belongs to. The refresh is started only while the page is open, its tokens are written to the tab only
+// if the call is still current and the answer is for that same account, and a late or foreign answer is dropped.
+function forceRefreshSession(ownerSub) {
   return new Promise((resolve, reject) => {
-    const cognitoUser = userPool.getCurrentUser();
-    if (!cognitoUser) return reject(new Error("No saved session."));
+    const current = userPool.getCurrentUser();
+    if (!current) return reject(new Error("No saved session."));
+    // Only the account this page verified may be refreshed. If another account now holds the tab's sign-in, nothing is sent for it.
+    if (!sessionStillCurrent() || current.getUsername() !== verifiedUsername) return reject(staleSessionError());
+    const username = current.getUsername();
+    const epoch = sessionEpoch;
+    const staged = createStagedStorage(cognitoSessionStorage);
+    const cognitoUser = new AmazonCognitoIdentity.CognitoUser({ Username: username, Pool: userPool, Storage: staged });
     cognitoUser.getSession((err, session) => {
       if (err || !session) return reject(err || new Error("No saved session."));
       cognitoUser.refreshSession(session.getRefreshToken(), (refreshErr, fresh) => {
-        if (refreshErr || !fresh) return reject(refreshErr || new Error("Refresh failed."));
+        if (refreshErr || !fresh) {
+          commitStagedIfCurrent(staged, epoch, username); // a current NotAuthorized clears this account's keys, as the SDK intends
+          return reject(refreshErr || new Error("Refresh failed."));
+        }
+        if (!ownerSub || tokenSubject(fresh.getAccessToken().getJwtToken()) !== ownerSub) return reject(staleSessionError());
+        if (!commitStagedIfCurrent(staged, epoch, username)) return reject(staleSessionError());
         resolve(fresh);
       });
     });
@@ -133,6 +211,7 @@ function forceRefreshSession() {
 // revoke this device's refresh token (if that fails, e.g. offline, we carry on);
 // then every remaining SDK key for this app client is removed too.
 function signOutCurrentUser() {
+  moveSessionEpoch(); // (#516) a session call still running when the person signs out stays stale
   const cognitoUser = userPool.getCurrentUser();
   const revoked = new Promise((resolve) => {
     if (!cognitoUser) return resolve();
@@ -163,6 +242,7 @@ const COGNITO_LAST_USER_KEY = COGNITO_KEY_PREFIX + "LastAuthUser";
 // Removes ONE account's keys from this tab: its own tokens and device keys, and the LastAuthUser pointer only while it names that account.
 // Every other sign-in in the tab is left exactly as it was (#512).
 function clearCognitoSessionKeysFor(username) {
+  moveSessionEpoch(); // (#516)
   if (!username) return;
   COGNITO_ACCOUNT_KEY_SUFFIXES.forEach((suffix) => cognitoSessionStorage.removeItem(COGNITO_KEY_PREFIX + username + "." + suffix));
   if (cognitoSessionStorage.getItem(COGNITO_LAST_USER_KEY) === username) cognitoSessionStorage.removeItem(COGNITO_LAST_USER_KEY);
@@ -197,6 +277,7 @@ function keepOtherSignInPointer(deletedUsername) {
 // the call fails with code ACCOUNT_CHANGED, and nothing in storage is cleared. Otherwise only this account's own keys are removed, when Cognito answers
 // (or when the session has already gone), and any other sign-in in the tab keeps its keys and its pointer (#512).
 function deleteCurrentCognitoUser(ownerSub) {
+  moveSessionEpoch(); // (#516)
   return new Promise((resolve, reject) => {
     const cognitoUser = userPool.getCurrentUser();
     if (!cognitoUser) return reject(new Error("No saved session."));
@@ -256,6 +337,7 @@ function resendConfirmationCode(email) {
 }
 
 function signIn(email, password) {
+  moveSessionEpoch(); // (#516) a session call from the previous sign-in is stale from here on
   const authDetails = new AmazonCognitoIdentity.AuthenticationDetails({
     Username: email,
     Password: password,

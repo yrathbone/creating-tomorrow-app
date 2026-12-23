@@ -98,6 +98,8 @@ function isReplayableRead(options) {
 function pageIsLocked() {
   return accountLocked || sessionEnding;
 }
+// (#516) The session layer in auth.js refuses to start or land an SDK session call once the page is locked.
+setSessionCurrencyCheck(() => !pageIsLocked());
 
 // The account this page belongs to, or null before its first verified session or once the page is locked. The job and suggestion scripts ask this.
 function currentPageOwnerSub() {
@@ -170,6 +172,8 @@ async function authedFetch(path, options = {}) {
     token = (await getValidSession()).getAccessToken().getJwtToken();
   } catch (err) {
     if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+    // (#516) A session call that went stale (the sign-in changed or ended while it ran) closes the page; nothing from it is sent.
+    if (err && err.code === "ACCOUNT_CHANGED") { failClosedOnAccountChange(); throw new Error(ACCOUNT_CHANGED_MESSAGE); }
     if (!isTransientAuthError(err)) endSessionAndShowLogin();
     throw new Error(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
   }
@@ -188,11 +192,15 @@ async function authedFetch(path, options = {}) {
     // The browser thought the token was valid but the server did not: ask the SDK for one fresh token, for the SAME account only. A read is then
     // sent once more. A save or delete is never sent again automatically (#513): the server refused it before its handler ran, so nothing
     // changed, and the person sends it again on purpose. If the refresh fails too, the session is over.
+    // (#516) Nothing is refreshed from a page that is already locked. The refresh is bound to this page's account: a late answer for another
+    // account, or one that lands after a lock or a sign-in change, is dropped rather than used or stored.
+    if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
     let retryToken = null;
     try {
-      retryToken = (await forceRefreshSession()).getAccessToken().getJwtToken();
+      retryToken = (await forceRefreshSession(subject)).getAccessToken().getJwtToken();
     } catch (err) {
       if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+      if (err && err.code === "ACCOUNT_CHANGED") { failClosedOnAccountChange(); throw new Error(ACCOUNT_CHANGED_MESSAGE); }
       if (isTransientAuthError(err)) throw new Error("Couldn’t reach the sign-in service. Please try again.");
     }
     if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);

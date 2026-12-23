@@ -80,7 +80,8 @@ function world() {
     deleteUser(cb) { w.deleted.push(w.sdk.user ? w.sdk.user.sub : null); cb(null, "SUCCESS"); }
   }
   class CognitoUserPool {
-    getCurrentUser() { return w.sdk.user ? new CognitoUser(w.sdk.user.sub) : null; }
+    // As the real SDK (#516): the user is the one LastAuthUser names. When a test stores no pointer, the username is the account's sub.
+    getCurrentUser() { return w.sdk.user ? new CognitoUser(w.store[LAST_AUTH_USER_KEY] || w.sdk.user.sub) : null; }
   }
   const elements = new Map();
   const sandbox = {
