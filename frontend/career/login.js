@@ -85,6 +85,9 @@ function endSessionAndShowLogin(message, { keepStoredSignIn = false } = {}) {
 // logout, a session that ends, or a token whose account cannot be read locks the page (fail closed): nothing more is sent, and nothing from the old
 // account is shown. The check reads the `sub` claim of the access token the SDK returned, only to compare accounts. The server still checks the token itself.
 let pageOwnerSub = null;
+// The sign-in name (SDK username) of that same first verified session (#518, #520). Owner-bound cleanup removes only this name's keys, so it never
+// depends on whichever account the tab holds later.
+let pageOwnerUsername = null;
 // One irreversible lock per page (#510). accountLocked is set by an account change, an unreadable identity or a deleted account. sessionEnding (an
 // explicit sign-out, or a session that cannot be restored or refreshed) is the other exit. Once either is set, nothing more is sent, and no response,
 // retry or body is handed back, even if the sign-in service later reports the same account again. Only a reload leaves this state.
@@ -106,6 +109,12 @@ setSessionCurrencyCheck(() => !pageIsLocked());
 // The account this page belongs to, or null before its first verified session or once the page is locked. The job and suggestion scripts ask this.
 function currentPageOwnerSub() {
   return pageIsLocked() ? null : pageOwnerSub;
+}
+
+// The account this page belongs to and the sign-in name its keys are stored under (#518), or null under the same conditions.
+function currentPageOwner() {
+  if (pageIsLocked() || !pageOwnerSub) return null;
+  return { sub: pageOwnerSub, username: pageOwnerUsername };
 }
 
 // Fail closed: this page's account is not the one signed in here now, or a session call for it went stale. The page locks and reloads to the
@@ -174,11 +183,16 @@ function guardResponseBody(res) {
   return res;
 }
 
+// (#520) An error raised before the request leaves the page. Nothing was sent, so nothing changed on the server.
+function notSentError(message) {
+  return Object.assign(new Error(message), { notSent: true });
+}
+
 async function authedFetch(path, options = {}) {
-  if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
   const send = (token) => {
     // Checked again just before anything leaves the page: a lock during a token wait means nothing is sent.
-    if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+    if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
     const headers = Object.assign({}, options.headers, { Authorization: "Bearer " + token });
     const init = Object.assign({}, options, { headers });
     delete init.lockPageOnSuccess; // a page option (#514), not a fetch option
@@ -189,23 +203,25 @@ async function authedFetch(path, options = {}) {
   try {
     token = (await getValidSession()).getAccessToken().getJwtToken();
   } catch (err) {
-    if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+    if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
     // (#516) A session call that went stale (the sign-in changed or ended while it ran) closes the page; nothing from it is sent.
-    if (err && err.code === "ACCOUNT_CHANGED") { failClosedOnAccountChange(); throw new Error(ACCOUNT_CHANGED_MESSAGE); }
+    if (err && err.code === "ACCOUNT_CHANGED") { failClosedOnAccountChange(); throw notSentError(ACCOUNT_CHANGED_MESSAGE); }
     if (!isTransientAuthError(err)) endSessionAndShowLogin();
-    throw new Error(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
+    throw notSentError(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
   }
-  if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
   // Nothing is sent unless the token is for this page's account. A page with no account yet takes the account of this first token.
   const subject = tokenSubject(token);
   if (!subject) {
     failClosedUnreadableAccount();
-    throw new Error(ACCOUNT_CHANGED_MESSAGE);
+    throw notSentError(ACCOUNT_CHANGED_MESSAGE);
   }
   if (pageOwnerSub && subject !== pageOwnerSub) {
     failClosedOnAccountChange();
-    throw new Error(ACCOUNT_CHANGED_MESSAGE);
+    throw notSentError(ACCOUNT_CHANGED_MESSAGE);
   }
+  // the first verified account: its sign-in name is kept (#518, #520)
+  if (!pageOwnerSub) pageOwnerUsername = typeof accountNameForAccessToken === "function" ? accountNameForAccessToken(token) : null;
   pageOwnerSub = subject;
   currentAccessToken = token;
   let res = await send(token);

@@ -62,13 +62,16 @@ function world() {
   });
   class CognitoUser {
     // As the real SDK: the user object carries its username (#512). In this fake the username is the account's sub.
-    constructor(username) { this.username = username; }
+    // The SDK's constructor takes { Username, Pool, Storage } (the page's calls); the pool's current user passes the name alone.
+    constructor(arg) { this.username = arg !== null && typeof arg === "object" ? arg.Username : arg; }
     getUsername() { return this.username; }
     getSession(cb) {
       if (w.sdk.holdSession) return w.sdk.heldSessions.push(cb);
       if (w.sdk.getSessionError) return cb(w.sdk.getSessionError, null);
       if (!w.sdk.user) return cb(new Error("No current user"), null);
-      cb(null, session(w.sdk.user));
+      const s = session(w.sdk.user);
+      w.store["CognitoIdentityServiceProvider." + CLIENT_ID + "." + this.username + ".accessToken"] = s.getAccessToken().getJwtToken();
+      cb(null, s);
     }
     refreshSession(refreshToken, cb) {
       if (w.sdk.holdRefresh) return w.sdk.heldRefreshes.push(cb);
@@ -120,6 +123,7 @@ function world() {
   const exportsLine = "\nthis.__api = { authedFetch," +
     " confirmPageOwner: typeof confirmPageOwner === 'function' ? confirmPageOwner : null," +
     " currentPageOwnerSub: typeof currentPageOwnerSub === 'function' ? currentPageOwnerSub : () => null," +
+    " currentPageOwner: typeof currentPageOwner === 'function' ? currentPageOwner : () => null," +
     " deleteCurrentCognitoUser: typeof deleteCurrentCognitoUser === 'function' ? deleteCurrentCognitoUser : null };";
   vm.runInContext(preload.join("\n") + "\n" + read("login.js") + exportsLine, sandbox);
   w.api = sandbox.__api;
@@ -412,15 +416,40 @@ test("P1 #510: account deletion never removes another account that is now in thi
   w.sdk.user = { sub: A, seq: 1 };
   await w.api.authedFetch("/api/career/me"); // the page is bound to A
   w.sdk.user = { sub: B, seq: 1 }; // this tab now holds B
-  await assert.rejects(w.api.deleteCurrentCognitoUser(A), /different account/);
+  await assert.rejects(w.api.deleteCurrentCognitoUser(A, A), /different account/);
   assert.deepStrictEqual(w.deleted, [], "B's sign-in account was not deleted");
 });
 
 test("P1 #510: account deletion removes the page's own account (control)", async () => {
   const w = world();
   w.sdk.user = { sub: A, seq: 1 };
-  await w.api.deleteCurrentCognitoUser(A);
+  await w.api.deleteCurrentCognitoUser(A, A); // the page's sign-in name is the one the tab holds (no pointer: the sub)
   assert.deepStrictEqual(w.deleted, [A]);
+});
+
+// ---- #518: the page keeps its account and that account's sign-in name, for owner-bound cleanup ----------------------------------
+test("P1 #518: the page records its account and that account's sign-in name at binding, and owns nothing once locked", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  w.store[LAST_AUTH_USER_KEY] = "member@example.invalid"; // the sign-in name the SDK keeps this account under
+  assert.strictEqual(w.api.currentPageOwner(), null, "nothing is bound before the first verified request");
+  await w.api.authedFetch("/api/career/me");
+  const owner = w.api.currentPageOwner(); // an object from the VM, so compare its fields rather than its prototype
+  assert.strictEqual(owner.sub, A);
+  assert.strictEqual(owner.username, "member@example.invalid");
+  w.sdk.user = { sub: B, seq: 1 };
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED); // the page locks on B
+  assert.strictEqual(w.api.currentPageOwner(), null, "a locked page owns nothing");
+});
+
+test("P1 #518: a same-account renewal keeps the sign-in name the page bound to (control)", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  await w.api.authedFetch("/api/career/me");
+  const bound = w.api.currentPageOwner();
+  w.sdk.user = { sub: A, seq: 2 }; // the SDK refreshed the same account's token
+  await w.api.authedFetch("/api/career/me");
+  assert.deepStrictEqual(w.api.currentPageOwner(), bound);
 });
 
 // ---- #510: back and forward, before the account is verified again ----------------------------------------------------------

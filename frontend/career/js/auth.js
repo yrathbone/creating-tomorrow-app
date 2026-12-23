@@ -224,18 +224,54 @@ function forceRefreshSession(ownerSub) {
   });
 }
 
-// Sign Out: the SDK's signOut(callback) clears this user's keys and asks Cognito to
-// revoke this device's refresh token (if that fails, e.g. offline, we carry on);
-// then every remaining SDK key for this app client is removed too.
+// (#520) A sign-out or deletion calls an SDK method that clears the signed-out name's keys when Cognito answers, possibly seconds later. In
+// amazon-cognito-identity-js 6.3.20 that clear is unconditional for the name the call was made for: clearCachedUser() removes its idToken,
+// accessToken, refreshToken, clockDrift and userData keys and the LastAuthUser pointer. A sign-in that starts during the wait, even under the same
+// name, would lose its keys. So the call runs against a staged copy of this tab's storage, as the session calls do (#516). The staged copy is never
+// committed: the page's own owner-bound clear (clearCognitoSessionKeysFor, or clearUnchangedAccountKeys) is the only thing that changes the tab.
+function stagedSdkUser(username) {
+  const staged = createStagedStorage(cognitoSessionStorage);
+  const cognitoUser = new AmazonCognitoIdentity.CognitoUser({ Username: username, Pool: userPool, Storage: staged });
+  return { cognitoUser };
+}
+
+// (#520) A newer sign-in began while this name's SDK call was pending. Its keys and pointer are kept. This name's own keys are removed only when they
+// are still the ones that were there when the call began: a sign-in under this name writes a new access token, so an unchanged token means no
+// newer sign-in for it. Nothing else in the tab is touched.
+function clearUnchangedAccountKeys(username, tokenAtStart) {
+  if (!username || !tokenAtStart) return;
+  if (cognitoSessionStorage.getItem(COGNITO_KEY_PREFIX + username + ".accessToken") !== tokenAtStart) return;
+  COGNITO_ACCOUNT_KEY_SUFFIXES.forEach((suffix) => cognitoSessionStorage.removeItem(COGNITO_KEY_PREFIX + username + "." + suffix));
+}
+
+// The sign-in name whose stored access token is exactly this token, or null when none or more than one matches. login.js records it with the
+// page's account (#520), so owner-bound cleanup never depends on whichever account the tab holds later.
+function accountNameForAccessToken(token) {
+  if (!token) return null;
+  const names = accountNamesInTab().filter((name) => cognitoSessionStorage.getItem(COGNITO_KEY_PREFIX + name + ".accessToken") === token);
+  return names.length === 1 ? names[0] : null;
+}
+
+// Sign Out: the SDK's signOut(callback) asks Cognito to revoke this device's refresh token (if that fails, e.g. offline, we carry on), then clears
+// the signed-out name's keys. Only that name's keys are cleared (#512). If no sign-in, sign-out, clear or deletion began during the wait, the full
+// owner-bound clear runs (#520). If a newer sign-in began, only this name's unchanged keys go, and the newer sign-in is left alone.
 function signOutCurrentUser() {
   moveSessionEpoch(); // (#516) a session call still running when the person signs out stays stale
-  const cognitoUser = userPool.getCurrentUser();
+  const current = userPool.getCurrentUser();
+  if (!current) return Promise.resolve();
+  const username = current.getUsername();
+  const generation = sessionEpoch;
+  const tokenAtStart = cognitoSessionStorage.getItem(COGNITO_KEY_PREFIX + username + ".accessToken");
+  const { cognitoUser } = stagedSdkUser(username);
+  const finish = () => {
+    if (sessionEpoch === generation) clearCognitoSessionKeysFor(username); // this name's keys and pointer, even if the SDK call has not answered
+    else clearUnchangedAccountKeys(username, tokenAtStart);
+  };
   const revoked = new Promise((resolve) => {
-    if (!cognitoUser) return resolve();
     const giveUp = setTimeout(resolve, 4000);
     cognitoUser.signOut(() => { clearTimeout(giveUp); resolve(); });
   });
-  return revoked.then(clearCognitoSessionKeys, clearCognitoSessionKeys);
+  return revoked.then(finish, finish);
 }
 
 // The `sub` claim of an access token, or null if it cannot be read. login.js uses it to compare accounts; the server still checks the token.
@@ -253,7 +289,8 @@ function tokenSubject(token) {
 
 // The keys amazon-cognito-identity-js writes for ONE account (its tokens, clock drift and device keys). They are matched by exact name, so an
 // account whose name merely begins with another's is never mistaken for it (#512).
-const COGNITO_ACCOUNT_KEY_SUFFIXES = ["idToken", "accessToken", "refreshToken", "clockDrift", "deviceKey", "randomPasswordKey", "deviceGroupKey"];
+// The "userData" key holds the account's attributes (#520), so it is removed with the rest.
+const COGNITO_ACCOUNT_KEY_SUFFIXES = ["idToken", "accessToken", "refreshToken", "clockDrift", "userData", "deviceKey", "randomPasswordKey", "deviceGroupKey"];
 const COGNITO_LAST_USER_KEY = COGNITO_KEY_PREFIX + "LastAuthUser";
 
 // Removes ONE account's keys from this tab: its own tokens and device keys, and the LastAuthUser pointer only while it names that account.
@@ -289,32 +326,44 @@ function keepOtherSignInPointer(deletedUsername) {
 }
 
 // Permanently removes the signed-in person's own sign-in account from Cognito (the SDK's deleteUser, which needs their valid session). Only called
-// after their saved data has been erased on our side. It removes ONLY the account whose data was erased (ownerSub, captured by the page before anything
-// was sent, #510): the account is read from the SDK session in the same step as the delete. If this tab holds any other account, nothing is deleted and
-// the call fails with code ACCOUNT_CHANGED, and nothing in storage is cleared. Otherwise only this account's own keys are removed, when Cognito answers
-// (or when the session has already gone), and any other sign-in in the tab keeps its keys and its pointer (#512).
-function deleteCurrentCognitoUser(ownerSub) {
+// after their saved data has been erased on our side. It removes ONLY the account whose data was erased: ownerSub and ownerUsername are captured by
+// the page before anything was sent (#510, #518). If this tab holds any other account, or another sign-in name, nothing is deleted and the call fails
+// with code ACCOUNT_CHANGED, and nothing in storage is cleared. Otherwise this account's keys are removed when Cognito answers (or when the session
+// has already gone), and any other sign-in in the tab keeps its keys and its pointer (#512). A sign-in that begins while Cognito's answer is pending
+// keeps everything it wrote (#520).
+function deleteCurrentCognitoUser(ownerSub, ownerUsername) {
   moveSessionEpoch(); // (#516)
   return new Promise((resolve, reject) => {
-    const cognitoUser = userPool.getCurrentUser();
-    if (!cognitoUser) return reject(new Error("No saved session."));
-    const username = cognitoUser.getUsername();
+    const current = userPool.getCurrentUser();
+    if (!current) return reject(new Error("No saved session."));
+    const username = current.getUsername();
+    const generation = sessionEpoch;
+    const tokenAtStart = cognitoSessionStorage.getItem(COGNITO_KEY_PREFIX + username + ".accessToken");
+    const { cognitoUser } = stagedSdkUser(username);
+    // Keys and pointer change only if no sign-in began since this call started (#520). Otherwise only this name's unchanged keys go.
+    const settle = (remove) => {
+      if (sessionEpoch === generation) remove();
+      else clearUnchangedAccountKeys(username, tokenAtStart);
+    };
     cognitoUser.getSession((err, session) => {
       // Who this tab's account is: from the live session, or from the stored token if the session has gone (its payload can still be read).
       const token = session ? session.getAccessToken().getJwtToken() : cognitoSessionStorage.getItem(COGNITO_KEY_PREFIX + username + ".accessToken");
       const subject = tokenSubject(token);
       if (!subject) return reject(err || new Error("No saved session."));
-      if (!ownerSub || subject !== ownerSub) {
+      if (!ownerSub || subject !== ownerSub || !ownerUsername || username !== ownerUsername) {
         return reject(Object.assign(new Error("A different account is signed in here."), { code: "ACCOUNT_CHANGED" }));
       }
       if (err || !session) {
-        clearCognitoSessionKeysFor(username); // this page's own account, whose session has gone: signed out here
+        // This page's own account, whose session has gone: signed out here.
+        settle(() => clearCognitoSessionKeysFor(username));
         return reject(err || new Error("No saved session."));
       }
       cognitoUser.deleteUser((deleteErr) => {
-        // The answer is for the account this page deleted. Only its keys go; a sign-in that began while the answer was pending keeps them.
-        clearCognitoSessionKeysFor(username);
-        keepOtherSignInPointer(username);
+        // The answer is for the account this page deleted.
+        settle(() => {
+          clearCognitoSessionKeysFor(username);
+          keepOtherSignInPointer(username);
+        });
         return deleteErr ? reject(deleteErr) : resolve();
       });
     });

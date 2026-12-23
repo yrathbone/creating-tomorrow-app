@@ -11,6 +11,7 @@ const vm = require("node:vm");
 const CAREER = path.join(__dirname, "..", "..", "..", "frontend", "career");
 const source = fs.readFileSync(path.join(CAREER, "js", "deleteAccount.js"), "utf8");
 const OWNER = "aaaaaaaa-0000-4000-8000-00000000000a"; // fictional member A
+const OWNER_NAME = "member-a@example.invalid"; // fictional sign-in name of member A (#518)
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function element() {
@@ -42,7 +43,7 @@ function world(cognito) {
     document: { getElementById: (id) => els[id] || null },
     window: { scrollTo() {} },
     authedFetch: async () => ({ ok: true, status: 200, json: async () => ({ deleted: true }) }),
-    currentPageOwnerSub: () => OWNER,
+    currentPageOwner: () => ({ sub: OWNER, username: OWNER_NAME }),
     deleteCurrentCognitoUser: () => {
       if (cognito === "never") return new Promise(() => {});
       if (cognito === "fail") return Promise.reject(new Error("NotAuthorizedException"));

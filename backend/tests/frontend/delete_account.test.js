@@ -43,11 +43,12 @@ function world(opts = {}) {
       log.push({ fetch: url, method: options.method, body: JSON.parse(options.body) });
       return (opts.server || (async () => ({ ok: true, status: 200, json: async () => ({ deleted: true }) })))();
     },
-    // The account this page belongs to (login.js). opts.owner = null means the page could not say.
-    currentPageOwnerSub: () => (opts.owner === undefined ? OWNER : opts.owner),
-    deleteCurrentCognitoUser: async (ownerSub) => {
+    // The account this page belongs to and its sign-in name (login.js). opts.owner = null means the page could not say.
+    currentPageOwner: () => (opts.owner === undefined ? OWNER_PAGE : opts.owner),
+    deleteCurrentCognitoUser: async (ownerSub, ownerUsername) => {
       log.push("cognito-delete");
       state.removedAccountOf = ownerSub;
+      state.removedAccountName = ownerUsername;
       if (opts.cognito === "fail") throw new Error("NotAuthorizedException");
       if (opts.cognito === "other") throw Object.assign(new Error("A different account is signed in here."), { code: "ACCOUNT_CHANGED" });
     },
@@ -63,6 +64,8 @@ function world(opts = {}) {
 }
 
 const OWNER = "aaaaaaaa-0000-4000-8000-00000000000a"; // fictional member A, the account the page belongs to
+const OWNER_NAME = "member-a@example.invalid"; // fictional sign-in name of member A (#518)
+const OWNER_PAGE = { sub: OWNER, username: OWNER_NAME };
 
 const typeWord = (w, word) => { w.els["delete-confirm-input"].value = word; return w.els["delete-confirm-input"].fire("input"); };
 
@@ -175,8 +178,20 @@ test("if the connection drops mid-request we do not claim either outcome", async
   await w.els["delete-confirm-btn"].click();
   assert.ok(!w.log.includes("cognito-delete"));
   const msg = w.els["delete-error"].textContent;
-  assert.match(msg, /couldn['’]t confirm that the deletion finished/);
+  assert.match(msg, /couldn['’]t confirm whether the deletion finished/);
+  assert.match(msg, /may or may not have been deleted/);
+  assert.match(msg, /check your Career Profile/);
   assert.doesNotMatch(msg, /Nothing was deleted/);
+  assert.doesNotMatch(msg, /if it asks you to sign in again/, "a sign-in prompt is not presented as proof (#518)");
+});
+
+test("no sign-in name captured for the page: nothing is sent and no sign-in account is touched (#518)", async () => {
+  const w = world({ owner: { sub: OWNER, username: null } });
+  await typeWord(w, "DELETE");
+  await w.els["delete-confirm-btn"].click();
+  assert.strictEqual(w.log.filter((x) => x && x.fetch).length, 0, "no request was sent without the sign-in name");
+  assert.ok(!w.log.includes("cognito-delete"));
+  assert.match(w.els["delete-error"].textContent, /couldn’t confirm which account this page belongs to, so nothing was deleted/);
 });
 
 test("a double click sends one request", async () => {
@@ -199,6 +214,7 @@ test("the sign-in removal is for the account the page belongs to, captured befor
   await typeWord(w, "DELETE");
   await w.els["delete-confirm-btn"].click();
   assert.strictEqual(w.state.removedAccountOf, OWNER);
+  assert.strictEqual(w.state.removedAccountName, OWNER_NAME, "the sign-in name the page captured is the one removed");
   assert.strictEqual(w.state.locked, true, "nothing more is sent from this page after deletion");
 });
 
@@ -237,7 +253,7 @@ test("the dashboard has the Your Data card, the confirmation panel, the final sc
   assert.match(html, /<section class="card" id="step-deleted" hidden/);
   assert.ok(html.indexOf("js/deleteAccount.js") > html.indexOf('src="login.js"'), "needs authedFetch from login.js");
   assert.ok(html.indexOf("js/deleteAccount.js") > html.indexOf("js/auth.js"));
-  assert.match(read("js", "auth.js"), /function deleteCurrentCognitoUser\(ownerSub\)/);
+  assert.match(read("js", "auth.js"), /function deleteCurrentCognitoUser\(ownerSub, ownerUsername\)/);
 });
 
 test("the hero has one button and no links row, and every id the other scripts bind to is still there", () => {

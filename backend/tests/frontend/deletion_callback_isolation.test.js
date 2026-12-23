@@ -266,7 +266,9 @@ test("control: if another sign-in is in the tab before the final button is press
   assert.strictEqual(w.fetches.filter((c) => c.url === "/api/career/account/delete").length, 0, "the page's own account check refuses before any request");
   assert.strictEqual(w.el("step-deleted").hidden, true);
   assert.strictEqual(w.api.currentPageOwnerSub(), null, "the page is locked");
-  assert.match(w.el("delete-error").textContent, /couldn['’]t confirm which account this page belongs to|closed because the sign-in changed|couldn['’]t confirm that the deletion finished/);
+  // Nothing was sent, so the page says so (#520). It does not claim the outcome is unknown.
+  assert.match(w.el("delete-error").textContent, /couldn['’]t send your deletion request, so nothing was deleted/);
+  assert.doesNotMatch(w.el("delete-error").textContent, /may or may not have been deleted/);
 });
 
 test("a dropped deletion request does not let a sign-in prompt stand in for proof that the data was deleted", async () => {
@@ -275,8 +277,9 @@ test("a dropped deletion request does not let a sign-in prompt stand in for proo
   w.respond = async (call) => { if (call.url === "/api/career/account/delete") throw new Error("Failed to fetch"); return { status: 200, body: {} }; };
   await startDelete(w);
   const msg = w.el("delete-error").textContent;
-  assert.match(msg, /couldn['’]t confirm that the deletion finished/);
-  assert.match(msg, /sign-in prompt by itself does not/i, "a sign-in prompt is not presented as evidence either way");
+  assert.match(msg, /couldn['’]t confirm whether the deletion finished/);
+  assert.match(msg, /may or may not have been deleted/);
+  assert.match(msg, /sign-in prompt alone does not mean/i, "a sign-in prompt is not presented as evidence either way");
   assert.doesNotMatch(msg, /(^|\. )Your (saved )?data (was|has been) deleted/, "no sentence claims the data was deleted");
   assert.doesNotMatch(msg, /if it asks you to sign in again/, "the old rule that treated a sign-in prompt as proof is gone");
   assert.strictEqual(w.el("step-deleted").hidden, true);

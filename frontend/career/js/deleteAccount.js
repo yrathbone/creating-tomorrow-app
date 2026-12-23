@@ -7,7 +7,7 @@
 // If step 3 fails, nothing was deleted and the panel says so. If step 4 fails, the data is already gone, and
 // the confirmation says exactly that and how to finish by email. If the sign-in service does not answer within
 // DELETE_SIGN_IN_TIMEOUT_MS, the page stops waiting and says the sign-in outcome is unknown (#513). Relies on authedFetch() from
-// login.js and deleteCurrentCognitoUser() from auth.js, which clears only the deleted account's keys (#512).
+// login.js and deleteCurrentCognitoUser() from auth.js. Only the page's own account and sign-in name are used, so only its keys are cleared (#512, #518).
 
 const DELETE_ACCOUNT_WORD = "DELETE";
 const DELETE_CONTACT_EMAIL = "yovanarathbone@creatingtomorrow.net";
@@ -40,10 +40,15 @@ function deleteFailureMessage(detail) {
   return (typeof detail === "string" && detail ? detail : "We couldn’t delete your data just now.") + " Nothing was deleted. Please try again in a moment.";
 }
 
-// The request never got an answer (connection lost): we cannot know whether it finished, so we do not claim either. A sign-in prompt after a reload
-// proves nothing either way (an ordinary expired session shows the same prompt), so the message does not treat it as evidence (#512).
+// The page refused the request before sending it (#520). Nothing was deleted.
+function deleteNotSentMessage() {
+  return "We couldn’t send your deletion request, so nothing was deleted. Reload this page and try again.";
+}
+
+// The request never got an answer (connection lost): we cannot know whether it finished, so we do not claim either. A sign-in prompt is not proof:
+// an ordinary expired session shows the same prompt (#512, #518). Only the saved data itself shows the result.
 function deleteUnknownMessage() {
-  return "We couldn’t confirm that the deletion finished, so we can’t say whether anything was deleted. Reload this page and check what is still saved. A sign-in prompt by itself does not show that your data was deleted. If your saved data is still there, you can try again.";
+  return "We couldn’t confirm whether the deletion finished, so your data may or may not have been deleted. Reload this page and check your Career Profile. A sign-in prompt alone does not mean the deletion finished. If you still see saved data, try again, or email " + DELETE_CONTACT_EMAIL + " and we’ll check for you.";
 }
 
 // The saved data is erased, but the sign-in service did not answer in time (#513). Whether the sign-in account was removed is unknown, so nothing is
@@ -115,9 +120,9 @@ function wireDeleteAccount() {
 
   confirmBtn.addEventListener("click", async () => {
     if (working || !deleteConfirmationMatches(input.value)) return;
-    // The account this page belongs to, captured before anything is sent (#510). Only this account's sign-in is removed afterwards.
-    const ownerSub = typeof currentPageOwnerSub === "function" ? currentPageOwnerSub() : null;
-    if (!ownerSub) {
+    // The account this page belongs to and its sign-in name, captured before anything is sent (#510, #518). Only this account's keys and sign-in are removed afterwards.
+    const owner = typeof currentPageOwner === "function" ? currentPageOwner() : null;
+    if (!owner || !owner.sub || !owner.username) {
       showError(unverifiedAccountMessage());
       return;
     }
@@ -142,7 +147,8 @@ function wireDeleteAccount() {
         lockPageOnSuccess: true, // (#514) the page locks in the same step the server confirms the erasure
       });
     } catch (err) {
-      return stop(deleteUnknownMessage());
+      // Nothing was sent when the page refused the request before it left (#520): nothing was deleted. A failure after sending is unknown.
+      return stop(err && err.notSent ? deleteNotSentMessage() : deleteUnknownMessage());
     }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
@@ -161,7 +167,7 @@ function wireDeleteAccount() {
     let otherAccount = false;
     let signInUnknown = false;
     try {
-      await withDeleteTimeout(deleteCurrentCognitoUser(ownerSub), DELETE_SIGN_IN_TIMEOUT_MS);
+      await withDeleteTimeout(deleteCurrentCognitoUser(owner.sub, owner.username), DELETE_SIGN_IN_TIMEOUT_MS);
     } catch (err) {
       accountRemoved = false;
       otherAccount = !!err && err.code === "ACCOUNT_CHANGED";
