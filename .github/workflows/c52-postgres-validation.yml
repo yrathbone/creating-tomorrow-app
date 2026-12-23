@@ -3,7 +3,7 @@
 # as the #518 assignment asks. It runs the full front-end and back-end suites, then the five PostgreSQL modules against a throwaway
 # PostgreSQL 18 container: TLS on, reachable only from localhost, synthetic data only. The container is created inside this job and
 # removed at the end. No repository secret, no Render, staging or production host, no deployment, no schedule, no paid service.
-# The job fails unless the five modules run exactly 25 tests with none skipped.
+# The job fails unless the five modules run exactly 30 tests with none skipped (25 before #534; #534 adds five interview-token tests).
 name: C-52 PostgreSQL validation (review branch)
 
 on:
@@ -76,14 +76,14 @@ jobs:
         working-directory: backend
         run: python -m unittest discover -s tests -t .
 
-      - name: The five PostgreSQL modules must run 25 tests with none skipped
+      - name: The five PostgreSQL modules must run 30 tests with none skipped
         working-directory: backend
         run: |
           set -o pipefail
           python -m unittest -v tests.test_postgres_migration tests.test_postgres_interview_discard_and_start \
             tests.test_postgres_delete_guard tests.test_postgres_concurrency tests.test_interview_deletion_postgres \
             2>&1 | tee "$RUNNER_TEMP/pg-modules.txt"
-          grep -qx "Ran 25 tests in .*" "$RUNNER_TEMP/pg-modules.txt" || { echo "Expected exactly 25 tests to run"; exit 1; }
+          grep -qx "Ran 30 tests in .*" "$RUNNER_TEMP/pg-modules.txt" || { echo "Expected exactly 30 tests to run"; exit 1; }
           grep -qx "OK" "$RUNNER_TEMP/pg-modules.txt" || { echo "The PostgreSQL modules did not finish OK"; exit 1; }
           if grep -q "skipped" "$RUNNER_TEMP/pg-modules.txt"; then echo "A PostgreSQL module was skipped"; exit 1; fi
 

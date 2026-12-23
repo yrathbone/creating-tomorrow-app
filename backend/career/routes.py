@@ -42,7 +42,7 @@ from career import suggestions
 from career.term_pipeline import build_checked_resume, dedupe_skills, keyword_check_with_plan, suggest_skill_keywords, tidy_candidates
 from career.skill_scan import SkillScanError, start_skill_scan
 from career.draft_retention import DRAFT_GONE_MESSAGE, live_draft
-from career.draft_state import INTERVIEW_CHANGED_CODE, INTERVIEW_CHANGED_MESSAGE, interview_state_token, token_matches
+from career.draft_state import INTERVIEW_CHANGED_CODE, INTERVIEW_CHANGED_MESSAGE, interview_state_token, pending_state_token, token_matches
 from db import get_db_session, release_db_connection
 from extractor import extract_text_async
 from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, MilitaryService, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User, VolunteerService, new_interview_revision
@@ -1002,7 +1002,7 @@ async def discard_resume_draft(
     return {"discarded": True}
 
 
-def _write_started_interview(db: Session, career_profile_id: int, result: dict) -> ResumeIngestionDraft:
+def _write_started_interview(db: Session, career_profile_id: int, result: dict) -> str:
     # Locked, so two starts cannot both replace the same draft. A start always replaces the interview with a new revision,
     # even when the result is identical, so every token from the earlier interview stops matching (PR #74, S5).
     draft = live_draft(db, career_profile_id, for_update=True)
@@ -1019,12 +1019,15 @@ def _write_started_interview(db: Session, career_profile_id: int, result: dict) 
     draft.discovered_facts = []
     draft.round_number = 1
     draft.revision = new_interview_revision()
+    # The token is taken before the commit, from the state this transaction writes (#534). Taking it after the commit could
+    # return the token of a replacement that another tab committed in the meantime.
+    state_token = pending_state_token(db, career_profile_id, draft)
     db.commit()
-    return draft
+    return state_token
 
 
-def _save_started_interview(db: Session, career_profile_id: int, result: dict) -> ResumeIngestionDraft:
-    """Saves a started interview as the profile's one draft (#505).
+def _save_started_interview(db: Session, career_profile_id: int, result: dict) -> str:
+    """Saves a started interview as the profile's one draft (#505) and returns the state token of that saved interview (#534).
 
     Two first starts can both find no draft before either inserts. The unique career_profile_id lets one commit win, and the
     other fails with IntegrityError. That start rolls back and replaces the winner's draft under the lock, so both starts end
@@ -1069,8 +1072,8 @@ async def resume_start(
         raise internal_error(e)
 
     profile = get_career_profile_or_404(db, current_user)
-    draft = _save_started_interview(db, profile.id, result)
-    return {**result, "state_token": interview_state_token(profile.id, draft)}
+    state_token = _save_started_interview(db, profile.id, result)
+    return {**result, "state_token": state_token}
 
 
 class ResumeDiscoverRequest(BaseModel):
@@ -1136,9 +1139,12 @@ async def resume_discover(
     # A successful round is a new saved state, so it gets a new revision in the same commit (PR #74, S5). The page receives
     # the new token in this response. A failed AI call never reaches this point, so its token stays valid for a retry.
     draft.revision = new_interview_revision()
+    # The token comes from the state this round writes, before the commit (#534). A replacement committed after this
+    # commit then makes it stale, instead of the page receiving the replacement's token.
+    state_token = pending_state_token(db, profile.id, draft)
     db.commit()
 
-    return {**result, "state_token": interview_state_token(profile.id, draft)}
+    return {**result, "state_token": state_token}
 
 
 class ConfirmedFactAssignment(BaseModel):

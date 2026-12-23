@@ -72,11 +72,9 @@ class InterviewTokenCommitOrder(unittest.TestCase):
             self.profile_id = s.query(CareerProfile).filter_by(user_id=user.id).one().id
 
         # Parsing runs in a separate process in production. These tests need only the text, so it is replaced.
-        for patcher in (
-            mock.patch.object(routes, "extract_text_async", new=mock.AsyncMock(return_value="Cashier at Corner Shop.")),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(routes, "extract_text_async", new=mock.AsyncMock(return_value="Cashier at Corner Shop."))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     # -- route calls, made directly with a session the test controls -----------------------------------------------
     def user(self, db):
