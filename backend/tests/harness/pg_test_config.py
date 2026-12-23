@@ -30,10 +30,12 @@ Checks before any test or migration runs
 - The host and database name must not contain "prod", "production", or a hosting-platform name (render).
 - The database name must be the configured one, and must be marked as the C-52 test database (contains "c52" and "test").
 - A local settings file that repeats a setting with conflicting values is refused.
+- A live connection, as libpq reports it, used the configured host name and a TCP address. Inside CI that address is loopback.
 - A live connection reports the same database name, TLS in use, and the expected server major version.
 
 Output contains only check results and the reported version. The URL, host, user, and password are never printed.
 """
+import ipaddress
 import os
 import pathlib
 
@@ -197,14 +199,41 @@ def load() -> dict:
     }
 
 
+def _is_loopback(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
+def live_connection_problems(*, expected_host: str, authorization: str, connected_host: str, connected_address: str) -> list:
+    """Checks the connection that was actually made, from libpq's own report of it (psycopg's ConnectionInfo). No network here.
+
+    - libpq must have connected through the configured host name, and must report the TCP address it reached.
+    - Inside CI that address must be loopback: the throwaway container is published on 127.0.0.1 only. The server's and the
+      client's own addresses are not checked; a published container sees Docker-bridge addresses there.
+    """
+    problems = []
+    if (connected_host or "").lower() != expected_host.lower():
+        problems.append("libpq connected through a host name other than the configured one")
+    if not connected_address:
+        problems.append("libpq reported no TCP address for the connection")
+    elif authorization == "ci-ephemeral" and not _is_loopback(connected_address):
+        problems.append("inside CI the connection did not reach a loopback address")
+    return problems
+
+
 def verify(cfg: dict) -> dict:
-    """Connects with TLS and checks the database name, TLS state, and server major version. Prints no secrets."""
+    """Connects with TLS and checks the host, database name, TLS state, and server major version. Prints no secrets."""
     import sqlalchemy as sa
     eng = sa.create_engine(cfg["url"].replace("postgresql://", "postgresql+psycopg://", 1), connect_args={"connect_timeout": 15})
     try:
         with eng.connect() as c:
-            # Client-side TLS state from the driver (authoritative for this connection).
-            client_tls = bool(c.connection.driver_connection.pgconn.ssl_in_use)
+            driver = c.connection.driver_connection
+            # Client-side TLS state and the host and address libpq used, from the driver (authoritative for this connection).
+            client_tls = bool(driver.pgconn.ssl_in_use)
+            # Read now: the driver's view is only valid while this connection is open.
+            connected_host, connected_address = driver.info.host, driver.info.hostaddr
             row = c.execute(sa.text(
                 "select current_database(), current_setting('server_version_num')::int, "
                 "(select ssl from pg_stat_ssl where pid = pg_backend_pid())"
@@ -213,6 +242,12 @@ def verify(cfg: dict) -> dict:
         eng.dispose()
     db_name, version_num, server_ssl = row
     ssl_on = client_tls
+    problems = live_connection_problems(
+        expected_host=cfg["endpoint"], authorization=cfg["authorization"],
+        connected_host=connected_host, connected_address=connected_address,
+    )
+    if problems:
+        raise ConfigError("REFUSED: " + "; ".join(problems) + ".")
     if db_name != cfg["database"]:
         raise ConfigError("REFUSED: the live database name does not match the expected database.")
     if not ssl_on:

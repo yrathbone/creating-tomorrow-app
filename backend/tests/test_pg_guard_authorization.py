@@ -243,5 +243,50 @@ class EffectiveTargetIsResolvedOffline(unittest.TestCase):
         self.assertEqual(target["hostaddr"], "192.0.2.10")
 
 
+class LiveConnectionRules(unittest.TestCase):
+    """What verify() checks about the connection that was made (#522). Offline: the rules take plain values, no socket is opened."""
+
+    def _problems(self, **kw):
+        values = dict(expected_host=LOOPBACK, authorization="ci-ephemeral", connected_host=LOOPBACK, connected_address="127.0.0.1")
+        values.update(kw)
+        return cfgmod.live_connection_problems(**values)
+
+    def test_ci_connection_through_the_configured_host_on_loopback_is_accepted(self):
+        self.assertEqual(self._problems(), [])
+        self.assertEqual(self._problems(connected_address="::1"), [])
+
+    def test_ci_connection_to_a_non_loopback_address_is_refused(self):
+        self.assertTrue(self._problems(connected_address="10.20.30.40"))
+        self.assertTrue(self._problems(connected_address="172.17.0.2"))
+
+    def test_ci_connection_with_no_tcp_address_is_refused(self):
+        self.assertTrue(self._problems(connected_address=""))
+
+    def test_connection_through_another_host_name_is_refused_in_ci_and_locally(self):
+        self.assertTrue(self._problems(connected_host="other.example.invalid"))
+        self.assertTrue(self._problems(authorization="founder-local", connected_host="other.example.invalid",
+                                       expected_host="ct-c52-test.internal.example", connected_address="10.0.0.5"))
+
+    def test_host_name_comparison_ignores_case_but_not_suffixes(self):
+        self.assertEqual(self._problems(connected_host="LOCALHOST"), [])
+        self.assertTrue(self._problems(connected_host="localhost.example.invalid"))
+
+    def test_founder_local_connection_is_accepted_at_any_address_once_the_host_name_matches(self):
+        values = dict(expected_host="ct-c52-test.internal.example", authorization="founder-local",
+                      connected_host="ct-c52-test.internal.example", connected_address="10.0.0.5")
+        self.assertEqual(cfgmod.live_connection_problems(**values), [])
+
+    def test_founder_local_connection_with_no_tcp_address_is_refused(self):
+        values = dict(expected_host="ct-c52-test.internal.example", authorization="founder-local",
+                      connected_host="ct-c52-test.internal.example", connected_address="")
+        self.assertTrue(cfgmod.live_connection_problems(**values))
+
+    def test_refusal_messages_do_not_repeat_the_addresses_or_host_names(self):
+        problems = self._problems(connected_host="secret-host.example.invalid", connected_address="10.20.30.40")
+        joined = " | ".join(problems)
+        self.assertNotIn("secret-host", joined)
+        self.assertNotIn("10.20.30.40", joined)
+
+
 if __name__ == "__main__":
     unittest.main()
