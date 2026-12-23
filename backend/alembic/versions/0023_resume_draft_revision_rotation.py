@@ -1,4 +1,4 @@
-"""Rotate the interview revision on any database write that leaves it unchanged (#538, Option A, isolated test candidate)
+"""Rotate the interview revision on legacy writes that leave it unchanged (#538, Option A, isolated test candidate)
 
 Revision ID: 0023
 Revises: 0022

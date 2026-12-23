@@ -87,7 +87,7 @@ Design of migration 0023 (candidate):
 - The list is the token's content fields plus `history`. It leaves out `updated_at` and the columns that the deferred `0020` would add. A statement that writes only those columns does not rotate the revision and does not invalidate an open page. Those are the metadata-only paths the review asked about. `tests/test_interview_revision_trigger_scope.py` checks the list against the token's fields, so a new hashed field cannot be added without the trigger covering it.
 - Forward-only and additive: no row changes, no change to `0021` or `0022`, and the downgrade removes only the trigger and its function. The SQLite test database gets no trigger.
 - Verified on a disposable local PostgreSQL 16.16, synthetic rows only: the rows above; a commit that fails after the flush leaves the stored revision and token unchanged for both writers; a legacy UPDATE that waits for the row lock rotates again after the current commit; an upgrade from 0022 keeps every existing revision; a downgrade removes the rotation but keeps the 0022 default; a `pg_dump` and `pg_restore` keep the trigger and the rotation.
-- The committed PostgreSQL tests (`tests/test_postgres_revision_trigger.py`) run only against the configured disposable C-52 test database. They are skipped locally. Their first run is the CI C-52 job on PostgreSQL 18.
+- The committed PostgreSQL tests (`tests/test_postgres_revision_trigger.py`) run only against the configured disposable C-52 test database. They are skipped locally. They run in the whole-suite step of the C-52 job on PostgreSQL 18, which is the only place they execute.
 
 ## Written rollout order, for founder review (not approved)
 
