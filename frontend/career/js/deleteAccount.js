@@ -124,6 +124,7 @@ function wireDeleteAccount() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ confirm: DELETE_ACCOUNT_WORD }),
+        lockPageOnSuccess: true, // (#514) the page locks in the same step the server confirms the erasure
       });
     } catch (err) {
       return stop(deleteUnknownMessage());
@@ -133,8 +134,13 @@ function wireDeleteAccount() {
       return stop(deleteFailureMessage(body && body.detail));
     }
 
-    // Our side is erased. Now remove the sign-in account itself, but only the account this page belongs to (#510). deleteCurrentCognitoUser()
-    // clears that account's local keys when Cognito answers, and leaves any other sign-in in this tab alone (#512).
+    // (#514) Our side is erased: lock the page now, before the sign-in service is asked. Nothing more is sent, read or rendered for this account from
+    // here on, even while Cognito's answer is pending or times out.
+    if (typeof lockPageWithoutReload === "function") lockPageWithoutReload();
+    if (typeof currentAccessToken !== "undefined") currentAccessToken = null;
+
+    // Now remove the sign-in account itself, but only the account this page belongs to (#510). deleteCurrentCognitoUser() clears that account's
+    // local keys when Cognito answers, and leaves any other sign-in in this tab alone (#512).
     let accountRemoved = true;
     let otherAccount = false;
     let signInUnknown = false;
@@ -145,8 +151,6 @@ function wireDeleteAccount() {
       otherAccount = !!err && err.code === "ACCOUNT_CHANGED";
       signInUnknown = !!err && err.code === "TIMEOUT";
     }
-    if (typeof lockPageWithoutReload === "function") lockPageWithoutReload(); // nothing more is sent from this page after deletion
-    if (typeof currentAccessToken !== "undefined") currentAccessToken = null;
 
     el("step-profile").hidden = true;
     const signout = el("nav-signout");

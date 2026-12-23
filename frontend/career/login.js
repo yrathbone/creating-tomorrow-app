@@ -160,7 +160,9 @@ async function authedFetch(path, options = {}) {
     // Checked again just before anything leaves the page: a lock during a token wait means nothing is sent.
     if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
     const headers = Object.assign({}, options.headers, { Authorization: "Bearer " + token });
-    return fetch(path, Object.assign({}, options, { headers }));
+    const init = Object.assign({}, options, { headers });
+    delete init.lockPageOnSuccess; // a page option (#514), not a fetch option
+    return fetch(path, init);
   };
 
   let token;
@@ -213,6 +215,12 @@ async function authedFetch(path, options = {}) {
       endSessionAndShowLogin();
       throw new Error(SESSION_ENDED_MESSAGE);
     }
+  }
+  // (#514) The server has confirmed an account-data deletion (lockPageOnSuccess). The page locks in this same step, before any other request can be
+  // sent or any body read, and the confirmation goes back at once, without waiting on the sign-in service. The caller reads only the status.
+  if (options.lockPageOnSuccess && res.ok) {
+    lockPageWithoutReload();
+    return guardResponseBody(res);
   }
   // A late result: if the account changed or the session ended while this request was in flight, the result is not handed back.
   await confirmPageOwner();

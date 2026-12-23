@@ -46,7 +46,9 @@ function stubElement(id) {
   };
 }
 
-function world() {
+function world(opts = {}) {
+  // opts.controlledTimers (#514): timers are recorded and run only when a test fires them, so the bounded wait can be ended on demand.
+  const timers = [];
   const store = {};
   const storage = {
     get length() { return Object.keys(store).length; },
@@ -56,7 +58,8 @@ function world() {
     removeItem: (k) => { delete store[k]; },
   };
   const w = {
-    store, reloads: 0, fetches: [], sdk: { seq: 0, holdDelete: false, heldDeletes: [], deleteError: null },
+    store, reloads: 0, fetches: [], timers,
+    sdk: { seq: 0, holdDelete: false, heldDeletes: [], deleteError: null, holdSession: false, heldSessions: [] },
     respond: async () => ({ status: 200, body: {} }),
   };
 
@@ -86,6 +89,11 @@ function world() {
     constructor(opts) { this.username = opts.Username; this.session = null; }
     getUsername() { return this.username; }
     getSession(cb) {
+      // (#514) A held lookup answers only when a test releases it, like a sign-in service that is slow to answer.
+      if (w.sdk.holdSession) return w.sdk.heldSessions.push(() => this.answerSession(cb));
+      this.answerSession(cb);
+    }
+    answerSession(cb) {
       const token = store[key(this.username, "accessToken")];
       if (!token) return cb(new Error("No saved session."), null);
       this.session = sessionFor(token);
@@ -125,7 +133,9 @@ function world() {
       }));
     },
     atob: (s) => Buffer.from(s, "base64").toString("binary"),
-    setTimeout, clearTimeout, console,
+    setTimeout: opts.controlledTimers ? (fn, ms) => { timers.push({ fn, ms, live: true }); return timers.length; } : setTimeout,
+    clearTimeout: opts.controlledTimers ? (id) => { if (timers[id - 1]) timers[id - 1].live = false; } : clearTimeout,
+    console,
     AmazonCognitoIdentity: { CognitoUserPool, CognitoUser, CognitoUserAttribute: class {} },
   };
   sandbox.window = {
@@ -270,4 +280,128 @@ test("a dropped deletion request does not let a sign-in prompt stand in for proo
   assert.doesNotMatch(msg, /if it asks you to sign in again/, "the old rule that treated a sign-in prompt as proof is gone");
   assert.strictEqual(w.el("step-deleted").hidden, true);
   assert.strictEqual(w.el("delete-confirm-btn").disabled, false, "they can try again");
+});
+
+// ---- #514: a confirmed deletion locks the page at once, before the sign-in service is asked --------------------------------------------
+// The server's 200 means the saved data is erased. From that moment this page must not send, hand back or render anything more for the deleted
+// account, even while Cognito's answer is still pending. The first three tests fail on the page as it was before #514, where the lock waited for Cognito.
+const SAVE = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "A's entry" }) };
+const DELETE_URL = "/api/career/account/delete";
+const EXPERIENCES_URL = "/api/career/experiences";
+const LOCKED = /closed because the sign-in changed/;
+const sentTo = (w, url) => w.fetches.filter((c) => c.url === url).length;
+
+test("#514: once the server confirms the deletion, a save and a read are refused while Cognito's answer is still pending, and nothing is sent", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  assert.strictEqual(sentTo(w, DELETE_URL), 1, "the server confirmed the deletion");
+  assert.strictEqual(w.sdk.heldDeletes.length, 1, "Cognito's answer for A is still pending");
+  const before = w.fetches.length;
+  await assert.rejects(w.api.authedFetch(EXPERIENCES_URL, SAVE), LOCKED);
+  await assert.rejects(w.api.authedFetch("/api/career/me"), LOCKED);
+  assert.strictEqual(w.fetches.length, before, "no request left the page after the confirmation");
+  assert.strictEqual(w.api.currentPageOwnerSub(), null, "the page is locked");
+  w.sdk.heldDeletes.splice(0)[0](null);
+  await finished;
+  assert.match(w.el("deleted-message").textContent, /sign-in account have been permanently deleted/);
+  assert.strictEqual(w.fetches.length, before, "still nothing sent once Cognito answers");
+});
+
+test("#514: a read that was already in flight when the deletion is confirmed is never handed back to the page", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  let answerRead = null;
+  w.respond = (call) => {
+    if (call.url === DELETE_URL) return Promise.resolve({ status: 200, body: { deleted: true } });
+    if (call.url === EXPERIENCES_URL) return new Promise((resolve) => { answerRead = () => resolve({ status: 200, body: { items: [] } }); });
+    return Promise.resolve({ status: 200, body: {} });
+  };
+  w.sdk.holdDelete = true;
+  const read = w.api.authedFetch(EXPERIENCES_URL);
+  await settleMany();
+  assert.strictEqual(sentTo(w, EXPERIENCES_URL), 1, "the read left the page before the deletion");
+  const finished = startDelete(w);
+  await settleMany();
+  assert.strictEqual(sentTo(w, DELETE_URL), 1, "the server confirmed the deletion while the read was still open");
+  answerRead(); // the stale read answers after the confirmation
+  await assert.rejects(read, LOCKED, "the stale result is not handed back");
+  w.sdk.heldDeletes.splice(0)[0](null);
+  await finished;
+});
+
+test("#514: a save still waiting for its sign-in token when the deletion is confirmed is refused, not sent", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  w.sdk.holdDelete = true;
+  let answerDelete = null;
+  w.respond = (call) => (call.url === DELETE_URL
+    ? new Promise((resolve) => { answerDelete = () => resolve({ status: 200, body: { deleted: true } }); })
+    : Promise.resolve({ status: 200, body: {} }));
+  const finished = startDelete(w);
+  await settleMany();
+  // The save asks for its token after the deletion request has left; the token lookup is held.
+  w.sdk.holdSession = true;
+  const save = w.api.authedFetch(EXPERIENCES_URL, SAVE);
+  await settleMany();
+  assert.strictEqual(w.sdk.heldSessions.length, 1, "the save is waiting for its sign-in token");
+  answerDelete(); // the server confirms the deletion
+  await settleMany();
+  w.sdk.holdSession = false; // later lookups answer at once
+  w.sdk.heldSessions.shift()(); // the save's token arrives after the confirmation
+  await assert.rejects(save, LOCKED);
+  assert.strictEqual(sentTo(w, EXPERIENCES_URL), 0, "the save was never sent");
+  while (w.sdk.heldSessions.length) w.sdk.heldSessions.shift()(); // the deletion's own lookup, then Cognito's answer
+  await settleMany();
+  w.sdk.heldDeletes.splice(0)[0](null);
+  await finished;
+  assert.match(w.el("deleted-message").textContent, /sign-in account have been permanently deleted/);
+});
+
+test("#514 control: a sign-in for B that starts after the confirmation sends B nothing from this page", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  w.signIn(B_USER, B_SUB);
+  const before = w.fetches.length;
+  await assert.rejects(w.api.authedFetch("/api/career/me"), LOCKED);
+  assert.strictEqual(w.fetches.length, before, "no request for B left the page");
+  w.sdk.heldDeletes.splice(0)[0](null);
+  await finished;
+  assert.strictEqual(w.fetches.length, before, "nothing else was sent");
+});
+
+test("#514: when the sign-in service never answers, the bounded wait ends in the unknown outcome and the page stays locked", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  const bound = w.timers.find((t) => t.live && t.ms >= 10000 && t.ms <= 30000);
+  assert.ok(bound, "the bounded wait is armed");
+  bound.fn(); // the wait runs out
+  await finished;
+  assert.match(w.el("deleted-message").textContent, /couldn’t confirm whether your sign-in account was removed/);
+  await assert.rejects(w.api.authedFetch(EXPERIENCES_URL, SAVE), LOCKED);
+  assert.strictEqual(sentTo(w, EXPERIENCES_URL), 0, "nothing was sent after the timeout");
+  w.sdk.heldDeletes.splice(0)[0](null); // a late Cognito answer changes nothing on this page
+  await settleMany();
+  assert.match(w.el("deleted-message").textContent, /couldn’t confirm whether your sign-in account was removed/);
+});
+
+test("#514 control: a deletion the server refuses does not lock the page, so the person can still save", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  w.respond = async (call) => (call.url === DELETE_URL
+    ? { status: 500, body: { detail: "Something went wrong." } }
+    : { status: 200, body: {} });
+  await startDelete(w);
+  assert.strictEqual(w.el("step-deleted").hidden, true, "nothing is reported as deleted");
+  assert.strictEqual(w.api.currentPageOwnerSub(), A_SUB, "the page is still bound to its account");
+  const res = await w.api.authedFetch(EXPERIENCES_URL, SAVE);
+  assert.strictEqual(res.status, 200, "a refused deletion changed nothing, so saving still works");
 });
