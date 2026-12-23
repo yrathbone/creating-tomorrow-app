@@ -552,8 +552,9 @@ const resumeVoiceCards = window.VoiceAnswer
 function cancelResumeVoiceInput() { resumeVoiceCards.cancelAll(); cancelResumeSpeech(); }
 function disposeResumeVoiceInput() { resumeVoiceCards.disposeAll(); disposeResumeSpeech(); }
 
-// Optional "Listen" for each question (#506). It appears only when the server reports the feature on and the browser can play
-// audio. Rules are in js/questionSpeech.js. The browser sends a question's ID and the page's state token, never the text.
+// Optional "Listen" for each question (#506). It appears only when the server reports the feature on, the browser can play
+// audio, and the server marks this question speakable (an approved generic prompt, #511). Personalized questions get no control
+// and stay as text. Rules are in js/questionSpeech.js. The browser sends a question's ID and the page's state token, never the text.
 const resumeSpeech = window.QuestionSpeech
   ? window.QuestionSpeech.createSpeechRegistry({
       createContext: () => window.QuestionSpeech.createAudioContext(),
@@ -602,6 +603,7 @@ function addResumeSpeechControls(cards, batch) {
   loadResumeSpeechStatus().then((status) => {
     if (!status || !status.enabled || batch !== resumeSpeechBatch) return;
     cards.forEach(({ card, question }) => {
+      if (!question || question.speakable !== true) return; // personalized questions stay text-only (#511)
       const anchor = card.querySelector("p");
       if (!anchor) return;
       anchor.insertAdjacentElement("afterend", window.QuestionSpeech.createSpeechControls(resumeSpeech, String(question.id), document));

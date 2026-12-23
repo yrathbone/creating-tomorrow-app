@@ -932,7 +932,7 @@ def _draft_to_dict(d: ResumeIngestionDraft) -> dict:
         "certifications": d.certifications,
         "categories": d.categories,
         "history": d.history,
-        "pending_questions": d.pending_questions,
+        "pending_questions": question_speech.mark_speakable(d.pending_questions),
         "discovered_facts": d.discovered_facts,
         "round_number": d.round_number,
         "updated_at": d.updated_at.isoformat() if d.updated_at else None,
@@ -1015,7 +1015,7 @@ async def resume_start(
     draft.revision = new_interview_revision()
     db.commit()
 
-    return {**result, "state_token": interview_state_token(profile.id, draft)}
+    return {**question_speech.with_speakable(result), "state_token": interview_state_token(profile.id, draft)}
 
 
 class ResumeDiscoverRequest(BaseModel):
@@ -1083,11 +1083,12 @@ async def resume_discover(
     draft.revision = new_interview_revision()
     db.commit()
 
-    return {**result, "state_token": interview_state_token(profile.id, draft)}
+    return {**question_speech.with_speakable(result), "state_token": interview_state_token(profile.id, draft)}
 
 
-# --- Optional spoken interview question (#506, interview speech pilot). Off by default; see career/question_speech.py.
-# The text is read from the saved interview here, never from the browser. Only a speakable question goes to the provider.
+# --- Optional spoken interview question (#506, interview speech pilot; #511 approved-prompt correction). Off by default; see
+# career/question_speech.py. The text is read from the saved interview here, never from the browser. Only an approved generic
+# prompt, matched on its ID and exact text, goes to the provider.
 class ResumeSpeechRequest(BaseModel):
     question_id: Short
     # The token from the page's last read, start or successful round. Missing or stale means the page is out of date.
@@ -1102,7 +1103,7 @@ def require_speech_enabled() -> None:
 @router.get("/resume-question-speech/status")
 async def resume_question_speech_status(current_user: User = Depends(get_current_user)):
     # Tells the page whether to show the listen controls. It reveals no setting, no key and no voice.
-    enabled = question_speech.speech_enabled()
+    enabled = question_speech.speech_ready()  # on only when the flag is on and at least one approved prompt exists
     return {"enabled": enabled, "max_chars": question_speech.max_chars() if enabled else 0}
 
 
@@ -1123,11 +1124,12 @@ async def resume_question_speech(
         raise HTTPException(status_code=409, detail=DRAFT_GONE_MESSAGE)
     if not token_matches(profile.id, draft, req.state_token):
         return _interview_changed_response()
-    text = question_speech.find_question(draft.pending_questions, req.question_id)
-    if text is None:
+    question = question_speech.find_question(draft.pending_questions, req.question_id)
+    if question is None:
         raise HTTPException(status_code=404, detail=question_speech.QUESTION_GONE_MESSAGE)
-    record = [draft.roles, draft.education, draft.certifications, draft.discovered_facts, draft.analysis_summary]
-    if question_speech.refusal_reason(text, question_speech.member_words(record), question_speech.max_chars()) is not None:
+    # Only an approved prompt, matched on both its ID and its exact text, is spoken. Anything else stays on the page as text.
+    spoken = question_speech.approved_text_for(question)
+    if spoken is None or len(spoken) > question_speech.max_chars():
         return JSONResponse(
             status_code=422,
             content={"detail": question_speech.NOT_SPEAKABLE_MESSAGE, "code": "not_speakable"},
@@ -1138,7 +1140,7 @@ async def resume_question_speech(
         raise HTTPException(status_code=429, detail=abuse_guard.RATE_MESSAGE, headers={"Retry-After": str(wait)})
     release_db_connection(db)  # don't hold a database connection during the provider call
     try:
-        audio = await run_in_threadpool(synthesize_speech, text)
+        audio = await run_in_threadpool(synthesize_speech, spoken)
     except SpeechError as e:
         # Plain message and a code only: no provider reply, key, voice identifier or question text is returned or logged.
         status = 504 if e.kind == "timeout" else 503
