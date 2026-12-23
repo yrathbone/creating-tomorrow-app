@@ -129,17 +129,41 @@ function forceRefreshSession() {
   });
 }
 
+// The sign-in name the SDK keeps this tab's current user under (LastAuthUser), or null when no user is signed in here.
+function currentSdkUsername() {
+  const cognitoUser = userPool.getCurrentUser();
+  return cognitoUser ? cognitoUser.getUsername() : null;
+}
+
+// Remove ONE user's SDK keys (#518): CognitoIdentityServiceProvider.<clientId>.<username>.<name>, and LastAuthUser only when it names that user.
+// The <name> part (idToken, accessToken, refreshToken, clockDrift, userData, device keys) never contains a dot, so a user whose sign-in name
+// extends this one (for example "a@example.test" and "a@example.test.au") is not matched. Every other user's keys stay, including any sign-in
+// that started in this tab after the caller captured the username.
+function clearCognitoKeysForUser(username) {
+  if (!username) return;
+  const prefix = COGNITO_KEY_PREFIX + username + ".";
+  const mine = [];
+  for (let i = 0; i < cognitoSessionStorage.length; i++) {
+    const key = cognitoSessionStorage.key(i);
+    if (key && key.indexOf(prefix) === 0 && key.slice(prefix.length).indexOf(".") === -1) mine.push(key);
+  }
+  mine.forEach((key) => cognitoSessionStorage.removeItem(key));
+  const lastAuthKey = COGNITO_KEY_PREFIX + "LastAuthUser";
+  if (cognitoSessionStorage.getItem(lastAuthKey) === username) cognitoSessionStorage.removeItem(lastAuthKey);
+}
+
 // Sign Out: the SDK's signOut(callback) clears this user's keys and asks Cognito to
-// revoke this device's refresh token (if that fails, e.g. offline, we carry on);
-// then every remaining SDK key for this app client is removed too.
+// revoke this device's refresh token (if that fails, e.g. offline, we carry on).
+// Then only THAT user's keys are removed (#518). The revoke can take seconds, and a sign-in that starts during the wait keeps its keys.
 function signOutCurrentUser() {
   const cognitoUser = userPool.getCurrentUser();
+  const username = cognitoUser ? cognitoUser.getUsername() : null;
   const revoked = new Promise((resolve) => {
     if (!cognitoUser) return resolve();
     const giveUp = setTimeout(resolve, 4000);
     cognitoUser.signOut(() => { clearTimeout(giveUp); resolve(); });
   });
-  return revoked.then(clearCognitoSessionKeys, clearCognitoSessionKeys);
+  return revoked.then(() => clearCognitoKeysForUser(username), () => clearCognitoKeysForUser(username));
 }
 
 // The `sub` claim of an access token, or null if it cannot be read. login.js uses it to compare accounts; the server still checks the token.

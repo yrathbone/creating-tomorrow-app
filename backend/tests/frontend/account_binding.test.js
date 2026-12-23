@@ -74,6 +74,8 @@ function world() {
       cb(null, session(w.sdk.user));
     }
     signOut(cb) { w.sdk.user = null; cb(); }
+    // The sign-in name the SDK keeps this user under (#518). Fictional: one name per fictional account.
+    getUsername() { return w.sdk.user ? "member-" + w.sdk.user.sub.slice(0, 8) + "@example.invalid" : null; }
     deleteUser(cb) { w.deleted.push(w.sdk.user ? w.sdk.user.sub : null); cb(null, "SUCCESS"); }
   }
   class CognitoUserPool {
@@ -115,6 +117,7 @@ function world() {
   const exportsLine = "\nthis.__api = { authedFetch," +
     " confirmPageOwner: typeof confirmPageOwner === 'function' ? confirmPageOwner : null," +
     " currentPageOwnerSub: typeof currentPageOwnerSub === 'function' ? currentPageOwnerSub : () => null," +
+    " currentPageOwner: typeof currentPageOwner === 'function' ? currentPageOwner : () => null," +
     " deleteCurrentCognitoUser: typeof deleteCurrentCognitoUser === 'function' ? deleteCurrentCognitoUser : null };";
   vm.runInContext(preload.join("\n") + "\n" + read("login.js") + exportsLine, sandbox);
   w.api = sandbox.__api;
@@ -379,6 +382,30 @@ test("P1 #510: account deletion removes the page's own account (control)", async
   w.sdk.user = { sub: A, seq: 1 };
   await w.api.deleteCurrentCognitoUser(A);
   assert.deepStrictEqual(w.deleted, [A]);
+});
+
+// ---- #518: the page keeps its account and that account's sign-in name, for owner-bound cleanup ----------------------------------
+test("P1 #518: the page records its account and that account's sign-in name at binding, and owns nothing once locked", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  assert.strictEqual(w.api.currentPageOwner(), null, "nothing is bound before the first verified request");
+  await w.api.authedFetch("/api/career/me");
+  const owner = w.api.currentPageOwner(); // an object from the VM, so compare its fields rather than its prototype
+  assert.strictEqual(owner.sub, A);
+  assert.strictEqual(owner.username, "member-" + A.slice(0, 8) + "@example.invalid");
+  w.sdk.user = { sub: B, seq: 1 };
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED); // the page locks on B
+  assert.strictEqual(w.api.currentPageOwner(), null, "a locked page owns nothing");
+});
+
+test("P1 #518: a same-account renewal keeps the sign-in name the page bound to (control)", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  await w.api.authedFetch("/api/career/me");
+  const bound = w.api.currentPageOwner();
+  w.sdk.user = { sub: A, seq: 2 }; // the SDK refreshed the same account's token
+  await w.api.authedFetch("/api/career/me");
+  assert.deepStrictEqual(w.api.currentPageOwner(), bound);
 });
 
 // ---- #510: back and forward, before the account is verified again ----------------------------------------------------------

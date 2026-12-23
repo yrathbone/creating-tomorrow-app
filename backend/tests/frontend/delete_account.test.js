@@ -41,15 +41,16 @@ function world(opts = {}) {
       log.push({ fetch: url, method: options.method, body: JSON.parse(options.body) });
       return (opts.server || (async () => ({ ok: true, status: 200, json: async () => ({ deleted: true }) })))();
     },
-    // The account this page belongs to (login.js). opts.owner = null means the page could not say.
-    currentPageOwnerSub: () => (opts.owner === undefined ? OWNER : opts.owner),
+    // The account this page belongs to and its sign-in name (login.js). opts.owner = null means the page could not say.
+    currentPageOwner: () => (opts.owner === undefined ? OWNER_PAGE : opts.owner),
     deleteCurrentCognitoUser: async (ownerSub) => {
       log.push("cognito-delete");
       state.removedAccountOf = ownerSub;
       if (opts.cognito === "fail") throw new Error("NotAuthorizedException");
       if (opts.cognito === "other") throw Object.assign(new Error("A different account is signed in here."), { code: "ACCOUNT_CHANGED" });
     },
-    clearCognitoSessionKeys: () => log.push("keys-cleared"),
+    // Owner-bound cleanup (auth.js): records only the sign-in name it was asked to clear. Any other key is never touched by this page.
+    clearCognitoKeysForUser: (username) => log.push({ keysCleared: username }),
     lockPageWithoutReload: () => { state.locked = true; },
   };
   vm.createContext(sandbox);
@@ -58,6 +59,9 @@ function world(opts = {}) {
 }
 
 const OWNER = "aaaaaaaa-0000-4000-8000-00000000000a"; // fictional member A, the account the page belongs to
+const OWNER_NAME = "member-a@example.invalid"; // fictional sign-in name of member A
+const OWNER_PAGE = { sub: OWNER, username: OWNER_NAME };
+const isKeyClear = (x) => !!x && x.keysCleared !== undefined;
 
 const typeWord = (w, word) => { w.els["delete-confirm-input"].value = word; return w.els["delete-confirm-input"].fire("input"); };
 
@@ -129,7 +133,7 @@ test("happy path: server first, then the sign-in account, then a plain confirmat
   await w.els["delete-confirm-btn"].click();
   const steps = w.log.filter((x) => typeof x !== "string" || x !== "scrolled");
   assert.deepStrictEqual(steps[0], { fetch: "/api/career/account/delete", method: "POST", body: { confirm: "DELETE" } });
-  assert.deepStrictEqual(steps.slice(1), ["cognito-delete", "keys-cleared"], "our data first, then the sign-in account, then the browser is cleaned");
+  assert.deepStrictEqual(steps.slice(1), ["cognito-delete", { keysCleared: OWNER_NAME }], "our data first, then the sign-in account, then this account's keys are cleaned");
   assert.strictEqual(w.els["step-profile"].hidden, true);
   assert.strictEqual(w.els["nav-signout"].hidden, true);
   assert.strictEqual(w.els["step-deleted"].hidden, false);
@@ -145,7 +149,7 @@ test("if only the sign-in account could not be removed, we say so plainly and gi
   assert.match(w.els["deleted-message"].textContent, /saved data has been permanently deleted/);
   assert.match(w.els["deleted-message"].textContent, /couldn['’]t remove your sign-in account/);
   assert.match(w.els["deleted-message"].textContent, /yovanarathbone@creatingtomorrow\.net/);
-  assert.ok(w.log.includes("keys-cleared"), "signed out either way");
+  assert.ok(w.log.some((x) => x && x.keysCleared === OWNER_NAME), "signed out either way");
 });
 
 test("if the server refuses, nothing is deleted: the sign-in account is untouched and the person is told", async () => {
@@ -153,7 +157,7 @@ test("if the server refuses, nothing is deleted: the sign-in account is untouche
   await typeWord(w, "DELETE");
   await w.els["delete-confirm-btn"].click();
   assert.ok(!w.log.includes("cognito-delete"), "never touch the sign-in account if the data was not erased");
-  assert.ok(!w.log.includes("keys-cleared"));
+  assert.ok(!w.log.some(isKeyClear), "nothing is signed out when the data was not erased");
   assert.strictEqual(w.els["step-profile"].hidden, false);
   assert.strictEqual(w.els["step-deleted"].hidden, true);
   assert.strictEqual(w.els["delete-error"].hidden, false);
@@ -168,9 +172,25 @@ test("if the connection drops mid-request we do not claim either outcome", async
   await typeWord(w, "DELETE");
   await w.els["delete-confirm-btn"].click();
   assert.ok(!w.log.includes("cognito-delete"));
+  assert.ok(!w.log.some(isKeyClear), "the keys are not cleared while the outcome is unknown");
   const msg = w.els["delete-error"].textContent;
-  assert.match(msg, /couldn['’]t confirm that the deletion finished/);
+  assert.match(msg, /couldn['’]t confirm whether the deletion finished/);
+  assert.match(msg, /may or may not have been deleted/);
+  assert.match(msg, /check your Career Profile/);
   assert.doesNotMatch(msg, /Nothing was deleted/);
+  assert.doesNotMatch(msg, /your data was deleted\./, "a message is not proof of deletion");
+  assert.doesNotMatch(msg, /if it asks you to sign in again/, "the sign-in prompt is not presented as proof (#518)");
+  assert.match(msg, /A sign-in prompt alone does not mean the deletion finished/);
+});
+
+test("no sign-in name captured for the page: nothing is sent and no keys are touched", async () => {
+  const w = world({ owner: { sub: OWNER, username: null } });
+  await typeWord(w, "DELETE");
+  await w.els["delete-confirm-btn"].click();
+  assert.strictEqual(w.log.filter((x) => x && x.fetch).length, 0, "no request was sent without the sign-in name");
+  assert.ok(!w.log.includes("cognito-delete"));
+  assert.ok(!w.log.some(isKeyClear));
+  assert.match(w.els["delete-error"].textContent, /couldn’t confirm which account this page belongs to, so nothing was deleted/);
 });
 
 test("a double click sends one request", async () => {
@@ -212,7 +232,7 @@ test("another sign-in is active in this tab: the data is deleted, that other acc
   await typeWord(w, "DELETE");
   await w.els["delete-confirm-btn"].click();
   assert.ok(w.log.includes("cognito-delete"), "the removal was attempted for the account the page belongs to");
-  assert.ok(!w.log.includes("keys-cleared"), "another sign-in's keys are not cleared");
+  assert.ok(!w.log.some(isKeyClear), "another sign-in's keys are not cleared (and the owner's name is not used for a clear)");
   assert.strictEqual(w.state.locked, true);
   assert.strictEqual(w.els["step-deleted"].hidden, false);
   assert.match(w.els["deleted-message"].textContent, /saved data has been permanently deleted/);
