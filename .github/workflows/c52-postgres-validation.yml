@@ -9,7 +9,7 @@ name: C-52 PostgreSQL validation (review branch)
 on:
   workflow_dispatch:
   push:
-    branches: [claude/loving-hamilton-rdvh1l]
+    branches: [claude/loving-hamilton-dx27up]
 
 permissions:
   contents: read
@@ -60,12 +60,14 @@ jobs:
           done
           docker exec ct-pg18 pg_isready -U ct_test -d ct_c52_test
           # Settings for backend/tests/harness/pg_test_config.py. CT_TEST_PG_MAJOR=18 is the target version; the local
-          # harness default of 16 is not used on this job. The host is this job's own container.
+          # harness default of 16 is not used on this job. The host is this job's own container. The authorization is the
+          # ephemeral runner one (CT_TEST_CI_EPHEMERAL), not the founder's local confirmation: the gate refuses the founder
+          # confirmation inside CI and refuses this authorization outside a GitHub-hosted run (#520).
           {
             echo "CT_TEST_HOST_MODE=selfhosted"
             echo "CT_TEST_SELFHOSTED_HOST=localhost"
             echo "CT_TEST_POSTGRES_DB=ct_c52_test"
-            echo "CT_TEST_DISPOSABLE_CONFIRMED=yes"
+            echo "CT_TEST_CI_EPHEMERAL=yes"
             echo "CT_TEST_PG_MAJOR=18"
             echo "CT_TEST_POSTGRES_URL=postgresql+psycopg://ct_test:${PW}@localhost:5432/ct_c52_test?sslmode=require"
           } >> "$GITHUB_ENV"

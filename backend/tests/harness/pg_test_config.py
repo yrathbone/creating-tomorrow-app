@@ -10,7 +10,11 @@ Required settings (names only; values are never printed):
   CT_TEST_POSTGRES_URL               connection string for the test database (TLS required)
   CT_TEST_SELFHOSTED_HOST            the exact host name or private IP of the test instance
   CT_TEST_POSTGRES_DB                the test database name (must be marked as the C-52 test database, for example ct_c52_test)
-  CT_TEST_DISPOSABLE_CONFIRMED=yes   the founder confirms this database is disposable and holds no real member data
+  One of two authorizations, never both (fail closed):
+  - founder-local (outside CI): CT_TEST_DISPOSABLE_CONFIRMED=yes, the founder confirms this database is disposable and holds no real member data.
+  - ephemeral runner (inside a GitHub-hosted CI run, GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted): CT_TEST_CI_EPHEMERAL=yes, set
+    by the C-52 workflow for its own throwaway PostgreSQL container on loopback. A founder confirmation is not accepted in CI, and the runner
+    authorization is not accepted outside CI.
 Optional:
   CT_TEST_PG_MAJOR                   default 16 (the server major version the run must report)
 
@@ -66,8 +70,22 @@ def load() -> dict:
     major = int(_setting("CT_TEST_PG_MAJOR", fv, "16"))
     if not (url and expected_host and expected_db):
         raise ConfigError("NOT CONFIGURED: missing CT_TEST_POSTGRES_URL, CT_TEST_SELFHOSTED_HOST or CT_TEST_POSTGRES_DB (in the environment or the local test file).")
-    if confirmed != "yes":
-        raise ConfigError("REFUSED: CT_TEST_DISPOSABLE_CONFIRMED=yes is required (the founder confirms the database is disposable).")
+    in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    ci_auth = _setting("CT_TEST_CI_EPHEMERAL", fv).lower()
+    if in_ci:
+        if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+            raise ConfigError("REFUSED: CI authorization is accepted only on a GitHub-hosted runner.")
+        if ci_auth != "yes":
+            raise ConfigError("REFUSED: this CI run has no ephemeral runner authorization (CT_TEST_CI_EPHEMERAL=yes).")
+        if confirmed == "yes":
+            raise ConfigError("REFUSED: a founder confirmation is not accepted in CI; the ephemeral runner authorization is used instead.")
+        authorization = "ci-ephemeral"
+    else:
+        if ci_auth == "yes":
+            raise ConfigError("REFUSED: the ephemeral runner authorization is valid only inside a GitHub-hosted CI run.")
+        if confirmed != "yes":
+            raise ConfigError("REFUSED: CT_TEST_DISPOSABLE_CONFIRMED=yes is required (the founder confirms the database is disposable).")
+        authorization = "founder-local"
     p = urlparse(url)
     if p.scheme not in ("postgresql", "postgresql+psycopg"):
         raise ConfigError("REFUSED: the connection is not a PostgreSQL URL.")
@@ -77,6 +95,8 @@ def load() -> dict:
     host = (p.hostname or "").lower()
     if host != expected_host:
         raise ConfigError("REFUSED: the host is not the configured self-hosted test host.")
+    if authorization == "ci-ephemeral" and host not in ("localhost", "127.0.0.1", "::1"):
+        raise ConfigError("REFUSED: the ephemeral runner authorization covers only a loopback test database.")
     if any(f in host for f in FORBIDDEN_FRAGMENTS):
         raise ConfigError("REFUSED: the host contains a name that belongs to production or to a hosting platform.")
     db_name = (p.path or "/").lstrip("/")
@@ -86,7 +106,7 @@ def load() -> dict:
         raise ConfigError("REFUSED: the database name looks like production.")
     if not ("c52" in db_name.lower() and "test" in db_name.lower()):
         raise ConfigError("REFUSED: the database name must mark it as the C-52 test database.")
-    return {"url": url, "database": expected_db, "endpoint": host, "major": major}
+    return {"url": url, "database": expected_db, "endpoint": host, "major": major, "authorization": authorization}
 
 
 def verify(cfg: dict) -> dict:
