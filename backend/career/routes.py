@@ -2661,13 +2661,19 @@ def clean_profile_links(items: list[LinkIn]) -> list[dict]:
     return out
 
 
+LINKS_RETRY = "We couldn’t load your saved links right now. Please try again in a moment."
+
+
 def _saved_links(db: Session, profile: CareerProfile) -> list[dict] | None:
-    """The saved links, or None before migration 0013 is applied (the name and contact line still load)."""
+    """The saved links, or None only when migration 0013 is verified missing (the name and contact line still load).
+    Any other database failure raises a retry-safe 503: links are never dropped silently, and never shown as none."""
     try:
         return [dict(link) for link in (profile.profile_links or [])]
-    except (OperationalError, ProgrammingError):
-        db.rollback()
-        return None
+    except (OperationalError, ProgrammingError) as e:
+        if _is_missing_schema(e):
+            db.rollback()
+            return None
+        raise _unknown_state(db, e, LINKS_RETRY) from e
 
 
 def _saved_professional(db: Session, profile: CareerProfile) -> dict | None:
@@ -2983,6 +2989,23 @@ def _without_unconfirmed_roles(data: dict) -> dict:
     return out
 
 
+EXPORT_RETRY = "We couldn’t include everything in your export right now, so we didn’t create it. Please try again in a few minutes."
+
+
+def _read_export_part(db: Session, label: str, read) -> tuple[list, bool]:
+    """Reads one optional part of the export: (rows, unavailable). A table the database verifies is missing (its migration is not
+    applied yet) gives no rows and is reported as unavailable, so the export says so. Any other failure refuses the whole export
+    with a retry-safe 503: a partial export must never look complete, and no database text reaches the member."""
+    try:
+        return read(), False
+    except Exception as e:
+        if isinstance(e, (OperationalError, ProgrammingError)) and _is_missing_schema(e):
+            db.rollback()
+            logger.error("Export: %s not available (run `alembic upgrade head`): %s", label, e.__class__.__name__)
+            return [], True
+        raise _unknown_state(db, e, EXPORT_RETRY) from e
+
+
 def _collect_export(db: Session, profile: CareerProfile) -> dict:
     """Everything saved for this profile, as plain data. Shared by the data-file backup and the readable copy,
     so the two can never disagree about what is saved. Roles that need confirmation are included, flagged."""
@@ -2994,24 +3017,21 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
     scans = db.query(ScanHistory).filter_by(career_profile_id=profile.id).order_by(ScanHistory.created_at.desc()).all()
     resumes = db.query(ResumeVersion).filter_by(career_profile_id=profile.id).order_by(ResumeVersion.created_at.desc()).all()
 
-    try:
-        applications = db.query(Application).filter_by(career_profile_id=profile.id).order_by(Application.applied_on.desc()).all()
-    except Exception:
-        db.rollback()  # applications table not migrated yet: the backup still works without it
-        applications = []
+    # Each part below: a verified missing table is labeled in the export; any other failure refuses the export (see _read_export_part).
+    applications, applications_unavailable = _read_export_part(
+        db, "applications",
+        lambda: db.query(Application).filter_by(career_profile_id=profile.id).order_by(Application.applied_on.desc()).all(),
+    )
 
-    # Saved job links (C-52): same pattern. Not migrated yet -> the backup still works without them.
-    try:
-        opportunities = db.query(Opportunity).filter_by(career_profile_id=profile.id).order_by(Opportunity.created_at.desc(), Opportunity.id.desc()).all()
-    except Exception:
-        db.rollback()
-        opportunities = []
-    # The exact documents approved for saved jobs (C-52 F07), with the content they were made from.
-    try:
-        approved_documents = db.query(OpportunityDocument).filter_by(career_profile_id=profile.id).order_by(OpportunityDocument.id).all()
-    except Exception:
-        db.rollback()
-        approved_documents = []
+    # Saved job links (C-52), and the exact documents approved for them (C-52 F07), with the content they were made from.
+    opportunities, opportunities_unavailable = _read_export_part(
+        db, "opportunities",
+        lambda: db.query(Opportunity).filter_by(career_profile_id=profile.id).order_by(Opportunity.created_at.desc(), Opportunity.id.desc()).all(),
+    )
+    approved_documents, approved_documents_unavailable = _read_export_part(
+        db, "opportunity_documents",
+        lambda: db.query(OpportunityDocument).filter_by(career_profile_id=profile.id).order_by(OpportunityDocument.id).all(),
+    )
 
     # Languages need migration 0008. If it has not been applied, say so in the backup itself
     # (and in the log) rather than silently exporting an empty list.
@@ -3080,6 +3100,12 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
     result["military_services"] = [_military_to_dict(m) for m in military]
     if military_unavailable:
         result["military_services_unavailable"] = "Military service records could not be included: the database upgrade has not been applied."
+    if applications_unavailable:
+        result["applications_unavailable"] = "Applications you are tracking could not be included: the database upgrade has not been applied."
+    if opportunities_unavailable:
+        result["opportunities_unavailable"] = "Saved job links could not be included: the database upgrade has not been applied."
+    if approved_documents_unavailable:
+        result["approved_documents_unavailable"] = "Approved resume documents for saved jobs could not be included: the database upgrade has not been applied."
     return result
 
 
@@ -3107,10 +3133,16 @@ async def export_career_profile_readable(
     data = _without_unconfirmed_roles(_collect_export(db, profile))
     try:
         name, contact = profile.display_name, profile.contact_line
-    except (OperationalError, ProgrammingError):
-        db.rollback()  # resume-header columns need migration 0008: the copy still works without them
+    except (OperationalError, ProgrammingError) as e:
+        if not _is_missing_schema(e):
+            raise _unknown_state(db, e, EXPORT_RETRY) from e
+        db.rollback()  # resume-header columns need migration 0008: the copy says so in its header instead of guessing
         name = contact = None
-    contact = header_contact(contact, _saved_links(db, profile))
+        data["header_unavailable"] = "Your name and contact line could not be included: the database upgrade has not been applied."
+    links = _saved_links(db, profile)
+    if links is None:
+        data["links_unavailable"] = "Your saved links could not be included: the database upgrade has not been applied."
+    contact = header_contact(contact, links)
     try:
         docx_bytes = build_profile_copy_bytes(data, name, contact)
     except Exception as e:
