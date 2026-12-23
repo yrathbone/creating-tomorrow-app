@@ -8,25 +8,38 @@ What it does
 - Serves a sign-in helper page (/__harness/signin) that stores a freshly minted test session in the browser tab, the way the
   Cognito SDK would, then opens the sign-in page. Token lifetime is configurable so expired-session behaviour can be tested.
 - Replaces only the two Cognito identifiers in the served js/auth.js with the harness identifiers. The file on disk is unchanged.
+- Serves the approved local copy of the Cognito SDK (amazon-cognito-identity-js 6.3.20) to the browser from
+  /__harness/vendor/ on 127.0.0.1 only, and points the sign-in page's one SDK tag at that copy. The SHA-384 integrity value
+  stays the pinned one in login.html. The copy is read once at start and checked against that value.
+  The production page and the file on disk are unchanged.
+- Answers its own routes only when the connecting address and the Host header are both loopback (see is_loopback).
 
 What it refuses to do
 - Run unless CT_LOCAL_HARNESS=1 is set in the environment.
 - Run on any host other than 127.0.0.1.
 - Run when any hosting-platform marker is present (RENDER, RENDER_SERVICE_ID, RENDER_EXTERNAL_URL) or when CT_ENV is production.
+- Start without an SDK copy at --sdk-path whose SHA-384 matches the pinned value. A missing or different file stops it
+  before the database is touched.
 - Use or contact Amazon Cognito. Production identifiers never leave the file on disk.
 
 Usage (from the backend folder; never in production):
   set CT_LOCAL_HARNESS=1
-  python tests/harness/local_signed_in.py --port 8765 --workdir <scratch folder>
+  python tests/harness/local_signed_in.py --port 8765 --workdir <scratch folder> --sdk-path <approved amazon-cognito-identity.min.js>
 """
 import argparse
 import base64
+import hashlib
+import hmac
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import sys
 import time
+
+from starlette.responses import HTMLResponse, PlainTextResponse, Response
+from starlette.routing import Route
 
 BACKEND = pathlib.Path(__file__).resolve().parents[2]
 REGION = "us-east-2"
@@ -37,6 +50,80 @@ KID = "local-harness-kid"
 PROD_POOL = "us-east-2_uLhNvjpep"       # the identifiers in frontend/career/js/auth.js (replaced in the served copy only)
 PROD_CLIENT = "5rfhr0o7799aa41a5odrt9i9hd"
 MEMBERS = {"a": "synthetic-member-a", "b": "synthetic-member-b"}
+
+SDK_LOCAL_PATH = "/__harness/vendor/amazon-cognito-identity.min.js"   # same origin as the page; answers on loopback only
+LOGIN_PATH = "/career/login.html"
+LOOPBACK_ADDRESSES = ("127.0.0.1", "::1")
+LOOPBACK_NAMES = ("127.0.0.1", "localhost")
+# The one Cognito SDK tag in login.html, the production source of truth for the pinned fingerprint. Exactly one must match.
+SDK_TAG = re.compile(
+    r'<script src="(https://cdn\.jsdelivr\.net/npm/amazon-cognito-identity-js@6\.3\.20/dist/amazon-cognito-identity\.min\.js)"'
+    r' integrity="(sha384-[A-Za-z0-9+/=]+)" crossorigin="anonymous"></script>'
+)
+
+
+class SdkError(Exception):
+    """The approved SDK copy is missing, unreadable or different from the pinned fingerprint. The harness does not start."""
+
+
+def read_pinned_sdk(login_html: str):
+    """Return (CDN URL, sha384 fingerprint) from login.html. Fails closed unless exactly one tag matches."""
+    matches = list(SDK_TAG.finditer(login_html))
+    if len(matches) != 1:
+        raise SdkError(f"login.html must contain exactly one pinned Cognito SDK tag; found {len(matches)}.")
+    return matches[0].group(1), matches[0].group(2)
+
+
+def load_local_sdk(path: str, pinned_sha384: str) -> bytes:
+    """Read the approved copy once and check its SHA-384 against the pinned value. The bytes stay in memory."""
+    if not path or not os.path.isfile(path):
+        raise SdkError("the approved SDK file was not found at --sdk-path.")
+    with open(path, "rb") as fh:
+        data = fh.read()
+    actual = "sha384-" + base64.b64encode(hashlib.sha384(data).digest()).decode("ascii")
+    if not hmac.compare_digest(actual, pinned_sha384):
+        raise SdkError("the SDK file does not match the pinned fingerprint in login.html.")
+    return data
+
+
+def serve_login_html(login_html: str) -> str:
+    """The sign-in page as this harness serves it: the one SDK tag points at the loopback copy, with the same pinned hash.
+    Only the served text changes. The file on disk is not modified."""
+    _, pinned = read_pinned_sdk(login_html)
+    local_tag = f'<script src="{SDK_LOCAL_PATH}" integrity="{pinned}" crossorigin="anonymous"></script>'
+    return SDK_TAG.sub(lambda _match: local_tag, login_html, count=1)
+
+
+def _host_name(host_header: str) -> str:
+    return host_header.rsplit(":", 1)[0] if host_header.count(":") == 1 else host_header
+
+
+def is_loopback(client_host, host_header: str) -> bool:
+    """Both the connecting address and the Host header must be loopback. Refuses remote clients and DNS-rebinding requests."""
+    return client_host in LOOPBACK_ADDRESSES and _host_name(host_header or "") in LOOPBACK_NAMES
+
+
+def loopback_only(handler):
+    """Wrap a harness route so that any request that is not loopback gets 403."""
+    async def guarded(request):
+        client = request.client.host if request.client else ""
+        if not is_loopback(client, request.headers.get("host", "")):
+            return PlainTextResponse("Harness routes answer only on loopback.", status_code=403)
+        return await handler(request)
+    return guarded
+
+
+def sdk_routes(login_html: str, sdk_bytes: bytes):
+    """The sign-in page (its SDK tag rewritten) and the verified SDK bytes. Both are loopback-only and not cached."""
+    page = serve_login_html(login_html)
+
+    async def login(request):
+        return HTMLResponse(page, headers={"Cache-Control": "no-store"})
+
+    async def sdk(request):
+        return Response(sdk_bytes, media_type="application/javascript", headers={"Cache-Control": "no-store"})
+
+    return [Route(LOGIN_PATH, loopback_only(login)), Route(SDK_LOCAL_PATH, loopback_only(sdk))]
 
 
 def guard(host: str) -> None:
@@ -101,7 +188,7 @@ def seed(db_path: pathlib.Path) -> None:
     con.close()
 
 
-def build_app(db_path: pathlib.Path, key):
+def build_app(db_path: pathlib.Path, key, login_html: str, sdk_bytes: bytes):
     os.environ["DATABASE_URL"] = "sqlite:///" + db_path.as_posix()
     os.environ["CT_OPPORTUNITIES_ENABLED"] = "1"
     os.environ["CT_OPPORTUNITIES_ALLOWED_SUBS"] = MEMBERS["a"]   # founder stand-in: only synthetic member A is allowed
@@ -148,10 +235,10 @@ def build_app(db_path: pathlib.Path, key):
         return Response(text, media_type="application/javascript", headers={"Cache-Control": "no-store"})
 
     harness_routes = [
-        Route("/__harness/signin", signin),
-        Route("/career/js/auth.js", auth_js),
-    ]
-    main.app.router.routes[0:0] = harness_routes    # ahead of the static mount, so these two paths are served by the harness
+        Route("/__harness/signin", loopback_only(signin)),
+        Route("/career/js/auth.js", loopback_only(auth_js)),
+    ] + sdk_routes(login_html, sdk_bytes)
+    main.app.router.routes[0:0] = harness_routes    # ahead of the static mount, so these paths are served by the harness
     return main.app
 
 
@@ -160,8 +247,17 @@ def main_cli() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--workdir", required=True)
     ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--sdk-path", required=True,
+                    help="the approved local copy of amazon-cognito-identity.min.js; its SHA-384 must match login.html")
     args = ap.parse_args()
     guard(args.host)
+    # Check the SDK before anything else: a missing or different file stops the harness before the database is touched.
+    login_html = (BACKEND.parent / "frontend" / "career" / "login.html").read_text(encoding="utf-8")
+    try:
+        _, pinned = read_pinned_sdk(login_html)
+        sdk_bytes = load_local_sdk(args.sdk_path, pinned)
+    except SdkError as exc:
+        raise SystemExit(f"Refused: {exc} Nothing was started and the database was not touched.")
     work = pathlib.Path(args.workdir)
     work.mkdir(parents=True, exist_ok=True)
     db_path = work / "harness.sqlite"
@@ -169,7 +265,7 @@ def main_cli() -> None:
         db_path.unlink()
     seed(db_path)
     key = make_key()
-    app = build_app(db_path, key)
+    app = build_app(db_path, key, login_html, sdk_bytes)
     import uvicorn
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 

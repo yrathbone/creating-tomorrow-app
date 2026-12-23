@@ -2,7 +2,7 @@
 // The General Resume and tailored-resume inputs are prefilled from them, and the "Your resume header" form in the
 // My Career card saves them. Relies on authedFetch() from login.js.
 
-let profileBasics = { display_name: null, contact_line: null, links: null };
+let profileBasics = { display_name: null, contact_line: null, links: null, headline: null, summary: null };
 
 const PROFILE_LINK_KINDS = [
   ["linkedin", "LinkedIn"],
@@ -12,21 +12,51 @@ const PROFILE_LINK_KINDS = [
 ];
 const MAX_PROFILE_LINKS = 5;
 
+// True once login.js has closed this page for an account or session change. A reply that arrives after that is never shown or kept.
+function profilePageLocked() {
+  return typeof pageIsLocked === "function" && pageIsLocked();
+}
+
 async function loadProfileBasics() {
   try {
     const res = await authedFetch("/api/career/profile");
     if (!res.ok) return; // e.g. the database upgrade is not applied yet: forms simply stay empty
     const data = await res.json();
+    if (profilePageLocked()) return;
     profileBasics = {
       display_name: data.display_name || null,
       contact_line: data.contact_line || null,
       links: Array.isArray(data.links) ? data.links : null, // null: links need migration 0013
+      headline: data.headline || null,
+      summary: data.summary || null,
     };
   } catch (err) {
     // Prefill is a convenience: never block or break the dashboard over it.
   }
   renderProfileBasicsForm();
+  renderProfileSummaryForm();
   if (typeof renderProfileStatus === "function") renderProfileStatus();
+}
+
+// Fills the headline and summary fields from what is saved. Called on load (no `shown`: both fields are filled) and after a headline
+// and summary save or clear (`shown` is what the fields held when that action began). A field the person has changed since then keeps
+// their newer text, so a reply that arrives late never replaces typing. Returns true when such text is still showing unsaved.
+function renderProfileSummaryForm(shown) {
+  if (typeof document === "undefined") return false;
+  const headline = document.getElementById("profile-headline");
+  const summary = document.getElementById("profile-summary");
+  const keptHeadline = fillSummaryField(headline, profileBasics.headline || "", shown && shown.headline);
+  const keptSummary = fillSummaryField(summary, profileBasics.summary || "", shown && shown.summary);
+  return keptHeadline || keptSummary;
+}
+
+// `shown` undefined: the field takes the saved value. Otherwise a field that no longer holds `shown` keeps the person's text, and the
+// field is left untouched (so the caret stays put). Returns true only when that kept text differs from what is saved.
+function fillSummaryField(input, saved, shown) {
+  if (!input) return false;
+  if (shown !== undefined && input.value !== shown) return input.value !== saved;
+  if (input.value !== saved) input.value = saved;
+  return false;
 }
 
 // The one plain-text line a resume header prints: the contact line, then each saved link without its https://
@@ -212,7 +242,9 @@ async function saveProfileBasics(displayName, contactLine, links) {
       return { ok: false, message: typeof data.detail === "string" ? data.detail : "Couldn’t save that right now." };
     }
     const data = await res.json();
+    // spread first: the headline and summary are saved on their own route and are kept as they are here
     profileBasics = {
+      ...profileBasics,
       display_name: data.display_name || null,
       contact_line: data.contact_line || null,
       links: Array.isArray(data.links) ? data.links : profileBasics.links,
@@ -257,6 +289,95 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
       if (typeof setProfileEditorOpen === "function") setProfileEditorOpen(false); // the strip above shows the saved values
     }
   });
+}
+
+// Saves the headline and summary through PUT /api/career/profile/summary (owner comes from the sign-in). A blank field keeps
+// what is saved on the server; only body.clear removes both. On failure the typed text is left exactly as it is.
+// Resolves {ok: true} or {ok: false, message}.
+async function sendProfileSummary(body) {
+  const failed = "We couldn’t save that right now. What you typed is still here.";
+  try {
+    const res = await authedFetch("/api/career/profile/summary", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    // A reply for an account or session the page has left is not shown, kept or reported as this one's result.
+    if (!res.ok) {
+      if (profilePageLocked()) return { ok: false, stale: true };
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, message: typeof data.detail === "string" ? data.detail : failed };
+    }
+    const data = await res.json();
+    if (profilePageLocked()) return { ok: false, stale: true };
+    profileBasics = { ...profileBasics, headline: data.headline || null, summary: data.summary || null };
+    return { ok: true };
+  } catch (err) {
+    if (profilePageLocked()) return { ok: false, stale: true };
+    return { ok: false, message: failed };
+  }
+}
+
+if (typeof document !== "undefined" && document.getElementById("profile-summary-form")) {
+  const summaryForm = document.getElementById("profile-summary-form");
+  const headlineInput = document.getElementById("profile-headline");
+  const summaryInput = document.getElementById("profile-summary");
+  const saveBtn = document.getElementById("profile-summary-save-btn");
+  const clearBtn = document.getElementById("profile-summary-clear-btn");
+  const msg = document.getElementById("profile-summary-msg");
+
+  function showSummaryMessage(text, ok) {
+    msg.textContent = text;
+    msg.className = ok ? "hint mc-saved" : "hint error";
+    msg.hidden = false;
+  }
+
+  async function runSummaryAction(action, button, busyText, doneText, confirmFirst) {
+    if (confirmFirst && !window.confirm(confirmFirst)) return;
+    // What the fields hold as the action begins. Text typed after this point is newer than the reply and is kept when the reply lands.
+    const shown = { headline: headlineInput.value, summary: summaryInput.value };
+    saveBtn.disabled = true;
+    clearBtn.disabled = true;
+    button.textContent = busyText;
+    msg.hidden = true;
+    const result = await action();
+    saveBtn.disabled = false;
+    clearBtn.disabled = false;
+    button.textContent = doneText.label;
+    if (result.stale) return; // the page has moved to another account or session: nothing from this reply is shown
+    if (result.ok) {
+      const kept = renderProfileSummaryForm(shown);
+      if (typeof renderProfileStatus === "function") renderProfileStatus();
+      showSummaryMessage(kept ? doneText.savedWithNewerText : doneText.saved, true);
+    } else {
+      showSummaryMessage(result.message, false);
+    }
+  }
+
+  const SAVE_LABEL = "Save headline and summary";
+  const CLEAR_LABEL = "Clear headline and summary";
+  const NEWER_TEXT_NOT_SAVED = " Your newer text is still in the box and is not saved yet.";
+  saveBtn.addEventListener("click", () =>
+    runSummaryAction(
+      () => sendProfileSummary({ headline: headlineInput.value, summary: summaryInput.value }),
+      saveBtn, "Saving…", { label: SAVE_LABEL, saved: "Saved.", savedWithNewerText: "Saved." + NEWER_TEXT_NOT_SAVED }
+    )
+  );
+  clearBtn.addEventListener("click", () =>
+    runSummaryAction(
+      () => sendProfileSummary({ clear: true }),
+      clearBtn, "Clearing…", { label: CLEAR_LABEL, saved: "Removed.", savedWithNewerText: "Removed." + NEWER_TEXT_NOT_SAVED },
+      "Remove your saved headline and summary? This cannot be undone."
+    )
+  );
+  // Enter in the one-line headline saves the headline and summary, not the header form above it.
+  headlineInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      saveBtn.click();
+    }
+  });
+  summaryForm.addEventListener("submit", (e) => e.preventDefault());
 }
 
 if (typeof document !== "undefined" && document.getElementById("profile-link-add-btn")) {

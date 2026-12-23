@@ -21,13 +21,14 @@ import re
 from urllib.parse import urlsplit
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import inspect
-from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session, undefer
 
 from auth.dependencies import get_current_user
@@ -40,9 +41,11 @@ from career.resume_quality import candidate_answers_text, denials_from_history, 
 from career import suggestions
 from career.term_pipeline import build_checked_resume, dedupe_skills, keyword_check_with_plan, suggest_skill_keywords, tidy_candidates
 from career.skill_scan import SkillScanError, start_skill_scan
+from career.draft_retention import DRAFT_GONE_MESSAGE, live_draft
+from career.draft_state import INTERVIEW_CHANGED_CODE, INTERVIEW_CHANGED_MESSAGE, interview_state_token, token_matches
 from db import get_db_session, release_db_connection
 from extractor import extract_text_async
-from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
+from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, MilitaryService, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User, VolunteerService, new_interview_revision
 from limits import BoundedDict, BoundedDictList, BoundedList, Long, Medium, Short, Tiny
 from errors import internal_error
 from ai_status import ai_failure
@@ -72,7 +75,7 @@ def schema_upgrade_guard(db: Session, what: str, migration: str = "0008"):
             logger.error("Database schema not upgraded for %s (run `alembic upgrade head`): %s", what, e.__class__.__name__)
             raise HTTPException(
                 status_code=503,
-                detail=f"{what} are not available yet: the database upgrade (migration {migration}) has not been applied.",
+                detail=f"{what} are not available yet: the database upgrade has not been applied.",
             ) from e
         raise
 
@@ -140,9 +143,77 @@ class ExperienceIn(BaseModel):
     start_date: Tiny | None = None
     end_date: Tiny | None = None
     description: Long | None = None
+    # A role can be saved as needing confirmation (incomplete or disputed) with its title or organization still blank.
+    needs_confirmation: bool = False
+    confirmation_reason: Literal["incomplete", "disputed", "dates_uncertain"] | None = None
 
 
-def _experience_to_dict(e: Experience) -> dict:
+ROLE_CHECK_RETRY = "We couldn’t check which roles still need confirmation right now. Please try again in a moment."
+
+
+def _is_missing_schema(e: Exception) -> bool:
+    """True only when the database itself reports a missing table or column. Checked against the driver's own message, so text a
+    member typed and echoed in the statement can never make a failure look like a missing migration."""
+    return any(h in str(getattr(e, "orig", None) or e).lower() for h in _MISSING_SCHEMA_HINTS)
+
+
+def _unknown_state(db: Session, e: Exception, message: str) -> HTTPException:
+    """A database failure that is not a verified missing table or column (a dropped connection, a timeout, a lock, a programming error).
+    Nothing is guessed from it: the caller raises the returned 503 and the member is asked to try again. Logs the error class only."""
+    db.rollback()
+    logger.error("Database check could not be completed (%s); the request was refused", e.__class__.__name__)
+    return HTTPException(status_code=503, detail=message)
+
+
+def _confirmation_ready(db: Session) -> bool:
+    """True once migration 0017 is applied. Asked of the database itself, so no route reads or writes a missing column.
+    False only when the database verifies that both columns are missing. Any other failure raises a retry-safe 503: an unknown state
+    is never taken for 'not applied', which would show an unconfirmed role as confirmed or send it to the AI."""
+    try:
+        columns = {c["name"] for c in inspect(db.connection()).get_columns("experiences")}
+    except (OperationalError, ProgrammingError) as e:
+        if _is_missing_schema(e):
+            db.rollback()
+            return False
+        raise _unknown_state(db, e, ROLE_CHECK_RETRY) from e
+    present = {"needs_confirmation", "confirmation_reason"} & columns
+    if not present:
+        return False
+    if present != {"needs_confirmation", "confirmation_reason"}:
+        logger.error("Role confirmation columns are only partly present; the request was refused")
+        raise HTTPException(status_code=503, detail=ROLE_CHECK_RETRY)
+    return True
+
+
+def _flagged_role_ids(db: Session, profile: CareerProfile) -> set[int]:
+    """Ids of this profile's roles that still need confirmation. Empty only when migration 0017 is verified missing, so nothing is hidden
+    by mistake. A failed read raises a retry-safe 503 instead of an empty set, which would show every unconfirmed role as confirmed."""
+    if not _confirmation_ready(db):
+        return set()
+    try:
+        rows = db.query(Experience.id).filter_by(career_profile_id=profile.id, needs_confirmation=True).all()
+    except (OperationalError, ProgrammingError) as e:
+        raise _unknown_state(db, e, ROLE_CHECK_RETRY) from e
+    return {r[0] for r in rows}
+
+
+def _check_role_fields(req: ExperienceIn, ready: bool) -> tuple[str, str, str | None]:
+    """Returns (title, organization, reason). Only a role that needs confirmation may leave title or organization blank.
+    Nothing is filled in for the member: a blank stays blank until they add it or confirm the role."""
+    title, organization = req.title.strip(), req.organization.strip()
+    if req.needs_confirmation:
+        if not ready:
+            raise HTTPException(status_code=503, detail="A role can’t be marked as needing confirmation until the database upgrade is applied.")
+        if req.confirmation_reason is None:
+            raise HTTPException(status_code=400, detail="Choose why this role needs confirmation.")
+        return title, organization, req.confirmation_reason
+    if not title or not organization:
+        raise HTTPException(status_code=400, detail="Title and organization are both required.")
+    return title, organization, None
+
+
+def _experience_to_dict(e: Experience, ready: bool = False) -> dict:
+    flagged = bool(e.needs_confirmation) if ready else False
     return {
         "id": e.id,
         "title": e.title,
@@ -152,6 +223,8 @@ def _experience_to_dict(e: Experience) -> dict:
         "end_date": e.end_date,
         "description": e.description,
         "verified": e.verified,
+        "needs_confirmation": flagged,
+        "confirmation_reason": (e.confirmation_reason if flagged else None),
         "created_at": e.created_at.isoformat() if e.created_at else None,
     }
 
@@ -162,23 +235,26 @@ async def create_experience(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    if not req.title.strip() or not req.organization.strip():
-        raise HTTPException(status_code=400, detail="Title and organization are both required.")
+    ready = _confirmation_ready(db)
+    title, organization, reason = _check_role_fields(req, ready)
 
     profile = get_career_profile_or_404(db, current_user)
     experience = Experience(
         career_profile_id=profile.id,
-        title=req.title.strip(),
-        organization=req.organization.strip(),
+        title=title,
+        organization=organization,
         location=(req.location or "").strip() or None,
         start_date=(req.start_date or "").strip() or None,
         end_date=(req.end_date or "").strip() or None,
         description=(req.description or "").strip() or None,
     )
+    if ready:
+        experience.needs_confirmation = bool(req.needs_confirmation)
+        experience.confirmation_reason = reason
     db.add(experience)
     db.commit()
     db.refresh(experience)
-    return _experience_to_dict(experience)
+    return _experience_to_dict(experience, ready)
 
 
 @router.get("/experiences")
@@ -187,13 +263,14 @@ async def list_experiences(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
+    ready = _confirmation_ready(db)
     experiences = (
         db.query(Experience)
         .filter_by(career_profile_id=profile.id)
         .order_by(Experience.created_at.desc())
         .all()
     )
-    return [_experience_to_dict(e) for e in experiences]
+    return [_experience_to_dict(e, ready) for e in experiences]
 
 
 def _get_experience_or_404(db: Session, profile: CareerProfile, experience_id: int) -> Experience:
@@ -214,20 +291,24 @@ async def update_experience(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    if not req.title.strip() or not req.organization.strip():
-        raise HTTPException(status_code=400, detail="Title and organization are both required.")
+    ready = _confirmation_ready(db)
+    title, organization, reason = _check_role_fields(req, ready)
 
     profile = get_career_profile_or_404(db, current_user)
     experience = _get_experience_or_404(db, profile, experience_id)
-    experience.title = req.title.strip()
-    experience.organization = req.organization.strip()
+    experience.title = title
+    experience.organization = organization
     experience.location = (req.location or "").strip() or None
     experience.start_date = (req.start_date or "").strip() or None
     experience.end_date = (req.end_date or "").strip() or None
     experience.description = (req.description or "").strip() or None
+    if ready:
+        # Flagging again, changing the reason, or resolving (needs_confirmation false, with title and organization) are all plain saves.
+        experience.needs_confirmation = bool(req.needs_confirmation)
+        experience.confirmation_reason = reason
     db.commit()
     db.refresh(experience)
-    return _experience_to_dict(experience)
+    return _experience_to_dict(experience, ready)
 
 
 @router.delete("/experiences/{experience_id}")
@@ -435,6 +516,281 @@ async def delete_certification(
     return {"deleted": True}
 
 
+# Volunteer service (migration 0018): unpaid work, kept apart from paid roles. It is never converted from a role, never counted as
+# employment, and reaches a LinkedIn draft only when the member switches include_in_linkedin on. Each transferable skill must
+# quote wording from this record's own duties or achievements, so no skill is added that the record does not support.
+VOLUNTEER_MIGRATION = "0018"
+
+
+class TransferableSkillIn(BaseModel):
+    skill: Tiny
+    evidence: Medium
+
+
+class VolunteerIn(BaseModel):
+    organization: Short
+    role: Short
+    start_date: Tiny | None = None
+    end_date: Tiny | None = None
+    duties: Long | None = None
+    achievements: Long | None = None
+    transferable_skills: list[TransferableSkillIn] = Field(default_factory=list, max_length=20)
+    include_in_linkedin: bool = False
+
+
+def _squashed(text: str | None) -> str:
+    """Case- and whitespace-insensitive form, so a quote still matches when the line breaks or capitals differ."""
+    return " ".join((text or "").split()).casefold()
+
+
+def _quoted_transferable_skills(items: list[TransferableSkillIn], duties: str | None, achievements: str | None) -> list[dict]:
+    """Shared by volunteer and military records: every skill must quote wording from the same record's duties or achievements."""
+    sources = [_squashed(duties), _squashed(achievements)]
+    skills = []
+    for item in items:
+        name = item.skill.strip()
+        evidence = item.evidence.strip()
+        if not name or not evidence:
+            raise HTTPException(status_code=400, detail="Each transferable skill needs a name and the words from its duties or achievements that show it.")
+        if not any(_squashed(evidence) in source for source in sources):
+            raise HTTPException(
+                status_code=400,
+                detail=f"The evidence for “{name}” has to be words from this record’s duties or achievements. Copy those words in, or remove the skill.",
+            )
+        skills.append({"skill": name, "evidence": evidence})
+    return skills
+
+
+def _validated_volunteer_fields(req: VolunteerIn) -> dict:
+    organization = req.organization.strip()
+    role = req.role.strip()
+    if not organization or not role:
+        raise HTTPException(status_code=400, detail="An organization and a role are needed for a volunteer record.")
+    duties = (req.duties or "").strip() or None
+    achievements = (req.achievements or "").strip() or None
+    skills = _quoted_transferable_skills(req.transferable_skills, duties, achievements)
+    return {
+        "organization": organization,
+        "role": role,
+        "start_date": (req.start_date or "").strip() or None,
+        "end_date": (req.end_date or "").strip() or None,
+        "duties": duties,
+        "achievements": achievements,
+        "transferable_skills": skills,
+        "include_in_linkedin": bool(req.include_in_linkedin),
+    }
+
+
+def _volunteer_to_dict(v: VolunteerService) -> dict:
+    return {
+        "id": v.id,
+        "organization": v.organization,
+        "role": v.role,
+        "start_date": v.start_date,
+        "end_date": v.end_date,
+        "duties": v.duties,
+        "achievements": v.achievements,
+        "transferable_skills": list(v.transferable_skills or []),
+        "include_in_linkedin": bool(v.include_in_linkedin),
+        "created_at": v.created_at.isoformat() if v.created_at else None,
+    }
+
+
+def _get_volunteer_or_404(db: Session, profile: CareerProfile, volunteer_id: int) -> VolunteerService:
+    entry = db.query(VolunteerService).filter_by(id=volunteer_id, career_profile_id=profile.id).one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Volunteer record not found.")
+    return entry
+
+
+@router.post("/volunteer-services")
+async def create_volunteer_service(
+    req: VolunteerIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    fields = _validated_volunteer_fields(req)
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Volunteer service records", VOLUNTEER_MIGRATION):
+        entry = VolunteerService(career_profile_id=profile.id, **fields)
+        db.add(entry)
+        db.commit()
+        db.refresh(entry)
+        return _volunteer_to_dict(entry)
+
+
+@router.get("/volunteer-services")
+async def list_volunteer_services(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Volunteer service records", VOLUNTEER_MIGRATION):
+        entries = (
+            db.query(VolunteerService)
+            .filter_by(career_profile_id=profile.id)
+            .order_by(VolunteerService.created_at.desc(), VolunteerService.id.desc())
+            .all()
+        )
+        return [_volunteer_to_dict(v) for v in entries]
+
+
+@router.put("/volunteer-services/{volunteer_id}")
+async def update_volunteer_service(
+    volunteer_id: int,
+    req: VolunteerIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    fields = _validated_volunteer_fields(req)
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Volunteer service records", VOLUNTEER_MIGRATION):
+        entry = _get_volunteer_or_404(db, profile, volunteer_id)
+        for key, value in fields.items():
+            setattr(entry, key, value)
+        db.commit()
+        db.refresh(entry)
+        return _volunteer_to_dict(entry)
+
+
+@router.delete("/volunteer-services/{volunteer_id}")
+async def delete_volunteer_service(
+    volunteer_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Volunteer service records", VOLUNTEER_MIGRATION):
+        entry = _get_volunteer_or_404(db, profile, volunteer_id)
+        db.delete(entry)
+        db.commit()
+        return {"deleted": True}
+
+
+# Military service (migration 0019, #407 / #400 item 5b): an optional section, separate from paid roles and from volunteer service.
+# It is never converted from a role or a volunteer record, never counted as employment, and has no rank field. Dates are optional
+# text the member types, never inferred. It reaches a LinkedIn draft only when the member switches include_in_linkedin on, and each
+# transferable skill must quote wording from this record's own duties or achievements.
+MILITARY_MIGRATION = "0019"
+
+
+class MilitaryIn(BaseModel):
+    organization: Short
+    role: Short
+    start_date: Tiny | None = None
+    end_date: Tiny | None = None
+    duties: Long | None = None
+    achievements: Long | None = None
+    transferable_skills: list[TransferableSkillIn] = Field(default_factory=list, max_length=20)
+    include_in_linkedin: bool = False
+
+
+def _validated_military_fields(req: MilitaryIn) -> dict:
+    organization = req.organization.strip()
+    role = req.role.strip()
+    if not organization or not role:
+        raise HTTPException(status_code=400, detail="An organization and a role are needed for a military service record.")
+    duties = (req.duties or "").strip() or None
+    achievements = (req.achievements or "").strip() or None
+    skills = _quoted_transferable_skills(req.transferable_skills, duties, achievements)
+    return {
+        "organization": organization,
+        "role": role,
+        "start_date": (req.start_date or "").strip() or None,
+        "end_date": (req.end_date or "").strip() or None,
+        "duties": duties,
+        "achievements": achievements,
+        "transferable_skills": skills,
+        "include_in_linkedin": bool(req.include_in_linkedin),
+    }
+
+
+def _military_to_dict(m: MilitaryService) -> dict:
+    return {
+        "id": m.id,
+        "organization": m.organization,
+        "role": m.role,
+        "start_date": m.start_date,
+        "end_date": m.end_date,
+        "duties": m.duties,
+        "achievements": m.achievements,
+        "transferable_skills": list(m.transferable_skills or []),
+        "include_in_linkedin": bool(m.include_in_linkedin),
+        "created_at": m.created_at.isoformat() if m.created_at else None,
+    }
+
+
+def _get_military_or_404(db: Session, profile: CareerProfile, military_id: int) -> MilitaryService:
+    entry = db.query(MilitaryService).filter_by(id=military_id, career_profile_id=profile.id).one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Military service record not found.")
+    return entry
+
+
+@router.post("/military-services")
+async def create_military_service(
+    req: MilitaryIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    fields = _validated_military_fields(req)
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Military service records", MILITARY_MIGRATION):
+        entry = MilitaryService(career_profile_id=profile.id, **fields)
+        db.add(entry)
+        db.commit()
+        db.refresh(entry)
+        return _military_to_dict(entry)
+
+
+@router.get("/military-services")
+async def list_military_services(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Military service records", MILITARY_MIGRATION):
+        entries = (
+            db.query(MilitaryService)
+            .filter_by(career_profile_id=profile.id)
+            .order_by(MilitaryService.created_at.desc(), MilitaryService.id.desc())
+            .all()
+        )
+        return [_military_to_dict(m) for m in entries]
+
+
+@router.put("/military-services/{military_id}")
+async def update_military_service(
+    military_id: int,
+    req: MilitaryIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    fields = _validated_military_fields(req)
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Military service records", MILITARY_MIGRATION):
+        entry = _get_military_or_404(db, profile, military_id)
+        for key, value in fields.items():
+            setattr(entry, key, value)
+        db.commit()
+        db.refresh(entry)
+        return _military_to_dict(entry)
+
+
+@router.delete("/military-services/{military_id}")
+async def delete_military_service(
+    military_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Military service records", MILITARY_MIGRATION):
+        entry = _get_military_or_404(db, profile, military_id)
+        db.delete(entry)
+        db.commit()
+        return {"deleted": True}
+
+
 class SkillIn(BaseModel):
     name: Short
     source_text: Medium | None = None
@@ -613,21 +969,72 @@ async def get_resume_draft(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
-    return _draft_to_dict(draft) if draft is not None else None
+    draft = live_draft(db, profile.id)  # the saved interview, whatever its age, until the member discards it
+    if draft is None:
+        return None
+    # The page keeps this token and sends it with its next round (see /resume-discover).
+    return {**_draft_to_dict(draft), "state_token": interview_state_token(profile.id, draft)}
+
+
+class ResumeDiscardRequest(BaseModel):
+    # The token from the page's last read, start or successful round. It travels in the body, not the URL, so it stays out of
+    # access logs. Missing or stale means the page is showing an older interview than the one saved now.
+    state_token: str | None = Field(default=None, max_length=128)
 
 
 @router.delete("/resume-draft")
 async def discard_resume_draft(
+    req: ResumeDiscardRequest | None = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
-    if draft is not None:
-        db.delete(draft)
-        db.commit()
+    # Locked and read under the lock, so the token is checked against the interview as it is saved now (#505). A page
+    # still showing an older interview must not delete a newer one that another tab or device saved.
+    draft = live_draft(db, profile.id, for_update=True)
+    if draft is None:
+        return {"discarded": True}
+    if not token_matches(profile.id, draft, req.state_token if req else None):
+        db.rollback()  # releases the row lock; the newer interview is kept and nothing is deleted
+        return _interview_changed_response()
+    db.delete(draft)
+    db.commit()
     return {"discarded": True}
+
+
+def _write_started_interview(db: Session, career_profile_id: int, result: dict) -> ResumeIngestionDraft:
+    # Locked, so two starts cannot both replace the same draft. A start always replaces the interview with a new revision,
+    # even when the result is identical, so every token from the earlier interview stops matching (PR #74, S5).
+    draft = live_draft(db, career_profile_id, for_update=True)
+    if draft is None:
+        draft = ResumeIngestionDraft(career_profile_id=career_profile_id)
+        db.add(draft)
+    draft.analysis_summary = result.get("analysis_summary")
+    draft.roles = result.get("roles") or []
+    draft.education = result.get("education") or []
+    draft.certifications = result.get("certifications") or []
+    draft.categories = result.get("categories") or []
+    draft.history = []
+    draft.pending_questions = result.get("questions") or []
+    draft.discovered_facts = []
+    draft.round_number = 1
+    draft.revision = new_interview_revision()
+    db.commit()
+    return draft
+
+
+def _save_started_interview(db: Session, career_profile_id: int, result: dict) -> ResumeIngestionDraft:
+    """Saves a started interview as the profile's one draft (#505).
+
+    Two first starts can both find no draft before either inserts. The unique career_profile_id lets one commit win, and the
+    other fails with IntegrityError. That start rolls back and replaces the winner's draft under the lock, so both starts end
+    with one draft and the later start is the saved interview, the same outcome as two starts in turn.
+    """
+    try:
+        return _write_started_interview(db, career_profile_id, result)
+    except IntegrityError:
+        db.rollback()
+        return _write_started_interview(db, career_profile_id, result)
 
 
 @router.post("/resume-start", dependencies=AI_ROUTE_GUARDS)
@@ -662,22 +1069,8 @@ async def resume_start(
         raise internal_error(e)
 
     profile = get_career_profile_or_404(db, current_user)
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
-    if draft is None:
-        draft = ResumeIngestionDraft(career_profile_id=profile.id)
-        db.add(draft)
-    draft.analysis_summary = result.get("analysis_summary")
-    draft.roles = result.get("roles") or []
-    draft.education = result.get("education") or []
-    draft.certifications = result.get("certifications") or []
-    draft.categories = result.get("categories") or []
-    draft.history = []
-    draft.pending_questions = result.get("questions") or []
-    draft.discovered_facts = []
-    draft.round_number = 1
-    db.commit()
-
-    return result
+    draft = _save_started_interview(db, profile.id, result)
+    return {**result, "state_token": interview_state_token(profile.id, draft)}
 
 
 class ResumeDiscoverRequest(BaseModel):
@@ -686,6 +1079,13 @@ class ResumeDiscoverRequest(BaseModel):
     history: BoundedList = []
     force_finish: bool = False
     round_number: int = Field(1, ge=1, le=50)  # Q2: stays inside the database integer; real interviews use a few rounds
+    # The token from the page's last read, start or successful round. Missing or stale means the page is out of date.
+    state_token: str | None = Field(default=None, max_length=128)
+
+
+def _interview_changed_response() -> JSONResponse:
+    # Plain English for the member, plus a code the page checks. Nothing from the request is echoed back.
+    return JSONResponse(status_code=409, content={"detail": INTERVIEW_CHANGED_MESSAGE, "code": INTERVIEW_CHANGED_CODE})
 
 
 @router.post("/resume-discover", dependencies=AI_ROUTE_GUARDS)
@@ -694,6 +1094,15 @@ async def resume_discover(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
+    # Check the draft and its state token BEFORE the AI call: a discarded or replaced interview must not send
+    # its submitted answers to the AI.
+    profile = get_career_profile_or_404(db, current_user)
+    draft = live_draft(db, profile.id)
+    if draft is None:
+        raise HTTPException(status_code=409, detail=DRAFT_GONE_MESSAGE)
+    if not token_matches(profile.id, draft, req.state_token):
+        return _interview_changed_response()
+
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
         result = await run_in_threadpool(
@@ -704,20 +1113,32 @@ async def resume_discover(
     except Exception as e:
         raise internal_error(e)
 
-    profile = get_career_profile_or_404(db, current_user)
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
-    if draft is not None:
-        draft.history = req.history
-        draft.categories = req.categories
-        if result.get("stage") == "confirm":
-            draft.discovered_facts = result.get("discovered_facts") or []
-            draft.pending_questions = []
-        else:
-            draft.pending_questions = result.get("questions") or []
-            draft.round_number = req.round_number + 1
-        db.commit()
+    # Write phase: lock the draft row and re-check it under the lock. The AI call took seconds, and another tab or device
+    # may have replaced the interview meanwhile. Nothing is written unless the token still matches the saved state.
+    draft = live_draft(db, profile.id, for_update=True)
+    if draft is None:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=DRAFT_GONE_MESSAGE)
+    if not token_matches(profile.id, draft, req.state_token):
+        db.rollback()  # releases the row lock; the stale round is discarded without a write
+        return _interview_changed_response()
+    # The member's raw answers are NOT kept in the saved draft once the AI has analysed them (2026-11-22 direction).
+    # Only structured results are stored: the questions still to ask and the suggested facts for review.
+    # The answers live in the member's own browser page for the duration of the interview and are cleared on save.
+    draft.history = []
+    draft.categories = req.categories
+    if result.get("stage") == "confirm":
+        draft.discovered_facts = result.get("discovered_facts") or []
+        draft.pending_questions = []
+    else:
+        draft.pending_questions = result.get("questions") or []
+        draft.round_number = req.round_number + 1
+    # A successful round is a new saved state, so it gets a new revision in the same commit (PR #74, S5). The page receives
+    # the new token in this response. A failed AI call never reaches this point, so its token stays valid for a retry.
+    draft.revision = new_interview_revision()
+    db.commit()
 
-    return result
+    return {**result, "state_token": interview_state_token(profile.id, draft)}
 
 
 class ConfirmedFactAssignment(BaseModel):
@@ -730,6 +1151,8 @@ class ResumeSaveRequest(BaseModel):
     education: BoundedDictList = []
     certifications: BoundedDictList = []
     confirmed_facts: list[ConfirmedFactAssignment] = Field(default_factory=list, max_length=500)
+    # The token from the page's last read, start or successful round (see /resume-discover). Missing or stale means the page is out of date.
+    state_token: str | None = Field(default=None, max_length=128)
 
 
 @router.post("/resume-save")
@@ -739,6 +1162,19 @@ async def save_resume_roles(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
+    # Saving interview results needs a saved interview draft. A discarded draft saves nothing to the profile.
+    # The draft row is locked, and the state token is checked under that lock (PR #74, S4 and S7b). A stale, missing,
+    # malformed or cross-account token writes nothing and deletes nothing, so a page left open in another tab cannot
+    # save over, or delete, a newer interview. The profile writes and the draft deletion commit together, at the end.
+    draft = live_draft(db, profile.id, for_update=True)
+    if draft is None:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=DRAFT_GONE_MESSAGE)
+    if not token_matches(profile.id, draft, req.state_token):
+        db.rollback()  # releases the row lock; nothing is written
+        return _interview_changed_response()
+    # Read before any write, so an unknown database state refuses the save with the draft and profile exactly as they were.
+    saved_ready = _confirmation_ready(db)
 
     roles = [dict(r) for r in req.roles]
     for fact in req.confirmed_facts:
@@ -853,7 +1289,14 @@ async def save_resume_roles(
         db.add(certification)
         created_certifications.append(certification)
 
-    db.commit()
+    # One commit: the profile writes and the draft deletion succeed or fail together. A failure rolls both back, so the
+    # member keeps the draft and can try again, and nothing is saved twice.
+    db.delete(draft)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     all_rows = (
         created_experiences + updated_experiences
         + created_education + updated_education
@@ -862,13 +1305,8 @@ async def save_resume_roles(
     for row in all_rows:
         db.refresh(row)
 
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
-    if draft is not None:
-        db.delete(draft)
-        db.commit()
-
     return {
-        "experiences": [_experience_to_dict(e) for e in created_experiences + updated_experiences],
+        "experiences": [_experience_to_dict(e, saved_ready) for e in created_experiences + updated_experiences],
         "education": [_education_to_dict(e) for e in created_education + updated_education],
         "certifications": [_certification_to_dict(c) for c in created_certifications + updated_certifications],
         "created_count": len(created_experiences) + len(created_education) + len(created_certifications),
@@ -902,17 +1340,84 @@ def _checked_job_description(text: str) -> str:
 
 
 def _bullet_sources(db: Session, profile: CareerProfile) -> list[dict]:
-    """For each profile role: does the candidate's own text (a description, or skills tied to that role) exist for bullets to come from?"""
-    experiences = db.query(Experience).filter_by(career_profile_id=profile.id).all()
+    """For each confirmed profile role: does the candidate's own text (a description, or skills tied to that role) exist for bullets to come from?
+    A role that still needs confirmation is not offered at all, so nothing is written from it."""
+    flagged = _flagged_role_ids(db, profile)
+    experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).all() if e.id not in flagged]
     tied = {s.experience_id for s in db.query(Skill).filter_by(career_profile_id=profile.id).all() if s.experience_id}
     return [{"title": e.title, "organization": e.organization, "has_source": bool((e.description or "").strip()) or e.id in tied} for e in experiences]
 
 
-def _build_profile_text(db: Session, profile: CareerProfile) -> str:
-    experiences = db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all()
+def _linkedin_volunteer_lines(db: Session, profile: CareerProfile) -> list[str]:
+    """Volunteer service the member chose to include for LinkedIn (include_in_linkedin). Labelled as unpaid service, never as a
+    job. Only saved wording goes in: duties, achievements and the transferable skills that quote them. Nothing is inferred."""
+    try:
+        chosen = (
+            db.query(VolunteerService)
+            .filter_by(career_profile_id=profile.id, include_in_linkedin=True)
+            .order_by(VolunteerService.id)
+            .all()
+        )
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        logger.error("LinkedIn draft: volunteer_services table missing (run `alembic upgrade head`): %s", e.__class__.__name__)
+        return []
+    if not chosen:
+        return []
+    lines = ["\nVOLUNTEER SERVICE (unpaid; the member chose to include these for LinkedIn. Not paid employment. Do not present it as a job):"]
+    for v in chosen:
+        dates = " – ".join(d for d in [v.start_date, v.end_date] if d)
+        lines.append(f"- {v.role}, volunteer with {v.organization}" + (f" ({dates})" if dates else ""))
+        for label, block in (("", v.duties), ("Achievement: ", v.achievements)):
+            for bullet in (block or "").split("\n"):
+                if bullet.strip():
+                    lines.append(f"  * {label}{bullet.strip()}")
+        for item in v.transferable_skills or []:
+            lines.append(f"  * Transferable skill: {item.get('skill', '')} (evidence: \"{item.get('evidence', '')}\")")
+    return lines
+
+
+def _linkedin_military_lines(db: Session, profile: CareerProfile) -> list[str]:
+    """Military service the member chose to include for LinkedIn (include_in_linkedin). A separate block from volunteer service, with
+    its own heading. Only saved wording goes in. No rank, leadership, qualification or date is added, and nothing is presented as a job."""
+    try:
+        chosen = (
+            db.query(MilitaryService)
+            .filter_by(career_profile_id=profile.id, include_in_linkedin=True)
+            .order_by(MilitaryService.id)
+            .all()
+        )
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        logger.error("LinkedIn draft: military_services table missing (run `alembic upgrade head`): %s", e.__class__.__name__)
+        return []
+    if not chosen:
+        return []
+    lines = ["\nMILITARY SERVICE (optional; the member chose to include these for LinkedIn. Use only the wording saved here. Do not add a rank, leadership, qualification or date that is not written here. Do not present it as a civilian job):"]
+    for m in chosen:
+        dates = " – ".join(d for d in [m.start_date, m.end_date] if d)
+        lines.append(f"- {m.role}, {m.organization}" + (f" ({dates})" if dates else ""))
+        for label, block in (("", m.duties), ("Achievement: ", m.achievements)):
+            for bullet in (block or "").split("\n"):
+                if bullet.strip():
+                    lines.append(f"  * {label}{bullet.strip()}")
+        for item in m.transferable_skills or []:
+            lines.append(f"  * Transferable skill: {item.get('skill', '')} (evidence: \"{item.get('evidence', '')}\")")
+    return lines
+
+
+def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = False) -> str:
+    """The text the AI sees. Roles that still need confirmation, and skills tied to them, are left out until the member confirms them.
+    Volunteer service is added only for the LinkedIn draft (linkedin=True) and only where the member chose it for LinkedIn."""
+    flagged = _flagged_role_ids(db, profile)
+    experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all() if e.id not in flagged]
     education = db.query(Education).filter_by(career_profile_id=profile.id).all()
     certifications = db.query(Certification).filter_by(career_profile_id=profile.id).all()
-    skills = db.query(Skill).filter_by(career_profile_id=profile.id).all()
+    skills = [s for s in db.query(Skill).filter_by(career_profile_id=profile.id).all() if s.experience_id not in flagged]
     skills_by_experience: dict[int, list[Skill]] = {}
     unassigned_skills: list[Skill] = []
     for s in skills:
@@ -956,6 +1461,10 @@ def _build_profile_text(db: Session, profile: CareerProfile) -> str:
             lines.append(f"- {c.name}" + (f" — {c.issuer}" if c.issuer else "") + (f" ({c.date})" if c.date else ""))
     else:
         lines.append("(none recorded yet)")
+
+    if linkedin:
+        lines.extend(_linkedin_volunteer_lines(db, profile))
+        lines.extend(_linkedin_military_lines(db, profile))
 
     return "\n".join(lines)
 
@@ -1033,7 +1542,9 @@ async def linkedin_skill_compare(
     saved skills. Read-only and no AI call; adding anything to the profile goes
     through the normal POST /skills."""
     profile = get_career_profile_or_404(db, current_user)
-    names = [s.name for s in db.query(Skill).filter_by(career_profile_id=profile.id).all()]
+    flagged = _flagged_role_ids(db, profile)
+    names = [s.name for s in db.query(Skill).filter_by(career_profile_id=profile.id).all() if s.experience_id not in flagged]
+    # Every saved role still matches here, so an unconfirmed role is not offered again as a duplicate. Only its skills are held back.
     roles = [{"title": e.title, "organization": e.organization} for e in db.query(Experience).filter_by(career_profile_id=profile.id).all()]
     return {**compare_skills(req.review, names), "roles_not_in_profile": compare_roles(req.review, roles)}
 
@@ -1063,8 +1574,11 @@ def _plan_fingerprint(db: Session, profile: CareerProfile, job_description: str)
     """What a saved term plan depends on: the posting, and the roles, education and certificates its evidence notes point at. Skills are left
     out on purpose (the keyword step itself saves skills, and the literal check is repeated against them), as are confirmed facts."""
     parts = [job_description.strip()]
+    flagged = _flagged_role_ids(db, profile)
     for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.id).all():
         parts.append("|".join(str(x or "") for x in (e.id, e.title, e.organization, e.start_date, e.end_date, e.description)))
+        if e.id in flagged:
+            parts.append("needs-confirmation")  # a plan saved while this role was confirmed is stale once it is flagged
     for ed in db.query(Education).filter_by(career_profile_id=profile.id).order_by(Education.id).all():
         parts.append("|".join(str(x or "") for x in (ed.id, ed.institution, ed.degree, ed.field_of_study, ed.graduation_date)))
     for c in db.query(Certification).filter_by(career_profile_id=profile.id).order_by(Certification.id).all():
@@ -1228,7 +1742,12 @@ async def job_build_resume(
     )
     db.add(version)
 
-    # (The gap-interview Q&A was already saved onto the scan before the AI call, above.)
+    # The gap-interview Q&A was saved onto the scan before the AI call (so a failed build can be retried). Now that the
+    # tailored resume is built, the raw answers are no longer needed: remove only that key, in the same commit as the resume.
+    # Everything else in the scan's result_data (the term plan, the match details) is kept.
+    if scan is not None and "qa_history" in (scan.result_data or {}):
+        scan.result_data = {k: v for k, v in scan.result_data.items() if k != "qa_history"}
+        db.add(scan)
     db.commit()
     db.refresh(version)
 
@@ -1328,12 +1847,26 @@ MAX_LINKEDIN_RESUME_BYTES = 5 * 1024 * 1024
 
 
 def _has_saved_facts(db: Session, profile: CareerProfile) -> bool:
-    """True when at least one role, education entry, certification, skill or language is saved. The profile text always has
-    its section headings, so it can't be used to tell an empty profile from a full one."""
+    """True when at least one role, education entry, certification, skill or language is saved, or a volunteer or military service
+    the member chose to include for LinkedIn. The profile text always has its section headings, so it can't be used to tell an
+    empty profile from a full one."""
     for model in (Experience, Education, Certification, Skill, Language):
         if db.query(model.id).filter_by(career_profile_id=profile.id).first() is not None:
             return True
-    return False
+    return _has_linkedin_service(db, profile, VolunteerService) or _has_linkedin_service(db, profile, MilitaryService)
+
+
+def _has_linkedin_service(db: Session, profile: CareerProfile, model) -> bool:
+    """An opted-in volunteer or military record counts only when include_in_linkedin is on, the same condition the draft uses.
+    Before its migration is applied the table is missing: that is logged and counts as no records, never as a crash."""
+    try:
+        return db.query(model.id).filter_by(career_profile_id=profile.id, include_in_linkedin=True).first() is not None
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        logger.error("LinkedIn draft: %s table missing (run `alembic upgrade head`): %s", model.__tablename__, e.__class__.__name__)
+        return False
 
 
 @router.post("/linkedin-build", dependencies=AI_ROUTE_GUARDS)
@@ -1346,7 +1879,7 @@ async def linkedin_build(
     profile = get_career_profile_or_404(db, current_user)
     if not _has_saved_facts(db, profile):
         raise HTTPException(status_code=400, detail="Add something to your Career Profile first, then build your LinkedIn draft.")
-    profile_text = _build_profile_text(db, profile)
+    profile_text = _build_profile_text(db, profile, linkedin=True)
 
     resume_text = ""
     if use_resume:
@@ -1700,9 +2233,11 @@ async def resume_version_suggestions(
 ):
     profile = get_career_profile_or_404(db, current_user)
     entry = _get_resume_version_or_404(db, profile, resume_version_id)
+    flagged = _flagged_role_ids(db, profile)
     experiences = [
         {"title": e.title, "organization": e.organization, "description": e.description or ""}
         for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.id).all()
+        if e.id not in flagged
     ]
     data = entry.resume_data or {}
     return {
@@ -2135,6 +2670,18 @@ def _saved_links(db: Session, profile: CareerProfile) -> list[dict] | None:
         return None
 
 
+def _saved_professional(db: Session, profile: CareerProfile) -> dict | None:
+    """The saved professional headline and summary. None only when migration 0016 is verified missing (not applied yet).
+    Any other database failure raises a retry-safe 503: it is never shown as blank text or as a false 'not applied' note."""
+    try:
+        return {"headline": profile.professional_headline, "summary": profile.professional_summary}
+    except (OperationalError, ProgrammingError) as e:
+        if _is_missing_schema(e):
+            db.rollback()
+            return None
+        raise _unknown_state(db, e, "We couldn’t load your headline and summary right now. Please try again in a moment.") from e
+
+
 def header_contact(contact_line: str | None, links: list | None) -> str | None:
     """The one plain-text line a resume header prints: the contact line, then each saved link without its https://.
     A link already written in the contact line is not repeated."""
@@ -2156,6 +2703,7 @@ async def get_profile(
     with schema_upgrade_guard(db, "Profile details"):
         out = _profile_basics(profile)
     out["links"] = _saved_links(db, profile)
+    out.update(_saved_professional(db, profile) or {"headline": None, "summary": None})
     return out
 
 
@@ -2189,6 +2737,84 @@ async def update_profile(
     else:
         out["links"] = _saved_links(db, profile)
     return out
+
+
+# --- Professional headline and summary (migration 0016): written by the member on the dashboard, and only saved here.
+# Its own route on purpose: the header save above never sends these fields, so it can never erase them. A field left
+# blank or omitted keeps what is saved. Removing them takes an explicit clear. Nothing here generates or changes them.
+
+PROFILE_HEADLINE_MAX = 120
+PROFILE_SUMMARY_MAX = 1000
+_HEADLINE_BAD_CHARS = re.compile(r"[\x00-\x1f\x7f]")  # any control character, tab included
+_SUMMARY_BAD_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # line breaks and tabs are kept
+BAD_TEXT_CHARS = "The text has characters we can’t save. Remove them and try again."
+
+
+class ProfileSummaryIn(BaseModel):
+    headline: str | None = None
+    summary: str | None = None
+    clear: bool = False  # True removes both; a blank field alone never does
+
+
+def clean_professional_headline(text: str | None) -> str | None:
+    """One line, plain text, at most PROFILE_HEADLINE_MAX characters. None means nothing was typed."""
+    value = (text or "").strip()
+    if not value:
+        return None
+    if "\n" in value or "\r" in value:
+        raise HTTPException(status_code=400, detail="Keep the headline to one line.")
+    if _HEADLINE_BAD_CHARS.search(value):
+        raise HTTPException(status_code=400, detail=BAD_TEXT_CHARS)
+    if len(value) > PROFILE_HEADLINE_MAX:
+        raise HTTPException(status_code=400, detail=f"The headline is too long ({PROFILE_HEADLINE_MAX} characters max).")
+    return value
+
+
+def clean_professional_summary(text: str | None) -> str | None:
+    """Plain text with its line breaks kept (Windows line ends become plain ones), at most PROFILE_SUMMARY_MAX characters."""
+    value = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not value:
+        return None
+    if _SUMMARY_BAD_CHARS.search(value):
+        raise HTTPException(status_code=400, detail=BAD_TEXT_CHARS)
+    if len(value) > PROFILE_SUMMARY_MAX:
+        raise HTTPException(status_code=400, detail=f"The summary is too long ({PROFILE_SUMMARY_MAX} characters max).")
+    return value
+
+
+@router.put("/profile/summary")
+async def update_professional_summary(
+    req: ProfileSummaryIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    if req.clear:
+        headline = summary = None
+    else:
+        headline = clean_professional_headline(req.headline)
+        summary = clean_professional_summary(req.summary)
+        if headline is None and summary is None:
+            raise HTTPException(status_code=400, detail="Write a headline or a summary to save. To remove both, choose Clear.")
+
+    profile = get_career_profile_or_404(db, current_user)
+    with schema_upgrade_guard(db, "Headline and summary", migration="0016"):
+        # Read before anything is written: a verified missing migration writes nothing, and an unknown state refuses the save.
+        before = _saved_professional(db, profile)
+        if before is None:
+            raise HTTPException(status_code=503, detail="Headline and summary are not available yet: the database upgrade has not been applied.")
+        if req.clear:
+            kept = {"headline": None, "summary": None}
+        else:
+            # A blank field keeps what is saved. The reply uses the values written by this save, not a read after it, so a failed
+            # read can never show the member's saved text as blank.
+            kept = {
+                "headline": headline if headline is not None else before["headline"],
+                "summary": summary if summary is not None else before["summary"],
+            }
+        profile.professional_headline = kept["headline"]
+        profile.professional_summary = kept["summary"]
+        db.commit()
+    return kept
 
 
 # --- Preferred resume layout (migration 0009): pick it once, every download menu starts on it.
@@ -2348,9 +2974,19 @@ def _opportunity_export(o: Opportunity) -> dict:
     }
 
 
+def _without_unconfirmed_roles(data: dict) -> dict:
+    """For employer-facing output: drop roles that still need confirmation, and skills tied to them. Nothing else changes."""
+    flagged = {e["id"] for e in data.get("experiences", []) if e.get("needs_confirmation")}
+    out = dict(data)
+    out["experiences"] = [e for e in data.get("experiences", []) if e["id"] not in flagged]
+    out["skills"] = [sk for sk in data.get("skills", []) if sk.get("experience_id") not in flagged]
+    return out
+
+
 def _collect_export(db: Session, profile: CareerProfile) -> dict:
     """Everything saved for this profile, as plain data. Shared by the data-file backup and the readable copy,
-    so the two can never disagree about what is saved."""
+    so the two can never disagree about what is saved. Roles that need confirmation are included, flagged."""
+    ready = _confirmation_ready(db)
     experiences = db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all()
     education = db.query(Education).filter_by(career_profile_id=profile.id).all()
     certifications = db.query(Certification).filter_by(career_profile_id=profile.id).all()
@@ -2389,6 +3025,28 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
         logger.error("Export: languages table missing (run `alembic upgrade head`): %s", e.__class__.__name__)
         languages, languages_unavailable = [], True
 
+    # Volunteer service records (migration 0018): not migrated yet -> the backup still works, and says so.
+    volunteer_unavailable = False
+    try:
+        volunteer = db.query(VolunteerService).filter_by(career_profile_id=profile.id).order_by(VolunteerService.id).all()
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        logger.error("Export: volunteer_services table missing (run `alembic upgrade head`): %s", e.__class__.__name__)
+        volunteer, volunteer_unavailable = [], True
+
+    # Military service records (migration 0019): same rule. Not migrated yet -> the backup still works, and says so.
+    military_unavailable = False
+    try:
+        military = db.query(MilitaryService).filter_by(career_profile_id=profile.id).order_by(MilitaryService.id).all()
+    except (OperationalError, ProgrammingError) as e:
+        db.rollback()
+        if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+            raise
+        logger.error("Export: military_services table missing (run `alembic upgrade head`): %s", e.__class__.__name__)
+        military, military_unavailable = [], True
+
     result = {
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "applications": [_application_to_dict(a) for a in applications],
@@ -2401,7 +3059,7 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
              "docx_base64": base64.b64encode(d.docx).decode("ascii")}
             for d in approved_documents
         ],
-        "experiences": [_experience_to_dict(e) for e in experiences],
+        "experiences": [_experience_to_dict(e, ready) for e in experiences],
         "education": [_education_to_dict(e) for e in education],
         "certifications": [_certification_to_dict(c) for c in certifications],
         "skills": [_skill_to_dict(s) for s in skills],
@@ -2409,8 +3067,19 @@ def _collect_export(db: Session, profile: CareerProfile) -> dict:
         "languages": [_language_to_dict(l) for l in languages],
         "resume_versions": [_resume_version_to_dict(v) for v in resumes],
     }
+    # Professional headline and summary (migration 0016): part of the backup. Before the upgrade, say so in the backup.
+    professional = _saved_professional(db, profile)
+    result["professional_profile"] = professional or {"headline": None, "summary": None}
+    if professional is None:
+        result["professional_profile_unavailable"] = "The headline and summary could not be included: the database upgrade has not been applied."
     if languages_unavailable:
-        result["languages_unavailable"] = "Languages could not be included: the database upgrade (migration 0008) has not been applied."
+        result["languages_unavailable"] = "Languages could not be included: the database upgrade has not been applied."
+    result["volunteer_services"] = [_volunteer_to_dict(v) for v in volunteer]
+    if volunteer_unavailable:
+        result["volunteer_services_unavailable"] = "Volunteer service records could not be included: the database upgrade has not been applied."
+    result["military_services"] = [_military_to_dict(m) for m in military]
+    if military_unavailable:
+        result["military_services_unavailable"] = "Military service records could not be included: the database upgrade has not been applied."
     return result
 
 
@@ -2435,7 +3104,7 @@ async def export_career_profile_readable(
     """The same snapshot as /export, laid out as a Word document a person can read or print. Only what is saved,
     only the caller's own records (the profile comes from the verified token, like every route here)."""
     profile = get_career_profile_or_404(db, current_user)
-    data = _collect_export(db, profile)
+    data = _without_unconfirmed_roles(_collect_export(db, profile))
     try:
         name, contact = profile.display_name, profile.contact_line
     except (OperationalError, ProgrammingError):
@@ -2493,7 +3162,7 @@ async def delete_my_account(
         for key, model in (
             ("opportunity_documents", OpportunityDocument), ("opportunities", Opportunity), ("applications", Application), ("resume_versions", ResumeVersion), ("scan_history", ScanHistory),
             ("skills", Skill), ("experiences", Experience), ("education", Education),
-            ("certifications", Certification), ("languages", Language), ("drafts", ResumeIngestionDraft),
+            ("certifications", Certification), ("languages", Language), ("volunteer_services", VolunteerService), ("military_services", MilitaryService), ("drafts", ResumeIngestionDraft),
         ):
             counts[key] = _delete_rows(db, model, career_profile_id=profile_id)
         db.query(CareerProfile).filter_by(id=profile_id).delete(synchronize_session=False)

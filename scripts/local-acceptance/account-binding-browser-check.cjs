@@ -1,0 +1,198 @@
+// Synthetic browser check for account binding on the career dashboard (#509, #458).
+// Loads the REAL frontend/career/login.html in Chromium. The Cognito SDK at its CDN URL is replaced by a fake that keeps the
+// signed-in user in sessionStorage the way the real SDK does; the API is answered by this script. Fictional members only.
+// No network beyond the local route handler: every other request is aborted and recorded.
+// Run from the repository root, with Playwright and Chromium available:  node scripts/local-acceptance/account-binding-browser-check.cjs
+// Prints one JSON object per scenario and width. Synthetic only: not a release gate and not a real sign-in.
+const fs = require("node:fs");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+const REPO = process.argv[2] || path.join(__dirname, "..", "..");
+const FRONTEND = path.join(REPO, "frontend");
+const APP = "https://app.example.test";
+const CLIENT = "5rfhr0o7799aa41a5odrt9i9hd";
+const A = "aaaaaaaa-0000-4000-8000-00000000000a";
+const B = "bbbbbbbb-0000-4000-8000-00000000000b";
+const NOTICE = /For your privacy/;
+
+const FAKE_SDK = `
+(function () {
+  var PREFIX = "CognitoIdentityServiceProvider.${CLIENT}.";
+  var store = window.sessionStorage;
+  function b64u(o) { return btoa(JSON.stringify(o)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, ""); }
+  function sessionFor(username) {
+    var sub = store.getItem(PREFIX + username + ".sub");
+    var seq = Number(store.getItem(PREFIX + username + ".seq") || "1");
+    var token = b64u({ alg: "RS256" }) + "." + b64u({ sub: sub, token_use: "access", seq: seq }) + ".sig";
+    return { isValid: function () { return true; },
+      getAccessToken: function () { return { getJwtToken: function () { return token; } }; },
+      getRefreshToken: function () { return { getToken: function () { return "refresh-" + username; } }; } };
+  }
+  function CognitoUser(o) { this.u = o.Username; }
+  CognitoUser.prototype.getSession = function (cb) {
+    if (!store.getItem(PREFIX + this.u + ".sub")) return cb(new Error("No current user"), null);
+    cb(null, sessionFor(this.u));
+  };
+  CognitoUser.prototype.refreshSession = function (rt, cb) {
+    // The refresh resolves to whichever member the scenario names (or the same member when none is named).
+    var next = store.getItem("fake.refreshTo") || this.u;
+    var seq = Number(store.getItem(PREFIX + next + ".seq") || "1");
+    store.setItem(PREFIX + next + ".seq", String(seq + 1));
+    store.setItem(PREFIX + "LastAuthUser", next);
+    cb(null, sessionFor(next));
+  };
+  CognitoUser.prototype.signOut = function (cb) { cb && cb(); };
+  // The SDK's own accessor for the sign-in name (#518): the page records it when it binds to an account.
+  CognitoUser.prototype.getUsername = function () { return this.u; };
+  function CognitoUserPool() {}
+  CognitoUserPool.prototype.getCurrentUser = function () {
+    var u = store.getItem(PREFIX + "LastAuthUser");
+    return u ? new CognitoUser({ Username: u }) : null;
+  };
+  function CognitoUserAttribute(o) { this.o = o; }
+  window.AmazonCognitoIdentity = { CognitoUserPool: CognitoUserPool, CognitoUser: CognitoUser, CognitoUserAttribute: CognitoUserAttribute };
+})();
+`;
+
+const TYPES = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".json": "application/json",
+  ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".webp": "image/webp" };
+
+function sub(token) {
+  try { return JSON.parse(Buffer.from(String(token).split(".")[1], "base64url").toString("utf8")); } catch (e) { return {}; }
+}
+
+// One browser context per scenario, so each starts with its own sessionStorage.
+async function runScenario(browser, name, width, scenario) {
+  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  const log = { api: [], external: [], pageErrors: [] };
+  const seed = {
+    user: scenario.seedUser || "member-a",
+    signedOut: !!scenario.signedOut,
+    refreshTo: scenario.refreshTo || null,
+  };
+  await context.addInitScript((s) => {
+    const P = "CognitoIdentityServiceProvider." + "5rfhr0o7799aa41a5odrt9i9hd" + ".";
+    if (!sessionStorage.getItem("seeded") && !s.signedOut) {
+      sessionStorage.setItem(P + "LastAuthUser", s.user);
+      sessionStorage.setItem(P + "member-a.sub", "aaaaaaaa-0000-4000-8000-00000000000a");
+      sessionStorage.setItem(P + "member-a.seq", "1");
+      sessionStorage.setItem(P + "member-b.sub", "bbbbbbbb-0000-4000-8000-00000000000b");
+      sessionStorage.setItem(P + "member-b.seq", "1");
+      sessionStorage.setItem("seeded", "1");
+    }
+    if (s.refreshTo) sessionStorage.setItem("fake.refreshTo", s.refreshTo); else sessionStorage.removeItem("fake.refreshTo");
+    sessionStorage.setItem("loads", String(Number(sessionStorage.getItem("loads") || "0") + 1));
+  }, seed);
+
+  let me401Left = scenario.me401 || 0;
+  await context.route("**/*", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.hostname === "app.example.test") {
+      if (url.pathname.startsWith("/api/")) {
+        const token = (req.headers()["authorization"] || "").replace(/^Bearer /, "");
+        const claims = token ? sub(token) : {};
+        log.api.push({ path: url.pathname, method: req.method(), sub: claims.sub || null, seq: claims.seq || null });
+        if (url.pathname === "/api/career/me") {
+          if (me401Left > 0) { me401Left -= 1; return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ detail: "expired" }) }); }
+          if (!token) return route.fulfill({ status: 401, contentType: "application/json", body: "{}" });
+          return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ id: 1, email: "member@example.invalid", consent_given: false }) });
+        }
+        return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ detail: "not stubbed in this check" }) });
+      }
+      if (url.pathname === "/career/login.html") {
+        // The fake SDK has no published hash, so the integrity check on this one tag is removed for the check only.
+        let html = fs.readFileSync(path.join(FRONTEND, "career", "login.html"), "utf8");
+        html = html.replace(/ integrity="sha384-[^"]+"/, "");
+        return route.fulfill({ status: 200, contentType: "text/html", body: html });
+      }
+      const file = path.join(FRONTEND, decodeURIComponent(url.pathname).replace(/\/$/, "/index.html"));
+      if (file.startsWith(FRONTEND) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+        return route.fulfill({ status: 200, contentType: TYPES[path.extname(file)] || "application/octet-stream", body: fs.readFileSync(file) });
+      }
+      return route.fulfill({ status: 404, contentType: "text/plain", body: "not found" });
+    }
+    if (url.hostname === "cdn.jsdelivr.net" && url.pathname.includes("amazon-cognito-identity")) {
+      return route.fulfill({ status: 200, contentType: "application/javascript", body: FAKE_SDK });
+    }
+    log.external.push(url.hostname + url.pathname);
+    return route.abort();
+  });
+
+  const page = await context.newPage();
+  page.on("pageerror", (e) => log.pageErrors.push(String(e && e.message || e)));
+  await page.goto(APP + "/career/login.html");
+  const loads = async () => Number(await page.evaluate(() => sessionStorage.getItem("loads")));
+  const shown = async (sel) => page.evaluate((s) => { const el = document.querySelector(s); return !!el && !el.hidden && el.offsetParent !== null; }, sel);
+  const text = async (sel) => page.evaluate((s) => { const el = document.querySelector(s); return el ? el.textContent : ""; }, sel);
+  // Waits until the page reports a state (a reload or a restore takes a moment).
+  async function until(fn, ms = 15000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      try { if (await fn()) return true; } catch (e) { /* page is reloading */ }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
+  }
+
+  const result = { name, width, checks: {} };
+  if (scenario.kind === "signed-out-keyboard") {
+    // A signed-out visit: the sign-in form is shown, and Tab from the top of the page reaches a field or button inside it.
+    result.checks.signInFormShown = await until(() => shown("#step-login"));
+    let reached = false;
+    for (let i = 0; i < 12 && !reached; i += 1) {
+      await page.keyboard.press("Tab");
+      reached = await page.evaluate(() => { const a = document.activeElement; const box = document.getElementById("step-login"); return !!a && !!box && box.contains(a); });
+    }
+    result.checks.keyboardReachesSignIn = reached;
+  } else if (scenario.kind === "switch-or-stay") {
+    // The member is on the consent step, then the same tab's sign-in changes (or does not), then the page comes back from back/forward.
+    await until(() => shown("#step-consent"));
+    if (scenario.switchTo) {
+      await page.evaluate((to) => { sessionStorage.setItem("CognitoIdentityServiceProvider.5rfhr0o7799aa41a5odrt9i9hd.LastAuthUser", to); }, scenario.switchTo);
+    }
+    await page.evaluate(() => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
+    result.checks.reloadedToLogin = await until(async () => (await loads()) >= 2 && (await shown("#step-login")));
+    result.checks.noticeShown = scenario.switchTo ? await until(async () => NOTICE.test(await text("#login-error"))) : null;
+    // Whatever the outcome, the page is not left hidden: a restored copy is shown again once its account is verified, or the page reloads.
+    result.checks.mainShownAfterRestore = await until(async () => !(await page.evaluate(() => document.getElementById("main-content").hidden)));
+    result.checks.loads = await loads();
+  } else {
+    // Restored session: the first call to /api/career/me decides the outcome.
+    if (scenario.expectNotice) {
+      result.checks.noticeShown = await until(async () => NOTICE.test(await text("#login-error")) && (await shown("#step-login")));
+    } else {
+      result.checks.consentShown = await until(() => shown("#step-consent"));
+    }
+    result.checks.loads = await loads();
+  }
+  await new Promise((r) => setTimeout(r, 400));
+  result.checks.loads = await loads();
+  result.checks.noHorizontalScroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  result.api = log.api.filter((c) => c.path === "/api/career/me").map((c) => ({ sub: c.sub === A ? "A" : c.sub === B ? "B" : c.sub, seq: c.seq }));
+  result.sentToB = log.api.some((c) => c.sub === B);
+  result.external = log.external;
+  result.pageErrors = log.pageErrors;
+  await context.close();
+  return result;
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const out = [];
+  const scenarios = [
+    { name: "P1 cross-account refresh fails closed", seedUser: "member-a", refreshTo: "member-b", me401: 1, expectNotice: true },
+    { name: "same-account refresh recovers (control)", seedUser: "member-a", refreshTo: null, me401: 1 },
+    { name: "back/forward after a switch of account reloads", kind: "switch-or-stay", seedUser: "member-a", switchTo: "member-b" },
+    { name: "back/forward with the same account stays (control)", kind: "switch-or-stay", seedUser: "member-a", switchTo: null },
+    { name: "signed-out: sign-in form shown and reachable by keyboard", kind: "signed-out-keyboard", signedOut: true },
+  ];
+  for (const width of [320, 390, 768, 1280]) {
+    for (const s of scenarios) {
+      out.push(await runScenario(browser, s.name, width, s));
+    }
+  }
+  await browser.close();
+  console.log(JSON.stringify(out, null, 2));
+})().catch((e) => { console.error(e); process.exit(1); });
