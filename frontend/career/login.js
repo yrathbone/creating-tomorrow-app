@@ -69,10 +69,12 @@ function isTransientAuthError(err) {
 // The session can't be restored or refreshed: drop the local session, forget the
 // in-memory token, and reload so every in-memory piece of the dashboard is gone
 // and the signed-out login page is shown (with a short note).
-function endSessionAndShowLogin(message) {
+// (#517) keepStoredSignIn is used when this page closes because the sign-in changed: the tab's stored sign-in then belongs to the account that signed
+// in last, so it is left exactly as it is.
+function endSessionAndShowLogin(message, { keepStoredSignIn = false } = {}) {
   if (sessionEnding) return;
   sessionEnding = true;
-  clearCognitoSessionKeys();
+  if (!keepStoredSignIn) clearCognitoSessionKeys();
   currentAccessToken = null;
   try { window.sessionStorage.setItem(AUTH_NOTICE_KEY, message || SESSION_ENDED_MESSAGE); } catch (e) { /* no notice */ }
   window.location.reload();
@@ -106,8 +108,18 @@ function currentPageOwnerSub() {
   return pageIsLocked() ? null : pageOwnerSub;
 }
 
-// Fail closed: the page's account changed, ended, or cannot be identified. The session is ended and the page reloads to the sign-in form.
+// Fail closed: this page's account is not the one signed in here now, or a session call for it went stale. The page locks and reloads to the
+// sign-in form. (#517) The tab's stored sign-in is NOT cleared: it belongs to the account that signed in last, and clearing it would remove that
+// newer sign-in. Nothing here is sent or shown from the old account.
 function failClosedOnAccountChange() {
+  accountLocked = true;
+  currentAccessToken = null;
+  endSessionAndShowLogin(ACCOUNT_CHANGED_MESSAGE, { keepStoredSignIn: true });
+}
+
+// (#517) A token whose account cannot be read at all cannot be attributed to either account, so this tab's sign-in is cleared as before. Clearing
+// also prevents a reload loop: a restored sign-in that cannot be read would otherwise fail closed again on every load.
+function failClosedUnreadableAccount() {
   accountLocked = true;
   currentAccessToken = null;
   endSessionAndShowLogin(ACCOUNT_CHANGED_MESSAGE);
@@ -129,11 +141,17 @@ async function confirmPageOwner() {
     subject = tokenSubject((await getValidSession()).getAccessToken().getJwtToken());
   } catch (err) {
     if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+    // (#517) A stale session call means the sign-in changed: the page closes and the newer sign-in is left alone.
+    if (err && err.code === "ACCOUNT_CHANGED") { failClosedOnAccountChange(); throw new Error(ACCOUNT_CHANGED_MESSAGE); }
     if (isTransientAuthError(err)) throw new Error("Couldn’t reach the sign-in service. Please try again.");
   }
   // A lock that happened while the check was running wins over whatever the sign-in service answered.
   if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
-  if (!subject || subject !== pageOwnerSub) {
+  if (!subject) {
+    failClosedUnreadableAccount();
+    throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  }
+  if (subject !== pageOwnerSub) {
     failClosedOnAccountChange();
     throw new Error(ACCOUNT_CHANGED_MESSAGE);
   }
@@ -180,7 +198,11 @@ async function authedFetch(path, options = {}) {
   if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
   // Nothing is sent unless the token is for this page's account. A page with no account yet takes the account of this first token.
   const subject = tokenSubject(token);
-  if (!subject || (pageOwnerSub && subject !== pageOwnerSub)) {
+  if (!subject) {
+    failClosedUnreadableAccount();
+    throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  }
+  if (pageOwnerSub && subject !== pageOwnerSub) {
     failClosedOnAccountChange();
     throw new Error(ACCOUNT_CHANGED_MESSAGE);
   }

@@ -142,11 +142,16 @@ function createStagedStorage(base) {
   };
 }
 
-// Applies a staged session call to this tab only if it is still current: same epoch, the page still open, and the sign-in pointer still names this
-// account (or names nothing). A stale call writes nothing (#516).
-function commitStagedIfCurrent(staged, epoch, username) {
+// True while an SDK session call that started in `epoch` for `username` may still apply its answer: no sign-in, sign-out, clear or deletion has
+// moved the epoch, the page is still open, and the tab's sign-in pointer names this account or none (#516, #517).
+function callIsCurrent(epoch, username) {
   const pointer = cognitoSessionStorage.getItem(COGNITO_LAST_USER_KEY);
-  if (sessionEpoch !== epoch || !sessionStillCurrent() || (pointer && pointer !== username)) return false;
+  return sessionEpoch === epoch && sessionStillCurrent() && (!pointer || pointer === username);
+}
+
+// Applies a staged session call to this tab only if it is still current (#516). A stale call writes nothing.
+function commitStagedIfCurrent(staged, epoch, username) {
+  if (!callIsCurrent(epoch, username)) return false;
   staged.commit();
   return true;
 }
@@ -154,15 +159,17 @@ function commitStagedIfCurrent(staged, epoch, username) {
 // Restores the saved session through the SDK. Resolves with a valid
 // CognitoUserSession (the SDK refreshes expired tokens with the refresh token);
 // rejects when there is no session or it can no longer be refreshed.
+// (#517) A call in flight is shared only within one sign-in epoch: a caller after a newer sign-in never receives an older account's session.
 let sessionInFlight = null;
+let sessionInFlightEpoch = -1;
 function getValidSession() {
-  if (sessionInFlight) return sessionInFlight;
-  sessionInFlight = new Promise((resolve, reject) => {
+  if (sessionInFlight && sessionInFlightEpoch === sessionEpoch) return sessionInFlight;
+  const epoch = sessionEpoch;
+  const promise = new Promise((resolve, reject) => {
     const current = userPool.getCurrentUser();
     if (!current) return reject(new Error("No saved session."));
     if (!sessionStillCurrent()) return reject(staleSessionError());
     const username = current.getUsername();
-    const epoch = sessionEpoch;
     const staged = createStagedStorage(cognitoSessionStorage);
     const cognitoUser = new AmazonCognitoIdentity.CognitoUser({ Username: username, Pool: userPool, Storage: staged });
     cognitoUser.getSession((err, session) => {
@@ -173,15 +180,19 @@ function getValidSession() {
       resolve(session);
     });
   });
-  const clear = () => { sessionInFlight = null; };
-  sessionInFlight.then(clear, clear);
-  return sessionInFlight;
+  sessionInFlight = promise;
+  sessionInFlightEpoch = epoch;
+  const clear = () => { if (sessionInFlight === promise) sessionInFlight = null; };
+  promise.then(clear, clear);
+  return promise;
 }
 
 // Asks the SDK for a brand-new access token with the stored refresh token. Used
 // once when the backend rejects a token the browser still believed was valid.
 // (#516) ownerSub is the account this page belongs to. The refresh is started only while the page is open, its tokens are written to the tab only
 // if the call is still current and the answer is for that same account, and a late or foreign answer is dropped.
+// (#517) Currency is checked after each SDK step, before the next provider call and before any write. A call that goes stale answers with
+// staleSessionError and writes nothing, so a stale NotAuthorized is never reported, or acted on, as this account's own session ending.
 function forceRefreshSession(ownerSub) {
   return new Promise((resolve, reject) => {
     const current = userPool.getCurrentUser();
@@ -193,14 +204,20 @@ function forceRefreshSession(ownerSub) {
     const staged = createStagedStorage(cognitoSessionStorage);
     const cognitoUser = new AmazonCognitoIdentity.CognitoUser({ Username: username, Pool: userPool, Storage: staged });
     cognitoUser.getSession((err, session) => {
-      if (err || !session) return reject(err || new Error("No saved session."));
+      // The session call may have refreshed the tokens on the way. If it is stale, no second refresh is started.
+      if (!callIsCurrent(epoch, username)) return reject(staleSessionError());
+      if (err || !session) {
+        staged.commit(); // this account's own failure: the SDK's removal of its keys applies
+        return reject(err || new Error("No saved session."));
+      }
       cognitoUser.refreshSession(session.getRefreshToken(), (refreshErr, fresh) => {
+        if (!callIsCurrent(epoch, username)) return reject(staleSessionError());
         if (refreshErr || !fresh) {
-          commitStagedIfCurrent(staged, epoch, username); // a current NotAuthorized clears this account's keys, as the SDK intends
+          staged.commit(); // a current NotAuthorized clears this account's keys, as the SDK intends
           return reject(refreshErr || new Error("Refresh failed."));
         }
         if (!ownerSub || tokenSubject(fresh.getAccessToken().getJwtToken()) !== ownerSub) return reject(staleSessionError());
-        if (!commitStagedIfCurrent(staged, epoch, username)) return reject(staleSessionError());
+        staged.commit();
         resolve(fresh);
       });
     });
