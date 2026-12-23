@@ -49,7 +49,10 @@ from models import Application, ApplicationInterview, CareerProfile, Certificati
 from limits import BoundedDict, BoundedDictList, BoundedList, Long, Medium, Short, Tiny
 from errors import internal_error
 from ai_status import ai_failure
+import abuse_guard
 from abuse_guard import user_ai_guard
+from career import question_speech
+from career.question_speech import SpeechError, synthesize_speech
 from download_names import attachment_headers
 from profile_copy import build_profile_copy_bytes
 from resume_builder import build_match_recap_bytes, build_resume_bytes
@@ -1081,6 +1084,68 @@ async def resume_discover(
     db.commit()
 
     return {**result, "state_token": interview_state_token(profile.id, draft)}
+
+
+# --- Optional spoken interview question (#506, interview speech pilot). Off by default; see career/question_speech.py.
+# The text is read from the saved interview here, never from the browser. Only a speakable question goes to the provider.
+class ResumeSpeechRequest(BaseModel):
+    question_id: Short
+    # The token from the page's last read, start or successful round. Missing or stale means the page is out of date.
+    state_token: str | None = Field(default=None, max_length=128)
+
+
+def require_speech_enabled() -> None:
+    if not question_speech.speech_enabled():
+        raise HTTPException(status_code=404, detail="Not found.")
+
+
+@router.get("/resume-question-speech/status")
+async def resume_question_speech_status(current_user: User = Depends(get_current_user)):
+    # Tells the page whether to show the listen controls. It reveals no setting, no key and no voice.
+    enabled = question_speech.speech_enabled()
+    return {"enabled": enabled, "max_chars": question_speech.max_chars() if enabled else 0}
+
+
+# Order matters: sign-in first (a bad token gets 401 whatever the flag), then consent, then the flag, then the limiter, so a
+# refused request never uses a limiter slot.
+@router.post(
+    "/resume-question-speech",
+    dependencies=[Depends(get_current_user), Depends(require_profile), Depends(require_speech_enabled), Depends(user_ai_guard)],
+)
+async def resume_question_speech(
+    req: ResumeSpeechRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = get_career_profile_or_404(db, current_user)
+    draft = live_draft(db, profile.id)
+    if draft is None:
+        raise HTTPException(status_code=409, detail=DRAFT_GONE_MESSAGE)
+    if not token_matches(profile.id, draft, req.state_token):
+        return _interview_changed_response()
+    text = question_speech.find_question(draft.pending_questions, req.question_id)
+    if text is None:
+        raise HTTPException(status_code=404, detail=question_speech.QUESTION_GONE_MESSAGE)
+    record = [draft.roles, draft.education, draft.certifications, draft.discovered_facts, draft.analysis_summary]
+    if question_speech.refusal_reason(text, question_speech.member_words(record), question_speech.max_chars()) is not None:
+        return JSONResponse(
+            status_code=422,
+            content={"detail": question_speech.NOT_SPEAKABLE_MESSAGE, "code": "not_speakable"},
+        )
+    # All members together: a ceiling on the provider bill, on top of the per-account limit in user_ai_guard.
+    allowed, wait = abuse_guard.LIMITER.check("speech:global", abuse_guard.rules_from_env("RATE_LIMIT_SPEECH_GLOBAL"))
+    if not allowed:
+        raise HTTPException(status_code=429, detail=abuse_guard.RATE_MESSAGE, headers={"Retry-After": str(wait)})
+    release_db_connection(db)  # don't hold a database connection during the provider call
+    try:
+        audio = await run_in_threadpool(synthesize_speech, text)
+    except SpeechError as e:
+        # Plain message and a code only: no provider reply, key, voice identifier or question text is returned or logged.
+        status = 504 if e.kind == "timeout" else 503
+        message = question_speech.SPEECH_MESSAGES.get(e.kind, question_speech.SPEECH_UNAVAILABLE_MESSAGE)
+        return JSONResponse(status_code=status, content={"detail": message, "code": "speech_unavailable"})
+    # The audio is returned for this one request and is not stored anywhere.
+    return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 class ConfirmedFactAssignment(BaseModel):

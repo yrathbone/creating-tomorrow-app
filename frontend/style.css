@@ -656,6 +656,28 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   font-weight: 400;
 }
 
+/* Optional "Listen" controls for one interview question (#506). They wrap on narrow screens; the status line takes a full row. */
+.speech-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0 0 0.75rem;
+}
+
+.speech-row .speech-status {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.speech-speed-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 400;
+}
+
 footer {
   text-align: center;
   color: var(--muted);
