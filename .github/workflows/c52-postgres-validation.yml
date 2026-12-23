@@ -9,7 +9,7 @@ name: C-52 PostgreSQL validation (review branch)
 on:
   workflow_dispatch:
   push:
-    branches: [claude/loving-hamilton-dx27up]
+    branches: [claude/loving-hamilton-dx27up, claude/loving-hamilton-vgax19]
 
 permissions:
   contents: read
