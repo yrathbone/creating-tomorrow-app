@@ -78,7 +78,56 @@ function endSessionAndShowLogin(message) {
   window.location.reload();
 }
 
+// Account binding (#509, from the #458 P1). This page belongs to ONE verified account: the account of the first valid session it holds.
+// Every protected request, refresh, retry and late response is checked against that account. A different account, a logout, or a token
+// whose account cannot be read ends the page's session (fail closed): nothing is sent, and nothing from the old account is shown.
+// The check reads the `sub` claim of the access token the SDK returned, only to compare accounts. The server still checks the token itself.
+let pageOwnerSub = null;
+let accountLocked = false;
+const ACCOUNT_CHANGED_MESSAGE = "For your privacy, this page was closed because the sign-in changed. Please sign in again.";
+
+// The `sub` claim of an access token, or null if it cannot be read.
+function tokenSubject(token) {
+  try {
+    const part = String(token || "").split(".")[1];
+    if (!part) return null;
+    const base64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const sub = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="))).sub;
+    return typeof sub === "string" && sub ? sub : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// The account this page belongs to, or null before its first verified session or after it was locked. The job and suggestion scripts ask this.
+function currentPageOwnerSub() {
+  return accountLocked ? null : pageOwnerSub;
+}
+
+// Fail closed: the page's account changed, ended, or cannot be identified. The session is ended and the page reloads to the sign-in form.
+function failClosedOnAccountChange() {
+  accountLocked = true;
+  currentAccessToken = null;
+  endSessionAndShowLogin(ACCOUNT_CHANGED_MESSAGE);
+}
+
+// Confirms that the session still belongs to this page's account. Run after every response, so a result that arrives after a switch,
+// a logout or an account change is never handed back to the page. A transient sign-in service error is reported as such, not as a change.
+async function confirmPageOwner() {
+  let subject = null;
+  try {
+    subject = tokenSubject((await getValidSession()).getAccessToken().getJwtToken());
+  } catch (err) {
+    if (isTransientAuthError(err)) throw new Error("Couldn’t reach the sign-in service. Please try again.");
+  }
+  if (!subject || subject !== pageOwnerSub) {
+    failClosedOnAccountChange();
+    throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  }
+}
+
 async function authedFetch(path, options = {}) {
+  if (accountLocked) throw new Error(ACCOUNT_CHANGED_MESSAGE);
   const send = (token) => {
     const headers = Object.assign({}, options.headers, { Authorization: "Bearer " + token });
     return fetch(path, Object.assign({}, options, { headers }));
@@ -91,12 +140,19 @@ async function authedFetch(path, options = {}) {
     if (!isTransientAuthError(err)) endSessionAndShowLogin();
     throw new Error(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
   }
+  // Nothing is sent unless the token is for this page's account. A page with no account yet takes the account of this first token.
+  const subject = tokenSubject(token);
+  if (!subject || (pageOwnerSub && subject !== pageOwnerSub)) {
+    failClosedOnAccountChange();
+    throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  }
+  pageOwnerSub = subject;
   currentAccessToken = token;
   let res = await send(token);
 
   if (res.status === 401) {
-    // The browser thought the token was valid but the server did not: ask the SDK for
-    // one fresh token and retry once. If that fails too, the session is over.
+    // The browser thought the token was valid but the server did not: ask the SDK for one fresh token and retry once, for the SAME account
+    // only. The server refused the first request before it did anything, so the retry repeats nothing. If that fails too, the session is over.
     let retryToken = null;
     try {
       retryToken = (await forceRefreshSession()).getAccessToken().getJwtToken();
@@ -107,6 +163,11 @@ async function authedFetch(path, options = {}) {
       endSessionAndShowLogin();
       throw new Error(SESSION_ENDED_MESSAGE);
     }
+    // A refreshed token for anyone else is never used: this request carries this account's data.
+    if (tokenSubject(retryToken) !== subject) {
+      failClosedOnAccountChange();
+      throw new Error(ACCOUNT_CHANGED_MESSAGE);
+    }
     currentAccessToken = retryToken;
     res = await send(retryToken);
     if (res.status === 401) {
@@ -114,6 +175,8 @@ async function authedFetch(path, options = {}) {
       throw new Error(SESSION_ENDED_MESSAGE);
     }
   }
+  // A late result: if the account changed or the session ended while this request was in flight, the result is not handed back.
+  await confirmPageOwner();
   return res;
 }
 
@@ -923,8 +986,14 @@ if (document.readyState === "loading") {
 }
 
 // Back/forward can bring back an in-memory copy of the dashboard from before Sign Out.
+// Back/forward can also bring back a copy from before a different account signed in here: keep it only if the same account is still signed in.
 window.addEventListener("pageshow", (e) => {
-  if (e.persisted && !hasStoredSessionKeys()) window.location.reload();
+  if (!e.persisted) return;
+  if (!hasStoredSessionKeys()) {
+    window.location.reload();
+    return;
+  }
+  confirmPageOwner().catch(() => { /* a transient error keeps the copy; a change has already reloaded the page */ });
 });
 
 // Everything that happens once there is a valid access token (a normal sign-in, or the first sign-in of an invited person).
