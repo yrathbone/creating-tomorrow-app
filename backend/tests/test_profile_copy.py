@@ -208,3 +208,38 @@ class ReadableCopyRoute(OwnershipTestCase):
         paragraphs, cells = text_of(res.content)
         self.assertNotIn("VOLUNTEER SERVICE", paragraphs)
         self.assertNotIn("Other Charity", "\n".join(paragraphs + cells))
+
+
+# -- #528 item 3: the saved headline and summary section, its unavailable note, and partly filled text (synthetic data only) ----
+
+class ProfessionalSectionCopy(unittest.TestCase):
+    NOTE = "The headline and summary could not be included: the database upgrade has not been applied."
+
+    def paragraphs_for(self, professional, unavailable=None):
+        data = dict(SAMPLE, professional_profile=professional)
+        if unavailable:
+            data["professional_profile_unavailable"] = unavailable
+        return text_of(build_profile_copy_bytes(data, "Yovana Rathbone", None))[0]
+
+    def test_a_summary_without_a_headline_adds_no_empty_line_and_keeps_each_line(self):
+        paragraphs = self.paragraphs_for({"headline": "", "summary": "Line one\n\n   Line   two  \n"})
+        at = paragraphs.index("PROFESSIONAL HEADLINE AND SUMMARY")
+        self.assertEqual(paragraphs[at + 1:at + 3], ["Line one", "Line two"])
+        self.assertNotIn("", paragraphs[at + 1:paragraphs.index("WORK EXPERIENCE")])
+
+    def test_a_headline_alone_is_shown_in_plain_words_with_no_summary_lines(self):
+        paragraphs = self.paragraphs_for({"headline": "  Data   analyst  ", "summary": None})
+        at = paragraphs.index("PROFESSIONAL HEADLINE AND SUMMARY")
+        self.assertEqual(paragraphs[at + 1], "Data analyst")
+        self.assertEqual(paragraphs[at + 2], "WORK EXPERIENCE")
+
+    def test_an_unavailable_note_is_stated_under_the_heading_once_and_no_text_is_invented(self):
+        paragraphs = self.paragraphs_for({"headline": None, "summary": None}, unavailable=self.NOTE)
+        at = paragraphs.index("PROFESSIONAL HEADLINE AND SUMMARY")
+        self.assertEqual(paragraphs[at + 1], self.NOTE)
+        self.assertLess(at, paragraphs.index("WORK EXPERIENCE"))
+        self.assertEqual(paragraphs.count(self.NOTE), 1)
+
+    def test_nothing_saved_and_no_note_leaves_the_section_out(self):
+        paragraphs = self.paragraphs_for({"headline": None, "summary": " \n "})
+        self.assertNotIn("PROFESSIONAL HEADLINE AND SUMMARY", paragraphs)

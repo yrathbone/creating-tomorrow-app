@@ -148,25 +148,52 @@ class ExperienceIn(BaseModel):
     confirmation_reason: Literal["incomplete", "disputed", "dates_uncertain"] | None = None
 
 
+ROLE_CHECK_RETRY = "We couldn’t check which roles still need confirmation right now. Please try again in a moment."
+
+
+def _is_missing_schema(e: Exception) -> bool:
+    """True only when the database itself reports a missing table or column. Checked against the driver's own message, so text a
+    member typed and echoed in the statement can never make a failure look like a missing migration."""
+    return any(h in str(getattr(e, "orig", None) or e).lower() for h in _MISSING_SCHEMA_HINTS)
+
+
+def _unknown_state(db: Session, e: Exception, message: str) -> HTTPException:
+    """A database failure that is not a verified missing table or column (a dropped connection, a timeout, a lock, a programming error).
+    Nothing is guessed from it: the caller raises the returned 503 and the member is asked to try again. Logs the error class only."""
+    db.rollback()
+    logger.error("Database check could not be completed (%s); the request was refused", e.__class__.__name__)
+    return HTTPException(status_code=503, detail=message)
+
+
 def _confirmation_ready(db: Session) -> bool:
-    """True once migration 0017 is applied. Asked of the database itself, so no route reads or writes a missing column."""
+    """True once migration 0017 is applied. Asked of the database itself, so no route reads or writes a missing column.
+    False only when the database verifies that both columns are missing. Any other failure raises a retry-safe 503: an unknown state
+    is never taken for 'not applied', which would show an unconfirmed role as confirmed or send it to the AI."""
     try:
         columns = {c["name"] for c in inspect(db.connection()).get_columns("experiences")}
-    except (OperationalError, ProgrammingError):
-        db.rollback()
+    except (OperationalError, ProgrammingError) as e:
+        if _is_missing_schema(e):
+            db.rollback()
+            return False
+        raise _unknown_state(db, e, ROLE_CHECK_RETRY) from e
+    present = {"needs_confirmation", "confirmation_reason"} & columns
+    if not present:
         return False
-    return {"needs_confirmation", "confirmation_reason"} <= columns
+    if present != {"needs_confirmation", "confirmation_reason"}:
+        logger.error("Role confirmation columns are only partly present; the request was refused")
+        raise HTTPException(status_code=503, detail=ROLE_CHECK_RETRY)
+    return True
 
 
 def _flagged_role_ids(db: Session, profile: CareerProfile) -> set[int]:
-    """Ids of this profile's roles that still need confirmation. Empty before migration 0017, so nothing is hidden by mistake."""
+    """Ids of this profile's roles that still need confirmation. Empty only when migration 0017 is verified missing, so nothing is hidden
+    by mistake. A failed read raises a retry-safe 503 instead of an empty set, which would show every unconfirmed role as confirmed."""
     if not _confirmation_ready(db):
         return set()
     try:
         rows = db.query(Experience.id).filter_by(career_profile_id=profile.id, needs_confirmation=True).all()
-    except (OperationalError, ProgrammingError):
-        db.rollback()
-        return set()
+    except (OperationalError, ProgrammingError) as e:
+        raise _unknown_state(db, e, ROLE_CHECK_RETRY) from e
     return {r[0] for r in rows}
 
 
@@ -1146,6 +1173,8 @@ async def save_resume_roles(
     if not token_matches(profile.id, draft, req.state_token):
         db.rollback()  # releases the row lock; nothing is written
         return _interview_changed_response()
+    # Read before any write, so an unknown database state refuses the save with the draft and profile exactly as they were.
+    saved_ready = _confirmation_ready(db)
 
     roles = [dict(r) for r in req.roles]
     for fact in req.confirmed_facts:
@@ -1276,7 +1305,6 @@ async def save_resume_roles(
     for row in all_rows:
         db.refresh(row)
 
-    saved_ready = _confirmation_ready(db)
     return {
         "experiences": [_experience_to_dict(e, saved_ready) for e in created_experiences + updated_experiences],
         "education": [_education_to_dict(e) for e in created_education + updated_education],
@@ -2643,12 +2671,15 @@ def _saved_links(db: Session, profile: CareerProfile) -> list[dict] | None:
 
 
 def _saved_professional(db: Session, profile: CareerProfile) -> dict | None:
-    """The saved professional headline and summary, or None before migration 0016 is applied. Never raises."""
+    """The saved professional headline and summary. None only when migration 0016 is verified missing (not applied yet).
+    Any other database failure raises a retry-safe 503: it is never shown as blank text or as a false 'not applied' note."""
     try:
         return {"headline": profile.professional_headline, "summary": profile.professional_summary}
-    except (OperationalError, ProgrammingError):
-        db.rollback()
-        return None
+    except (OperationalError, ProgrammingError) as e:
+        if _is_missing_schema(e):
+            db.rollback()
+            return None
+        raise _unknown_state(db, e, "We couldn’t load your headline and summary right now. Please try again in a moment.") from e
 
 
 def header_contact(contact_line: str | None, links: list | None) -> str | None:
@@ -2767,17 +2798,23 @@ async def update_professional_summary(
 
     profile = get_career_profile_or_404(db, current_user)
     with schema_upgrade_guard(db, "Headline and summary", migration="0016"):
+        # Read before anything is written: a verified missing migration writes nothing, and an unknown state refuses the save.
+        before = _saved_professional(db, profile)
+        if before is None:
+            raise HTTPException(status_code=503, detail="Headline and summary are not available yet: the database upgrade has not been applied.")
         if req.clear:
-            profile.professional_headline = None
-            profile.professional_summary = None
+            kept = {"headline": None, "summary": None}
         else:
-            if headline is not None:
-                profile.professional_headline = headline
-            if summary is not None:
-                profile.professional_summary = summary
+            # A blank field keeps what is saved. The reply uses the values written by this save, not a read after it, so a failed
+            # read can never show the member's saved text as blank.
+            kept = {
+                "headline": headline if headline is not None else before["headline"],
+                "summary": summary if summary is not None else before["summary"],
+            }
+        profile.professional_headline = kept["headline"]
+        profile.professional_summary = kept["summary"]
         db.commit()
-        out = _saved_professional(db, profile)
-    return out or {"headline": None, "summary": None}
+    return kept
 
 
 # --- Preferred resume layout (migration 0009): pick it once, every download menu starts on it.

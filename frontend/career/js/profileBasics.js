@@ -12,11 +12,17 @@ const PROFILE_LINK_KINDS = [
 ];
 const MAX_PROFILE_LINKS = 5;
 
+// True once login.js has closed this page for an account or session change. A reply that arrives after that is never shown or kept.
+function profilePageLocked() {
+  return typeof pageIsLocked === "function" && pageIsLocked();
+}
+
 async function loadProfileBasics() {
   try {
     const res = await authedFetch("/api/career/profile");
     if (!res.ok) return; // e.g. the database upgrade is not applied yet: forms simply stay empty
     const data = await res.json();
+    if (profilePageLocked()) return;
     profileBasics = {
       display_name: data.display_name || null,
       contact_line: data.contact_line || null,
@@ -32,14 +38,25 @@ async function loadProfileBasics() {
   if (typeof renderProfileStatus === "function") renderProfileStatus();
 }
 
-// Fills the headline and summary fields from what is saved. Called on load and after a successful headline and summary
-// save only, so text the person is typing is never replaced by an unrelated save or by reopening the editor.
-function renderProfileSummaryForm() {
-  if (typeof document === "undefined") return;
+// Fills the headline and summary fields from what is saved. Called on load (no `shown`: both fields are filled) and after a headline
+// and summary save or clear (`shown` is what the fields held when that action began). A field the person has changed since then keeps
+// their newer text, so a reply that arrives late never replaces typing. Returns true when such text is still showing unsaved.
+function renderProfileSummaryForm(shown) {
+  if (typeof document === "undefined") return false;
   const headline = document.getElementById("profile-headline");
   const summary = document.getElementById("profile-summary");
-  if (headline) headline.value = profileBasics.headline || "";
-  if (summary) summary.value = profileBasics.summary || "";
+  const keptHeadline = fillSummaryField(headline, profileBasics.headline || "", shown && shown.headline);
+  const keptSummary = fillSummaryField(summary, profileBasics.summary || "", shown && shown.summary);
+  return keptHeadline || keptSummary;
+}
+
+// `shown` undefined: the field takes the saved value. Otherwise a field that no longer holds `shown` keeps the person's text, and the
+// field is left untouched (so the caret stays put). Returns true only when that kept text differs from what is saved.
+function fillSummaryField(input, saved, shown) {
+  if (!input) return false;
+  if (shown !== undefined && input.value !== shown) return input.value !== saved;
+  if (input.value !== saved) input.value = saved;
+  return false;
 }
 
 // The one plain-text line a resume header prints: the contact line, then each saved link without its https://
@@ -285,14 +302,18 @@ async function sendProfileSummary(body) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+    // A reply for an account or session the page has left is not shown, kept or reported as this one's result.
     if (!res.ok) {
+      if (profilePageLocked()) return { ok: false, stale: true };
       const data = await res.json().catch(() => ({}));
       return { ok: false, message: typeof data.detail === "string" ? data.detail : failed };
     }
     const data = await res.json();
+    if (profilePageLocked()) return { ok: false, stale: true };
     profileBasics = { ...profileBasics, headline: data.headline || null, summary: data.summary || null };
     return { ok: true };
   } catch (err) {
+    if (profilePageLocked()) return { ok: false, stale: true };
     return { ok: false, message: failed };
   }
 }
@@ -313,6 +334,8 @@ if (typeof document !== "undefined" && document.getElementById("profile-summary-
 
   async function runSummaryAction(action, button, busyText, doneText, confirmFirst) {
     if (confirmFirst && !window.confirm(confirmFirst)) return;
+    // What the fields hold as the action begins. Text typed after this point is newer than the reply and is kept when the reply lands.
+    const shown = { headline: headlineInput.value, summary: summaryInput.value };
     saveBtn.disabled = true;
     clearBtn.disabled = true;
     button.textContent = busyText;
@@ -321,10 +344,11 @@ if (typeof document !== "undefined" && document.getElementById("profile-summary-
     saveBtn.disabled = false;
     clearBtn.disabled = false;
     button.textContent = doneText.label;
+    if (result.stale) return; // the page has moved to another account or session: nothing from this reply is shown
     if (result.ok) {
-      renderProfileSummaryForm();
+      const kept = renderProfileSummaryForm(shown);
       if (typeof renderProfileStatus === "function") renderProfileStatus();
-      showSummaryMessage(doneText.saved, true);
+      showSummaryMessage(kept ? doneText.savedWithNewerText : doneText.saved, true);
     } else {
       showSummaryMessage(result.message, false);
     }
@@ -332,16 +356,17 @@ if (typeof document !== "undefined" && document.getElementById("profile-summary-
 
   const SAVE_LABEL = "Save headline and summary";
   const CLEAR_LABEL = "Clear headline and summary";
+  const NEWER_TEXT_NOT_SAVED = " Your newer text is still in the box and is not saved yet.";
   saveBtn.addEventListener("click", () =>
     runSummaryAction(
       () => sendProfileSummary({ headline: headlineInput.value, summary: summaryInput.value }),
-      saveBtn, "Saving…", { label: SAVE_LABEL, saved: "Saved." }
+      saveBtn, "Saving…", { label: SAVE_LABEL, saved: "Saved.", savedWithNewerText: "Saved." + NEWER_TEXT_NOT_SAVED }
     )
   );
   clearBtn.addEventListener("click", () =>
     runSummaryAction(
       () => sendProfileSummary({ clear: true }),
-      clearBtn, "Clearing…", { label: CLEAR_LABEL, saved: "Removed." },
+      clearBtn, "Clearing…", { label: CLEAR_LABEL, saved: "Removed.", savedWithNewerText: "Removed." + NEWER_TEXT_NOT_SAVED },
       "Remove your saved headline and summary? This cannot be undone."
     )
   );
