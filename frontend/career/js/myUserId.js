@@ -22,6 +22,7 @@ async function loadMyUserId() {
     if (!res.ok) throw new Error("my user id could not be loaded");
     const me = await res.json();
     myUserIdState.email = me.email || null;
+    if (window.careerPrefsApi) window.careerPrefsApi.setOwner(me.id); // a different account in this tab starts blank
     emailEl.textContent = me.email || "Not available";
     numberEl.textContent = String(me.id);
     codeBtn.disabled = !me.email;

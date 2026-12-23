@@ -967,6 +967,10 @@ body.dashboard-v4 #skill-detail-list.vis-grid,
 body.dashboard-v4 #language-detail-list.vis-grid { margin-top: 0.4rem; }
 /* a card being edited uses the whole row so its fields have room */
 body.dashboard-v4 .vcard.vcard-editing { grid-column: 1 / -1; transform: none; }
+/* Roles that need confirmation (#406): the status and reason selects have long option labels. Without this the
+   longest label sets the card's minimum width and the edit card runs past the phone edge. */
+body.dashboard-v4 .vcard.vcard-editing select,
+body.dashboard-v4 #role-add-form select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
 body.dashboard-v4 .vcard .application-status { width: 100%; margin-top: 0.15rem; }
 body.dashboard-v4 .vcard .application-notes { width: 100%; margin-top: 0.15rem; }
 

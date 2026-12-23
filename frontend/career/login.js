@@ -69,52 +69,208 @@ function isTransientAuthError(err) {
 // The session can't be restored or refreshed: drop the local session, forget the
 // in-memory token, and reload so every in-memory piece of the dashboard is gone
 // and the signed-out login page is shown (with a short note).
-function endSessionAndShowLogin(message) {
+// (#517) keepStoredSignIn is used when this page closes because the sign-in changed: the tab's stored sign-in then belongs to the account that signed
+// in last, so it is left exactly as it is.
+function endSessionAndShowLogin(message, { keepStoredSignIn = false } = {}) {
   if (sessionEnding) return;
   sessionEnding = true;
-  clearCognitoSessionKeys();
+  if (!keepStoredSignIn) clearCognitoSessionKeys();
   currentAccessToken = null;
   try { window.sessionStorage.setItem(AUTH_NOTICE_KEY, message || SESSION_ENDED_MESSAGE); } catch (e) { /* no notice */ }
   window.location.reload();
 }
 
+// Account binding (#509, from the #458 P1; #510, from the #509 audit). This page belongs to ONE verified account: the account of the first valid
+// session it holds. Every protected request, refresh, retry, late response and body read is checked against that account. A different account, a
+// logout, a session that ends, or a token whose account cannot be read locks the page (fail closed): nothing more is sent, and nothing from the old
+// account is shown. The check reads the `sub` claim of the access token the SDK returned, only to compare accounts. The server still checks the token itself.
+let pageOwnerSub = null;
+// The sign-in name (SDK username) of that same first verified session (#518, #520). Owner-bound cleanup removes only this name's keys, so it never
+// depends on whichever account the tab holds later.
+let pageOwnerUsername = null;
+// One irreversible lock per page (#510). accountLocked is set by an account change, an unreadable identity or a deleted account. sessionEnding (an
+// explicit sign-out, or a session that cannot be restored or refreshed) is the other exit. Once either is set, nothing more is sent, and no response,
+// retry or body is handed back, even if the sign-in service later reports the same account again. Only a reload leaves this state.
+let accountLocked = false;
+const ACCOUNT_CHANGED_MESSAGE = "For your privacy, this page was closed because the sign-in changed. Please sign in again.";
+// (#513) After a 401 only a read is sent again. A save or delete is never replayed automatically, so the person is told nothing changed and can send it again.
+const NOT_CHANGED_AFTER_SIGN_IN_MESSAGE = "Your sign-in had expired, so nothing was changed. Please try again.";
+function isReplayableRead(options) {
+  const method = String((options && options.method) || "GET").toUpperCase();
+  return method === "GET" || method === "HEAD";
+}
+
+function pageIsLocked() {
+  return accountLocked || sessionEnding;
+}
+// (#516) The session layer in auth.js refuses to start or land an SDK session call once the page is locked.
+setSessionCurrencyCheck(() => !pageIsLocked());
+
+// The account this page belongs to, or null before its first verified session or once the page is locked. The job and suggestion scripts ask this.
+function currentPageOwnerSub() {
+  return pageIsLocked() ? null : pageOwnerSub;
+}
+
+// The account this page belongs to and the sign-in name its keys are stored under (#518), or null under the same conditions.
+function currentPageOwner() {
+  if (pageIsLocked() || !pageOwnerSub) return null;
+  return { sub: pageOwnerSub, username: pageOwnerUsername };
+}
+
+// Fail closed: this page's account is not the one signed in here now, or a session call for it went stale. The page locks and reloads to the
+// sign-in form. (#517) The tab's stored sign-in is NOT cleared: it belongs to the account that signed in last, and clearing it would remove that
+// newer sign-in. Nothing here is sent or shown from the old account.
+function failClosedOnAccountChange() {
+  accountLocked = true;
+  currentAccessToken = null;
+  endSessionAndShowLogin(ACCOUNT_CHANGED_MESSAGE, { keepStoredSignIn: true });
+}
+
+// (#517) A token whose account cannot be read at all cannot be attributed to either account, so this tab's sign-in is cleared as before. Clearing
+// also prevents a reload loop: a restored sign-in that cannot be read would otherwise fail closed again on every load.
+function failClosedUnreadableAccount() {
+  accountLocked = true;
+  currentAccessToken = null;
+  endSessionAndShowLogin(ACCOUNT_CHANGED_MESSAGE);
+}
+
+// Used after the sign-in account has been deleted (deleteAccount.js), or when this tab holds another account at that moment: nothing more is sent
+// from this page. No reload, so the confirmation stays on screen.
+function lockPageWithoutReload() {
+  accountLocked = true;
+  currentAccessToken = null;
+}
+
+// Confirms that the session still belongs to this page's account. Run after every response, so a result that arrives after a switch, a logout or an
+// account change is never handed back to the page. A transient sign-in service error is reported as such, not as a change.
+async function confirmPageOwner() {
+  if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  let subject = null;
+  try {
+    subject = tokenSubject((await getValidSession()).getAccessToken().getJwtToken());
+  } catch (err) {
+    if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+    // (#517) A stale session call means the sign-in changed: the page closes and the newer sign-in is left alone.
+    if (err && err.code === "ACCOUNT_CHANGED") { failClosedOnAccountChange(); throw new Error(ACCOUNT_CHANGED_MESSAGE); }
+    if (isTransientAuthError(err)) throw new Error("Couldn’t reach the sign-in service. Please try again.");
+  }
+  // A lock that happened while the check was running wins over whatever the sign-in service answered.
+  if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  if (!subject) {
+    failClosedUnreadableAccount();
+    throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  }
+  if (subject !== pageOwnerSub) {
+    failClosedOnAccountChange();
+    throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  }
+}
+
+// A response body is handed back only if the page is still bound to its account when it is read (reading the body can take time). The sign-in
+// service is checked again after the read too: an account switch during the read is a switch, not a lock, so the lock check alone does not see it (#512).
+function guardResponseBody(res) {
+  ["json", "text", "blob", "arrayBuffer"].forEach((name) => {
+    const read = res[name];
+    if (typeof read !== "function") return;
+    res[name] = async (...args) => {
+      if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+      const value = await read.apply(res, args);
+      if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+      await confirmPageOwner(); // fails closed on a different account; a same-account token refresh passes
+      return value;
+    };
+  });
+  return res;
+}
+
+// (#520) An error raised before the request leaves the page. Nothing was sent, so nothing changed on the server.
+function notSentError(message) {
+  return Object.assign(new Error(message), { notSent: true });
+}
+
 async function authedFetch(path, options = {}) {
+  if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
   const send = (token) => {
+    // Checked again just before anything leaves the page: a lock during a token wait means nothing is sent.
+    if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
     const headers = Object.assign({}, options.headers, { Authorization: "Bearer " + token });
-    return fetch(path, Object.assign({}, options, { headers }));
+    const init = Object.assign({}, options, { headers });
+    delete init.lockPageOnSuccess; // a page option (#514), not a fetch option
+    return fetch(path, init);
   };
 
   let token;
   try {
     token = (await getValidSession()).getAccessToken().getJwtToken();
   } catch (err) {
+    if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
+    // (#516) A session call that went stale (the sign-in changed or ended while it ran) closes the page; nothing from it is sent.
+    if (err && err.code === "ACCOUNT_CHANGED") { failClosedOnAccountChange(); throw notSentError(ACCOUNT_CHANGED_MESSAGE); }
     if (!isTransientAuthError(err)) endSessionAndShowLogin();
-    throw new Error(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
+    throw notSentError(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
   }
+  if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
+  // Nothing is sent unless the token is for this page's account. A page with no account yet takes the account of this first token.
+  const subject = tokenSubject(token);
+  if (!subject) {
+    failClosedUnreadableAccount();
+    throw notSentError(ACCOUNT_CHANGED_MESSAGE);
+  }
+  if (pageOwnerSub && subject !== pageOwnerSub) {
+    failClosedOnAccountChange();
+    throw notSentError(ACCOUNT_CHANGED_MESSAGE);
+  }
+  // the first verified account: its sign-in name is kept (#518, #520)
+  if (!pageOwnerSub) pageOwnerUsername = typeof accountNameForAccessToken === "function" ? accountNameForAccessToken(token) : null;
+  pageOwnerSub = subject;
   currentAccessToken = token;
   let res = await send(token);
 
   if (res.status === 401) {
-    // The browser thought the token was valid but the server did not: ask the SDK for
-    // one fresh token and retry once. If that fails too, the session is over.
+    // The browser thought the token was valid but the server did not: ask the SDK for one fresh token, for the SAME account only. A read is then
+    // sent once more. A save or delete is never sent again automatically (#513): the server refused it before its handler ran, so nothing
+    // changed, and the person sends it again on purpose. If the refresh fails too, the session is over.
+    // (#516) Nothing is refreshed from a page that is already locked. The refresh is bound to this page's account: a late answer for another
+    // account, or one that lands after a lock or a sign-in change, is dropped rather than used or stored.
+    if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
     let retryToken = null;
     try {
-      retryToken = (await forceRefreshSession()).getAccessToken().getJwtToken();
+      retryToken = (await forceRefreshSession(subject)).getAccessToken().getJwtToken();
     } catch (err) {
+      if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+      if (err && err.code === "ACCOUNT_CHANGED") { failClosedOnAccountChange(); throw new Error(ACCOUNT_CHANGED_MESSAGE); }
       if (isTransientAuthError(err)) throw new Error("Couldn’t reach the sign-in service. Please try again.");
     }
+    if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
     if (!retryToken) {
       endSessionAndShowLogin();
       throw new Error(SESSION_ENDED_MESSAGE);
     }
+    // A refreshed token for anyone else is never used: this request carries this account's data.
+    if (tokenSubject(retryToken) !== subject) {
+      failClosedOnAccountChange();
+      throw new Error(ACCOUNT_CHANGED_MESSAGE);
+    }
     currentAccessToken = retryToken;
+    if (!isReplayableRead(options)) {
+      if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+      throw new Error(NOT_CHANGED_AFTER_SIGN_IN_MESSAGE);
+    }
     res = await send(retryToken);
     if (res.status === 401) {
       endSessionAndShowLogin();
       throw new Error(SESSION_ENDED_MESSAGE);
     }
   }
-  return res;
+  // (#514) The server has confirmed an account-data deletion (lockPageOnSuccess). The page locks in this same step, before any other request can be
+  // sent or any body read, and the confirmation goes back at once, without waiting on the sign-in service. The caller reads only the status.
+  if (options.lockPageOnSuccess && res.ok) {
+    lockPageWithoutReload();
+    return guardResponseBody(res);
+  }
+  // A late result: if the account changed or the session ended while this request was in flight, the result is not handed back.
+  await confirmPageOwner();
+  return guardResponseBody(res);
 }
 
 // Populated by loadExperiences/loadEducation/loadCertifications - the one
@@ -193,6 +349,12 @@ function renderDetailCard(container, entity, fieldDefs, { onSave, onDelete }) {
     if (fieldDefs.card) card.classList.add("vcard-editing");
     const draft = Object.assign({}, entity);
     for (const f of fieldDefs.fields) {
+      if (f.type === "choice") {
+        if (draft[f.key] === undefined && f.initial) draft[f.key] = f.initial(entity);
+        const options = typeof f.options === "function" ? f.options() : f.options;
+        card.appendChild(makeSelectField(f.label, draft[f.key] || "", options, (v) => { draft[f.key] = v; }));
+        continue;
+      }
       if (f.type === "select") {
         const options = typeof f.options === "function" ? f.options() : f.options;
         const current = draft[f.key] == null ? "" : String(draft[f.key]);
@@ -245,7 +407,7 @@ function renderDetailCard(container, entity, fieldDefs, { onSave, onDelete }) {
 
 function experienceLabel(exp) {
   const dates = [exp.start_date, exp.end_date].filter(Boolean).join(" – ");
-  return exp.title + " — " + exp.organization + (dates ? " (" + dates + ")" : "");
+  return roleTitleText(exp) + " — " + roleOrganizationText(exp) + (dates ? " (" + dates + ")" : "");
 }
 
 function educationLabel(entry) {
@@ -260,7 +422,7 @@ function certificationLabel(entry) {
 function skillLabel(entry) {
   if (entry.experience_id) {
     const exp = allExperiences.find((e) => e.id === entry.experience_id);
-    if (exp) return entry.name + " (" + exp.title + " — " + exp.organization + ")";
+    if (exp) return entry.name + " (" + roleLabel(exp) + ")";
   }
   return entry.name;
 }
@@ -270,10 +432,10 @@ const EXPERIENCE_FIELD_DEFS = {
     kind: "role",
     tone: "good",
     typeLabel: "Role",
-    title: (e) => e.title,
-    lines: (e) => [[e.organization, e.location].filter(Boolean).join(" · ")],
-    summary: (e) => e.description || "",
-    badge: (e) => (/^(present|current)$/i.test((e.end_date || "").trim()) ? "Current" : ""),
+    title: (e) => roleTitleText(e),
+    lines: (e) => [[roleOrganizationText(e), e.location].filter(Boolean).join(" · ")],
+    summary: (e) => roleCardSummary(e),
+    badge: (e) => (roleNeedsConfirmation(e) ? "Needs confirmation" : (/^(present|current)$/i.test((e.end_date || "").trim()) ? "Current" : "")),
     footer: (e) => [e.start_date, e.end_date].filter(Boolean).join(" – "),
   },
   summary: experienceLabel,
@@ -285,6 +447,7 @@ const EXPERIENCE_FIELD_DEFS = {
     { key: "start_date", label: "Start date" },
     { key: "end_date", label: "End date" },
     { key: "description", label: "Description", multiline: true },
+    { key: "confirmation_status", label: "Status", type: "choice", options: roleStatusOptions, initial: roleStatusValue },
   ],
 };
 
@@ -331,7 +494,7 @@ const SKILL_FIELD_DEFS = {
     title: (s) => s.name,
     lines: (s) => {
       const exp = s.experience_id ? allExperiences.find((e) => e.id === s.experience_id) : null;
-      return [exp ? exp.title + " — " + exp.organization : "Not tied to one role"];
+      return [exp ? roleLabel(exp) : "Not tied to one role"];
     },
     summary: (s) => s.source_text || "",
     footer: (s) => (s.created_at ? "Added " + shortDate(s.created_at) : ""),
@@ -347,7 +510,7 @@ const SKILL_FIELD_DEFS = {
       type: "select",
       options: () => [
         { value: "", label: "Not tied to one specific role" },
-        ...allExperiences.map((e) => ({ value: String(e.id), label: e.title + " — " + e.organization })),
+        ...allExperiences.map((e) => ({ value: String(e.id), label: roleLabel(e) })),
       ],
     },
   ],
@@ -393,10 +556,11 @@ function renderExperienceDetailList() {
   for (const exp of sortedExperiences()) {
     renderDetailCard(container, exp, EXPERIENCE_FIELD_DEFS, {
       onSave: async (entity, draft) => {
+        const { confirmation_status: statusValue, ...fields } = draft;
         const res = await authedFetch("/api/career/experiences/" + entity.id, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(draft),
+          body: JSON.stringify({ ...fields, ...roleStatusFields(statusValue) }),
         });
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
@@ -433,7 +597,7 @@ function populateSkillExperienceSelect() {
   for (const exp of allExperiences) {
     const option = document.createElement("option");
     option.value = String(exp.id);
-    option.textContent = exp.title + " — " + exp.organization;
+    option.textContent = roleLabel(exp);
     select.appendChild(option);
   }
   select.value = previousValue;
@@ -642,6 +806,8 @@ function updateDashboardSummary() {
       { key: "certifications", number: allCertifications.length, label: allCertifications.length === 1 ? "Certification" : "Certifications" },
       { key: "skills", number: allSkills.length, label: allSkills.length === 1 ? "Skill" : "Skills" },
       { key: "languages", number: typeof allLanguages !== "undefined" ? allLanguages.length : 0, label: typeof allLanguages !== "undefined" && allLanguages.length === 1 ? "Language" : "Languages" },
+      { key: "volunteer", number: typeof allVolunteerServices !== "undefined" ? allVolunteerServices.length : 0, label: typeof allVolunteerServices !== "undefined" && allVolunteerServices.length === 1 ? "Volunteer service" : "Volunteer services" },
+      { key: "military", number: typeof allMilitaryServices !== "undefined" ? allMilitaryServices.length : 0, label: typeof allMilitaryServices !== "undefined" && allMilitaryServices.length === 1 ? "Military service" : "Military services" },
     ];
     const activityStats = [
       { key: "history", number: scans, label: scans === 1 ? "Job Scan" : "Job Scans" },
@@ -735,7 +901,7 @@ document.getElementById("export-profile-btn").addEventListener("click", (e) =>
   downloadProfileCopy(
     "/api/career/export",
     async (res) => new Blob([JSON.stringify(await res.json(), null, 2)], { type: "application/json" }),
-    "career_profile_data_backup_" + new Date().toISOString().slice(0, 10) + ".json",
+    "career_profile_export_data_" + new Date().toISOString().slice(0, 10) + ".json",
     e.currentTarget,
   ));
 
@@ -766,6 +932,8 @@ async function showProfileStep() {
   if (typeof loadOpportunities === "function") await loadOpportunities();
   if (typeof restoreCurrentJobTarget === "function") restoreCurrentJobTarget();
   if (typeof loadLanguages === "function") await loadLanguages();
+  if (typeof loadVolunteerServices === "function") await loadVolunteerServices();
+  if (typeof loadMilitaryServices === "function") await loadMilitaryServices();
   if (typeof loadProfileBasics === "function") await loadProfileBasics();
   if (typeof loadMyUserId === "function") await loadMyUserId();
 }
@@ -855,6 +1023,7 @@ document.getElementById("nav-signout").addEventListener("click", async (e) => {
 });
 
 function showLoginForm(message) {
+  if (window.careerPrefsApi) window.careerPrefsApi.reset(); // My Career Preferences: never carried into a signed-out page
   document.body.classList.remove("dashboard-v4");
   document.getElementById("session-check").hidden = true;
   document.getElementById("nav-signout").hidden = true;
@@ -909,10 +1078,26 @@ if (document.readyState === "loading") {
   restoreSession();
 }
 
-// Back/forward can bring back an in-memory copy of the dashboard from before Sign Out.
+// Back/forward can bring back an in-memory copy of the dashboard from before Sign Out, or from before a different account signed in here.
+// Nothing from that copy is shown until its account is verified again (#510): the page is hidden first, shown again only if the same account is
+// still signed in, and reloaded (through the normal check) if that could not be confirmed because of a transient error.
 window.addEventListener("pageshow", (e) => {
-  if (e.persisted && !hasStoredSessionKeys()) window.location.reload();
+  if (!e.persisted) return;
+  if (!hasStoredSessionKeys()) {
+    window.location.reload();
+    return;
+  }
+  setRestoredCopyHidden(true);
+  confirmPageOwner().then(
+    () => setRestoredCopyHidden(false),
+    () => { if (!pageIsLocked()) window.location.reload(); },
+  );
 });
+
+function setRestoredCopyHidden(hidden) {
+  const main = document.getElementById("main-content");
+  if (main) main.hidden = hidden;
+}
 
 // Everything that happens once there is a valid access token (a normal sign-in, or the first sign-in of an invited person).
 async function finishSignIn(accessToken) {
@@ -1178,6 +1363,7 @@ wireInlineAdd("role-add-form", "role-add-submit", "role-add-error", "/api/career
   start_date: inlineFieldValue("role-add-start"),
   end_date: inlineFieldValue("role-add-end"),
   description: inlineFieldValue("role-add-description"),
+  ...roleStatusFromForm(document.getElementById("role-add-needs-confirmation").checked, inlineFieldValue("role-add-reason")),
 }), loadExperiences);
 
 wireInlineAdd("education-add-form", "education-add-submit", "education-add-error", "/api/career/education", "Couldn’t add that education entry.", () => ({

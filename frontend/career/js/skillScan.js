@@ -269,7 +269,7 @@ function renderSkillScanReview() {
     allExperiences.forEach((exp) => {
       const option = document.createElement("option");
       option.value = String(exp.id);
-      option.textContent = exp.title + " — " + exp.organization;
+      option.textContent = roleLabel(exp);
       select.appendChild(option);
     });
     fact.experienceId = null;
