@@ -13,7 +13,7 @@ from models import ResumeIngestionDraft
 
 # The one response for an interview that was discarded, completed, or never existed: HTTP 409, nothing sent to the AI,
 # nothing saved to the Career Profile. The member starts the interview again from their resume.
-DRAFT_GONE_MESSAGE = "This interview has expired or was discarded. Start again from your resume."
+DRAFT_GONE_MESSAGE = "This interview was discarded or already saved, so it is no longer available. Start again from your resume."
 
 
 def live_draft(db: Session, career_profile_id: int, *, for_update: bool = False) -> ResumeIngestionDraft | None:

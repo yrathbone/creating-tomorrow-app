@@ -28,7 +28,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import inspect
-from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session, undefer
 
 from auth.dependencies import get_current_user
@@ -949,17 +949,65 @@ async def get_resume_draft(
     return {**_draft_to_dict(draft), "state_token": interview_state_token(profile.id, draft)}
 
 
+class ResumeDiscardRequest(BaseModel):
+    # The token from the page's last read, start or successful round. It travels in the body, not the URL, so it stays out of
+    # access logs. Missing or stale means the page is showing an older interview than the one saved now.
+    state_token: str | None = Field(default=None, max_length=128)
+
+
 @router.delete("/resume-draft")
 async def discard_resume_draft(
+    req: ResumeDiscardRequest | None = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
-    draft = db.query(ResumeIngestionDraft).filter_by(career_profile_id=profile.id).one_or_none()
-    if draft is not None:
-        db.delete(draft)
-        db.commit()
+    # Locked and read under the lock, so the token is checked against the interview as it is saved now (#505). A page
+    # still showing an older interview must not delete a newer one that another tab or device saved.
+    draft = live_draft(db, profile.id, for_update=True)
+    if draft is None:
+        return {"discarded": True}
+    if not token_matches(profile.id, draft, req.state_token if req else None):
+        db.rollback()  # releases the row lock; the newer interview is kept and nothing is deleted
+        return _interview_changed_response()
+    db.delete(draft)
+    db.commit()
     return {"discarded": True}
+
+
+def _write_started_interview(db: Session, career_profile_id: int, result: dict) -> ResumeIngestionDraft:
+    # Locked, so two starts cannot both replace the same draft. A start always replaces the interview with a new revision,
+    # even when the result is identical, so every token from the earlier interview stops matching (PR #74, S5).
+    draft = live_draft(db, career_profile_id, for_update=True)
+    if draft is None:
+        draft = ResumeIngestionDraft(career_profile_id=career_profile_id)
+        db.add(draft)
+    draft.analysis_summary = result.get("analysis_summary")
+    draft.roles = result.get("roles") or []
+    draft.education = result.get("education") or []
+    draft.certifications = result.get("certifications") or []
+    draft.categories = result.get("categories") or []
+    draft.history = []
+    draft.pending_questions = result.get("questions") or []
+    draft.discovered_facts = []
+    draft.round_number = 1
+    draft.revision = new_interview_revision()
+    db.commit()
+    return draft
+
+
+def _save_started_interview(db: Session, career_profile_id: int, result: dict) -> ResumeIngestionDraft:
+    """Saves a started interview as the profile's one draft (#505).
+
+    Two first starts can both find no draft before either inserts. The unique career_profile_id lets one commit win, and the
+    other fails with IntegrityError. That start rolls back and replaces the winner's draft under the lock, so both starts end
+    with one draft and the later start is the saved interview, the same outcome as two starts in turn.
+    """
+    try:
+        return _write_started_interview(db, career_profile_id, result)
+    except IntegrityError:
+        db.rollback()
+        return _write_started_interview(db, career_profile_id, result)
 
 
 @router.post("/resume-start", dependencies=AI_ROUTE_GUARDS)
@@ -994,24 +1042,7 @@ async def resume_start(
         raise internal_error(e)
 
     profile = get_career_profile_or_404(db, current_user)
-    # Locked, so two starts cannot both replace the same draft. A start always replaces the interview with a new revision,
-    # even when the result is identical, so every token from the earlier interview stops matching (PR #74, S5).
-    draft = live_draft(db, profile.id, for_update=True)
-    if draft is None:
-        draft = ResumeIngestionDraft(career_profile_id=profile.id)
-        db.add(draft)
-    draft.analysis_summary = result.get("analysis_summary")
-    draft.roles = result.get("roles") or []
-    draft.education = result.get("education") or []
-    draft.certifications = result.get("certifications") or []
-    draft.categories = result.get("categories") or []
-    draft.history = []
-    draft.pending_questions = result.get("questions") or []
-    draft.discovered_facts = []
-    draft.round_number = 1
-    draft.revision = new_interview_revision()
-    db.commit()
-
+    draft = _save_started_interview(db, profile.id, result)
     return {**result, "state_token": interview_state_token(profile.id, draft)}
 
 

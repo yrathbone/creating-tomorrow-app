@@ -24,6 +24,11 @@ class DraftPreservation(OwnershipTestCase):
             s.add(ResumeIngestionDraft(career_profile_id=pid, roles=[{"title": "Teacher"}], history=[], updated_at=updated_at))
             s.commit()
 
+    def discard(self, who):
+        """The page's Start over: sends the state token the page holds (the current one, here). A draft-less call sends null."""
+        body = self.call("GET", "/resume-draft", who).json()
+        return self.call("DELETE", "/resume-draft", who, json={"state_token": body["state_token"] if body else None})
+
     def draft_rows(self):
         with self.Session() as s:
             return s.query(ResumeIngestionDraft).count()
@@ -72,7 +77,7 @@ class DraftPreservation(OwnershipTestCase):
     def test_explicit_discard_removes_an_old_draft(self):
         self.onboard(self.a)
         self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=60))
-        res = self.call("DELETE", "/resume-draft", self.a)
+        res = self.discard(self.a)
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json(), {"discarded": True})
         self.assertEqual(self.draft_rows(), 0)
@@ -80,7 +85,7 @@ class DraftPreservation(OwnershipTestCase):
     def test_explicit_discard_still_works_on_a_recent_draft(self):
         self.onboard(self.a)
         self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=2))
-        res = self.call("DELETE", "/resume-draft", self.a)
+        res = self.discard(self.a)
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json(), {"discarded": True})
         self.assertEqual(self.draft_rows(), 0)
@@ -88,7 +93,7 @@ class DraftPreservation(OwnershipTestCase):
     def test_a_discarded_draft_cannot_be_continued(self):
         self.onboard(self.a)
         self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=1))
-        self.assertEqual(self.call("DELETE", "/resume-draft", self.a).status_code, 200)
+        self.assertEqual(self.discard(self.a).status_code, 200)
         with mock.patch("career.routes.discover", return_value={"stage": "questions", "questions": []}) as ai:
             res = self.call("POST", "/resume-discover", self.a, json={"resume_data": {"roles": []}, "history": [{"id": "x", "answer": "after discard"}]})
         self.assertEqual(res.status_code, 409, res.text)
@@ -113,7 +118,7 @@ class DraftPreservation(OwnershipTestCase):
         self.onboard(self.b)
         self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=120))
         self.put_draft(SUB_B, datetime.now(timezone.utc) - timedelta(days=121))
-        self.assertEqual(self.call("DELETE", "/resume-draft", self.b).status_code, 200)
+        self.assertEqual(self.discard(self.b).status_code, 200)
         self.assertEqual(self.draft_rows(), 1)
         self.assertIsNotNone(self.draft_row(SUB_A), "member A's old draft is untouched")
 
@@ -162,7 +167,7 @@ class DraftPreservation(OwnershipTestCase):
     def test_save_after_discard_is_refused_and_saves_nothing(self):
         self.onboard(self.a)
         self.put_draft(SUB_A, datetime.now(timezone.utc) - timedelta(days=1))
-        self.call("DELETE", "/resume-draft", self.a)
+        self.discard(self.a)
         res = self.call("POST", "/resume-save", self.a, json={"roles": [{"title": "Teacher", "organization": "School", "bullets": []}]})
         self.assertEqual(res.status_code, 409, res.text)
         self.assertEqual(res.json()["detail"], DRAFT_GONE_MESSAGE)

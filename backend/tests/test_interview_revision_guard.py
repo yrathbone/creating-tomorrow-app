@@ -171,7 +171,8 @@ class InterviewRevisionGuard(OwnershipTestCase):
         self.put_identical_draft(SUB_A)
         old = self.read_token(self.a)
 
-        self.assertEqual(self.call("DELETE", "/resume-draft", self.a).status_code, 200)
+        # The page's Start over sends the token of the interview it shows (#505); this is that same, current token.
+        self.assertEqual(self.call("DELETE", "/resume-draft", self.a, json={"state_token": self.read_token(self.a)}).status_code, 200)
         self.assertIsNone(self.saved(SUB_A))
         res = self.start_identically(self.a)
         self.assertEqual(res.status_code, 200, res.text)

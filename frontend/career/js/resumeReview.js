@@ -191,6 +191,7 @@ const resumeLoadingState = document.getElementById("resume-loading-state");
 const resumeQuestionsState = document.getElementById("resume-questions-state");
 const resumeReviewState = document.getElementById("resume-review-state");
 const resumeDraftPrompt = document.getElementById("resume-draft-prompt");
+const resumeDraftError = document.getElementById("resume-draft-error");
 
 let currentDraft = null;
 
@@ -420,12 +421,38 @@ document.getElementById("resume-draft-continue-btn").addEventListener("click", (
   if (currentDraft) loadDraftIntoState(currentDraft);
 });
 
+// Start over discards only the interview this page shows. The token travels with the request, so a page that is out of date
+// is refused and cannot delete a newer interview that another tab or device saved (#505). Nothing is reset unless the
+// server confirms the discard.
 document.getElementById("resume-draft-discard-btn").addEventListener("click", async () => {
-  await authedFetch("/api/career/resume-draft", { method: "DELETE" });
-  currentDraft = null;
-  resetResumeFlow();
-  resumeDraftPrompt.hidden = true;
-  resumeUploadState.hidden = false;
+  resumeDraftError.hidden = true;
+  let res = null;
+  try {
+    res = await authedFetch("/api/career/resume-draft", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ state_token: resumeStateToken }),
+    });
+  } catch (err) {
+    res = null;
+  }
+
+  if (res && res.ok) {
+    currentDraft = null;
+    resetResumeFlow();
+    resumeDraftPrompt.hidden = true;
+    resumeUploadState.hidden = false;
+    return;
+  }
+
+  const err = res && res.status === 409 ? await res.json().catch(() => ({})) : {};
+  if (err.code === INTERVIEW_CHANGED_CODE) {
+    // Show the latest saved interview, so the member decides again with what is actually there.
+    await checkForResumeDraft();
+    showResumeError(resumeDraftError, "This interview was changed in another tab or on another device, so nothing was discarded. Check the latest interview below.");
+    return;
+  }
+  showResumeError(resumeDraftError, "We couldn’t start over just now. Try again in a moment.");
 });
 
 resumeUploadForm.addEventListener("submit", async (e) => {

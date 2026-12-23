@@ -913,14 +913,15 @@ test("after a refused save, the re-check reads the saved interview and the next 
   assert.strictEqual(page.getEl("resume-save-summary").hidden, false, "the member's second save goes through with the saved token");
 });
 
-test("an expired or discarded interview at save shows its own plain message, without the re-check", async () => {
+test("a discarded or already saved interview at save shows its own plain message, without the re-check", async () => {
   const page = openPage();
   await reachSaveReview(page, "tok-confirm");
-  page.on("POST /api/career/resume-save", () => json(409, { detail: "This interview has expired or was discarded. Start again from your resume." }));
+  const gone = "This interview was discarded or already saved, so it is no longer available. Start again from your resume.";
+  page.on("POST /api/career/resume-save", () => json(409, { detail: gone }));
 
   await page.click("resume-save-btn");
 
-  assert.strictEqual(page.getEl("resume-save-error").textContent, "This interview has expired or was discarded. Start again from your resume.");
+  assert.strictEqual(page.getEl("resume-save-error").textContent, gone);
   assert.strictEqual(page.getEl("resume-save-recheck-btn").hidden, true, "there is nothing to re-check: the interview is gone");
 });
 
@@ -1125,4 +1126,55 @@ test("after a save fails with a server error, the member can press Save again an
 
   assert.deepStrictEqual(saveCalls(page).map((c) => c.body.state_token), ["tok-confirm", "tok-confirm"], "the retry carries the same token");
   assert.strictEqual(page.getEl("resume-save-summary").hidden, false, "the retry shows its success");
+});
+
+// Start over (#505): the discard names the interview the page shows, resets only on the server's confirmation, and a stale
+// page is refused without deleting the newer interview.
+test("Start over names the interview the page shows, and resets the page only after the server confirms", async () => {
+  const page = openPage();
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ state_token: "tok-shown", pending_questions: [] })));
+  page.on("DELETE /api/career/resume-draft", () => json(200, { discarded: true }));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, false, "the prompt is shown");
+
+  await page.click("resume-draft-discard-btn");
+
+  assert.deepStrictEqual(page.calls.filter((c) => c.method === "DELETE").map((c) => c.body), [{ state_token: "tok-shown" }]);
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, true);
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, false, "the member is back at the upload step after the server confirmed");
+  assert.strictEqual(page.getEl("resume-draft-error").hidden, true);
+});
+
+test("a stale Start over is refused: nothing is discarded, the latest saved interview is shown, and the page says so", async () => {
+  const page = openPage();
+  let saved = draftPayload({ state_token: "tok-old", pending_questions: [], analysis_summary: "Older interview" });
+  page.on("GET /api/career/resume-draft", () => json(200, saved));
+  await page.run("checkForResumeDraft()");
+  // Another tab or device saves a newer interview while this page still shows the older one.
+  saved = draftPayload({ state_token: "tok-new", pending_questions: [], analysis_summary: "Newer interview" });
+  page.on("DELETE /api/career/resume-draft", (body) => (body.state_token === "tok-old"
+    ? json(409, { detail: "This interview was changed in another tab or on another device, so your answers were not sent.", code: "interview_changed" })
+    : json(200, { discarded: true })));
+
+  await page.click("resume-draft-discard-btn");
+
+  assert.deepStrictEqual(page.calls.filter((c) => c.method === "DELETE").map((c) => c.body.state_token), ["tok-old"]);
+  assert.strictEqual(page.snapshot("resumeStateToken"), "tok-new", "the page now holds the newer interview's token");
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, false, "the prompt stays, showing the latest saved interview");
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, true, "the member is not sent back to the upload step");
+  assert.strictEqual(page.getEl("resume-draft-error").hidden, false);
+  assert.match(page.getEl("resume-draft-error").textContent, /nothing was discarded/);
+});
+
+test("a failed Start over keeps the prompt and never resets the page", async () => {
+  const page = openPage();
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ state_token: "tok-1", pending_questions: [] })));
+  page.on("DELETE /api/career/resume-draft", () => json(500, { detail: "internal" }));
+  await page.run("checkForResumeDraft()");
+
+  await page.click("resume-draft-discard-btn");
+
+  assert.strictEqual(page.getEl("resume-draft-prompt").hidden, false, "the server did not confirm the discard, so the prompt stays");
+  assert.strictEqual(page.getEl("resume-upload-state").hidden, true);
+  assert.strictEqual(page.getEl("resume-draft-error").textContent, "We couldn’t start over just now. Try again in a moment.");
 });
