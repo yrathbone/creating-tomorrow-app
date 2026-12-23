@@ -148,8 +148,11 @@ function prepareBulkRows(text) {
       input.maxLength = BULK_MAX_CHARS;
       input.autocomplete = "off";
       input.value = row.name;
+      // While a batch is being saved the rows are frozen: read-only, not removable, and no edit is taken (#532).
+      input.readOnly = busy;
       input.setAttribute("aria-describedby", "bulk-skill-status-" + row.id);
       input.addEventListener("input", () => {
+        if (busy) return;
         const current = rows.find((r) => r.id === row.id);
         if (!current) return;
         current.name = input.value;
@@ -175,7 +178,9 @@ function prepareBulkRows(text) {
       remove.className = "btn-secondary bulk-skill-remove";
       remove.textContent = "Remove";
       remove.setAttribute("aria-label", "Remove " + (tidyBulkName(row.name) || "this empty row"));
+      remove.disabled = busy;
       remove.addEventListener("click", () => {
+        if (busy) return;
         rows = rows.filter((r) => r.id !== row.id);
         reclassify();
         renderRows();
@@ -186,6 +191,7 @@ function prepareBulkRows(text) {
 
       rowList.appendChild(li);
     });
+    rowList.setAttribute("aria-busy", String(busy));
   }
 
   function refreshRowStatuses() {
@@ -243,51 +249,62 @@ function prepareBulkRows(text) {
       setResult("Nothing new to save. Fix or remove the rows marked above.");
       return;
     }
+    // While the batch runs, the rows are frozen (#532): read-only, Remove disabled, and no edit or removal is taken. The batch then
+    // sends exactly the rows on screen. Results are matched by row id, and the finally block always unlocks the list, whatever happened.
     busy = true;
-    saveBtn.disabled = true;
     startOverBtn.disabled = true;
-    let saved = 0;
+    renderRows();
+    renderSummary();
+    previewHeading.focus();
+    const savedIds = new Set();
+    const failures = new Map();
     let stopMessage = "";
-    for (let i = 0; i < ready.length; i += 1) {
-      const row = ready[i];
-      setResult("Saving " + (i + 1) + " of " + ready.length + "...");
-      let res;
-      try {
-        res = await authedFetch("/api/career/skills", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: tidyBulkName(row.name), source_text: null, experience_id: null }),
-        });
-      } catch (err) {
-        stopMessage = (err && err.message) || "Couldn’t save these skills. Try again.";
-        break;
+    try {
+      for (let i = 0; i < ready.length; i += 1) {
+        const row = ready[i];
+        setResult("Saving " + (i + 1) + " of " + ready.length + "...");
+        let res;
+        try {
+          res = await authedFetch("/api/career/skills", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: tidyBulkName(row.name), source_text: null, experience_id: null }),
+          });
+        } catch (err) {
+          stopMessage = (err && err.message) || "Couldn’t save these skills. Try again.";
+          break;
+        }
+        if (res.status === 401) {
+          stopMessage = "Your sign-in has ended. Sign in again, then save these skills again.";
+          break;
+        }
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          failures.set(row.id, typeof formatErrorDetail === "function"
+            ? formatErrorDetail(body.detail, "Couldn’t save this skill.")
+            : "Couldn’t save this skill.");
+          continue;
+        }
+        savedIds.add(row.id);
       }
-      if (res.status === 401) {
-        stopMessage = "Your sign-in has ended. Sign in again, then save these skills again.";
-        break;
+      if (typeof loadSkills === "function") {
+        try {
+          await loadSkills();
+        } catch (err) {
+          // The rows that saved are already gone from this list; the saved skills list refreshes on the next load.
+        }
       }
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        row.error = typeof formatErrorDetail === "function"
-          ? formatErrorDetail(body.detail, "Couldn’t save this skill.")
-          : "Couldn’t save this skill.";
-        continue;
-      }
-      row.saved = true;
-      saved += 1;
+    } finally {
+      busy = false;
+      startOverBtn.disabled = false;
     }
 
-    rows = rows.filter((r) => !r.saved);
-    if (typeof loadSkills === "function") {
-      try {
-        await loadSkills();
-      } catch (err) {
-        // The rows that saved are already gone from this list; the saved skills list refreshes on the next load.
-      }
-    }
-    busy = false;
-    startOverBtn.disabled = false;
+    rows = rows.filter((r) => !savedIds.has(r.id));
+    rows.forEach((r) => { if (failures.has(r.id)) r.error = failures.get(r.id); });
     reclassify();
+    const saved = savedIds.size;
+    renderRows();
+    renderSummary();
 
     const failed = rows.filter((r) => r.error).length;
     if (rows.length === 0) {
@@ -297,8 +314,6 @@ function prepareBulkRows(text) {
       pasteText.value = "";
       return;
     }
-    renderRows();
-    renderSummary();
     const pieces = [];
     if (saved) pieces.push("Saved " + saved + (saved === 1 ? " skill" : " skills") + ".");
     if (failed) pieces.push(failed + (failed === 1 ? " skill" : " skills") + " could not be saved. Fix or try again.");
