@@ -52,6 +52,8 @@ function world(opts = {}) {
     // Key clearing is per account and lives in auth.js (#512). The page itself never clears keys, so no stand-in is needed.
     clearCognitoSessionKeys: () => log.push("keys-cleared-by-page"),
     lockPageWithoutReload: () => { state.locked = true; },
+    // The browser always provides timers; the bounded sign-in wait (#513) needs them. Real timers, cleared once the answer arrives.
+    setTimeout, clearTimeout,
   };
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox);

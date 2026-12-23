@@ -5,11 +5,14 @@
 //   4. only then does the browser ask Cognito to remove the sign-in account itself, and the person is
 //      signed out and shown a plain confirmation (no dashboard, no data).
 // If step 3 fails, nothing was deleted and the panel says so. If step 4 fails, the data is already gone, and
-// the confirmation says exactly that and how to finish by email. Relies on authedFetch() from login.js and
-// deleteCurrentCognitoUser() from auth.js, which clears only the deleted account's keys (#512).
+// the confirmation says exactly that and how to finish by email. If the sign-in service does not answer within
+// DELETE_SIGN_IN_TIMEOUT_MS, the page stops waiting and says the sign-in outcome is unknown (#513). Relies on authedFetch() from
+// login.js and deleteCurrentCognitoUser() from auth.js, which clears only the deleted account's keys (#512).
 
 const DELETE_ACCOUNT_WORD = "DELETE";
 const DELETE_CONTACT_EMAIL = "yovanarathbone@creatingtomorrow.net";
+// Bounded wait for the sign-in service (#513). Long enough for a slow but working answer; short enough that the person is never left on "Deleting...".
+const DELETE_SIGN_IN_TIMEOUT_MS = 20000;
 
 // Pure helpers (unit-tested)
 function deleteConfirmationMatches(text) {
@@ -41,6 +44,21 @@ function deleteFailureMessage(detail) {
 // proves nothing either way (an ordinary expired session shows the same prompt), so the message does not treat it as evidence (#512).
 function deleteUnknownMessage() {
   return "We couldn’t confirm that the deletion finished, so we can’t say whether anything was deleted. Reload this page and check what is still saved. A sign-in prompt by itself does not show that your data was deleted. If your saved data is still there, you can try again.";
+}
+
+// The saved data is erased, but the sign-in service did not answer in time (#513). Whether the sign-in account was removed is unknown, so nothing is
+// claimed, and a sign-in prompt is not treated as evidence either way.
+function deleteSignInTimeoutMessage() {
+  return "Your saved data has been permanently deleted. We couldn’t confirm whether your sign-in account was removed, because the sign-in service did not answer in time. A sign-in prompt does not show either way. Email " + DELETE_CONTACT_EMAIL + " and we’ll confirm it for you.";
+}
+
+// Stops waiting after ms (#513). The timer is cleared as soon as the sign-in service answers. A late answer does not change what this page reported.
+function withDeleteTimeout(pending, ms) {
+  let timer = null;
+  const bound = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("The sign-in service did not answer in time."), { code: "TIMEOUT" })), ms);
+  });
+  return Promise.race([pending, bound]).finally(() => clearTimeout(timer));
 }
 
 function wireDeleteAccount() {
@@ -119,11 +137,13 @@ function wireDeleteAccount() {
     // clears that account's local keys when Cognito answers, and leaves any other sign-in in this tab alone (#512).
     let accountRemoved = true;
     let otherAccount = false;
+    let signInUnknown = false;
     try {
-      await deleteCurrentCognitoUser(ownerSub);
+      await withDeleteTimeout(deleteCurrentCognitoUser(ownerSub), DELETE_SIGN_IN_TIMEOUT_MS);
     } catch (err) {
       accountRemoved = false;
       otherAccount = !!err && err.code === "ACCOUNT_CHANGED";
+      signInUnknown = !!err && err.code === "TIMEOUT";
     }
     if (typeof lockPageWithoutReload === "function") lockPageWithoutReload(); // nothing more is sent from this page after deletion
     if (typeof currentAccessToken !== "undefined") currentAccessToken = null;
@@ -131,7 +151,9 @@ function wireDeleteAccount() {
     el("step-profile").hidden = true;
     const signout = el("nav-signout");
     if (signout) signout.hidden = true;
-    el("deleted-message").textContent = otherAccount ? deletedOtherAccountMessage() : deletedMessage(accountRemoved);
+    el("deleted-message").textContent = otherAccount ? deletedOtherAccountMessage()
+      : signInUnknown ? deleteSignInTimeoutMessage()
+      : deletedMessage(accountRemoved);
     el("step-deleted").hidden = false;
     window.scrollTo(0, 0);
   });

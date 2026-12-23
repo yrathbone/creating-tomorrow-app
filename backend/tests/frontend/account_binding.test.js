@@ -156,7 +156,7 @@ test("same account, repeated calls keep working and never lock the page", async 
   assert.strictEqual(w.api.currentPageOwnerSub(), A);
 });
 
-test("same-account 401: one refresh for the same account, then the request is resent once with the fresh token", async () => {
+test("same-account 401 on a read: one refresh for the same account, then the read is resent once with the fresh token", async () => {
   const w = world();
   w.sdk.user = { sub: A, seq: 1 };
   let first = true;
@@ -164,13 +164,50 @@ test("same-account 401: one refresh for the same account, then the request is re
     if (first) { first = false; return { status: 401, body: { detail: "expired" } }; }
     return { status: 200, body: { saved: true } };
   };
-  const res = await w.api.authedFetch("/api/career/experiences", SAVE);
+  const res = await w.api.authedFetch("/api/career/me");
   assert.strictEqual(res.status, 200);
   assert.strictEqual(w.fetches.length, 2, "one retry, not a loop");
   assert.strictEqual(w.fetches[0].auth, "Bearer " + jwt(A, 1));
   assert.strictEqual(w.fetches[1].auth, "Bearer " + jwt(A, 2), "the retry uses the same account's fresh token");
-  assert.strictEqual(w.fetches[1].body, SAVE.body, "the same request body, sent once more for the same account");
   assert.strictEqual(w.reloads, 0);
+});
+
+// #513: a save or delete is never sent again automatically. The server refuses an expired token before any route handler runs (backend/auth/
+// dependencies.py), so nothing changed. The token is still refreshed for the SAME account, and the person is told to send it again on purpose.
+for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+  test(`same-account 401 on a ${method}: refreshed for the same account, NOT sent again, and the person is told nothing changed`, async () => {
+    const w = world();
+    w.sdk.user = { sub: A, seq: 1 };
+    let first = true;
+    w.respond = async () => {
+      if (first) { first = false; return { status: 401, body: { detail: "expired" } }; }
+      return { status: 200, body: { saved: true } };
+    };
+    const request = Object.assign({}, SAVE, { method });
+    await assert.rejects(w.api.authedFetch("/api/career/experiences", request), /nothing was changed/);
+    assert.strictEqual(w.fetches.length, 1, "the mutation was not replayed");
+    assert.strictEqual(w.reloads, 0);
+    assert.strictEqual(w.api.currentPageOwnerSub(), A, "the page stays bound to the same account");
+    // The person sends it again on purpose: the refreshed token for the same account is used, once.
+    const again = await w.api.authedFetch("/api/career/experiences", request);
+    assert.strictEqual(again.status, 200);
+    assert.strictEqual(w.fetches.length, 2);
+    assert.strictEqual(w.fetches[1].auth, "Bearer " + jwt(A, 2));
+  });
+}
+
+test("#513 control: a save whose 401 refresh answers for ANOTHER account is never sent, and nothing of B's is used", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  w.sdk.onRefresh = () => ({ sub: B, seq: 2 });
+  let first = true;
+  w.respond = async () => {
+    if (first) { first = false; return { status: 401, body: { detail: "expired" } }; }
+    return { status: 200, body: {} };
+  };
+  await assert.rejects(w.api.authedFetch("/api/career/experiences", SAVE), CHANGED);
+  assert.strictEqual(w.fetches.length, 1, "the save is not sent again, and never with B's token");
+  assert.ok(w.fetches.every((f) => f.auth !== "Bearer " + jwt(B, 2)));
 });
 
 // ---- the #458 P1: a refresh that resolves to ANOTHER account -------------------------------------------------------------

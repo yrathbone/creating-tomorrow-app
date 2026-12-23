@@ -88,6 +88,12 @@ let pageOwnerSub = null;
 // retry or body is handed back, even if the sign-in service later reports the same account again. Only a reload leaves this state.
 let accountLocked = false;
 const ACCOUNT_CHANGED_MESSAGE = "For your privacy, this page was closed because the sign-in changed. Please sign in again.";
+// (#513) After a 401 only a read is sent again. A save or delete is never replayed automatically, so the person is told nothing changed and can send it again.
+const NOT_CHANGED_AFTER_SIGN_IN_MESSAGE = "Your sign-in had expired, so nothing was changed. Please try again.";
+function isReplayableRead(options) {
+  const method = String((options && options.method) || "GET").toUpperCase();
+  return method === "GET" || method === "HEAD";
+}
 
 function pageIsLocked() {
   return accountLocked || sessionEnding;
@@ -177,8 +183,9 @@ async function authedFetch(path, options = {}) {
   let res = await send(token);
 
   if (res.status === 401) {
-    // The browser thought the token was valid but the server did not: ask the SDK for one fresh token and retry once, for the SAME account
-    // only. The server refused the first request before it did anything, so the retry repeats nothing. If that fails too, the session is over.
+    // The browser thought the token was valid but the server did not: ask the SDK for one fresh token, for the SAME account only. A read is then
+    // sent once more. A save or delete is never sent again automatically (#513): the server refused it before its handler ran, so nothing
+    // changed, and the person sends it again on purpose. If the refresh fails too, the session is over.
     let retryToken = null;
     try {
       retryToken = (await forceRefreshSession()).getAccessToken().getJwtToken();
@@ -197,6 +204,10 @@ async function authedFetch(path, options = {}) {
       throw new Error(ACCOUNT_CHANGED_MESSAGE);
     }
     currentAccessToken = retryToken;
+    if (!isReplayableRead(options)) {
+      if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+      throw new Error(NOT_CHANGED_AFTER_SIGN_IN_MESSAGE);
+    }
     res = await send(retryToken);
     if (res.status === 401) {
       endSessionAndShowLogin();
