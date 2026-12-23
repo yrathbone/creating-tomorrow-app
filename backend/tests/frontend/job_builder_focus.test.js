@@ -58,6 +58,8 @@ function world({ failing = [], keywordTerms = [{ term: "SQL" }], covered = {}, s
     loadScanHistory: async () => {}, loadResumeVersions: async () => {}, loadSkills: async () => {}, revealCareerProfileSections() {},
     allScanHistory: [],
     formatErrorDetail: (detail, fallback) => (typeof detail === "string" && detail ? detail : fallback),
+    // login.js binds the page to its signed-in account before the build that loads suggestions; the suggestions are shown only for that account (#509).
+    currentPageOwnerSub: () => "fictional-owner",
     authedFetch: async (url, init) => {
       log.fetches.push(url);
       if (init && init.body) log.bodies[url] = init.body;

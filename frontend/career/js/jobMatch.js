@@ -937,7 +937,40 @@ function suggestionsEls() {
   };
 }
 
+// Suggestion scope (#280 audit, #509). A suggestion card, its Add button and the Undo button belong to ONE resume version and ONE account:
+// the scope they were loaded for. A switch of resume, a rebuild, a reset or a change of account retires that scope. A retired scope shows no
+// late answer and sends no change, so an old card or a slow response can never touch the resume now on screen.
+let suggestionGeneration = 0;
+let undoScope = null;
+
+function currentPageAccount() {
+  return typeof currentPageOwnerSub === "function" ? currentPageOwnerSub() : null;
+}
+
+function currentSuggestionScope() {
+  return { gen: suggestionGeneration, resumeId: jobState.resumeVersionId, owner: currentPageAccount() };
+}
+
+// The page is still on the same resume and account the scope was made for. A change saved to that resume can be shown then, even if the
+// suggestions were reloaded in the meantime (two Adds in flight, for example). A switch of resume or account means nothing here is shown.
+function isSameResumeAndAccount(scope) {
+  return !!scope && !!scope.owner && !!scope.resumeId && scope.resumeId === jobState.resumeVersionId && scope.owner === currentPageAccount();
+}
+
+// A card, or a load, from an earlier generation is retired: a reload of the same resume replaced it.
+function isLiveSuggestionScope(scope) {
+  return isSameResumeAndAccount(scope) && scope.gen === suggestionGeneration;
+}
+
+// A card for a resume or an account that is no longer on screen is taken off the page. Nothing is sent.
+function retireSuggestionCard(card) {
+  card.remove();
+  suggestionsEls().status.textContent = "That suggestion was for a resume you are no longer viewing, so nothing was changed.";
+}
+
 function clearSuggestions() {
+  suggestionGeneration += 1; // retires every scope handed out so far
+  undoScope = null;
   const els = suggestionsEls();
   els.block.hidden = true;
   els.list.textContent = "";
@@ -947,29 +980,32 @@ function clearSuggestions() {
 
 async function loadSuggestions(message) {
   clearSuggestions();
-  const id = jobState.resumeVersionId;
-  if (!id) return;
+  const scope = currentSuggestionScope();
+  if (!scope.resumeId) return;
   let data;
   try {
-    const res = await authedFetch("/api/career/resume-versions/" + id + "/suggestions");
+    const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions");
     if (!res.ok) return; // suggestions are optional: a failure leaves the resume exactly as built
     data = await res.json();
   } catch (err) {
     return;
   }
-  renderSuggestions(data.suggestions || [], data.applied || [], message);
+  // A late answer for a resume, or an account, the page has left is dropped: it is never shown under the resume now on screen.
+  if (!isLiveSuggestionScope(scope)) return;
+  renderSuggestions(scope, data.suggestions || [], data.applied || [], message);
 }
 
-function renderSuggestions(items, applied, message) {
+function renderSuggestions(scope, items, applied, message) {
   const els = suggestionsEls();
   els.list.textContent = "";
+  undoScope = applied.length ? scope : null;
   els.undo.hidden = applied.length === 0;
   els.block.hidden = items.length === 0 && applied.length === 0;
   els.status.textContent = message || (applied.length ? applied.length + (applied.length === 1 ? " bullet was" : " bullets were") + " added from your suggestions." : "");
-  items.forEach((s) => els.list.appendChild(suggestionCard(s)));
+  items.forEach((s) => els.list.appendChild(suggestionCard(s, scope)));
 }
 
-function suggestionCard(s) {
+function suggestionCard(s, scope) {
   const card = document.createElement("div");
   card.className = "question-card suggestion-card";
 
@@ -1054,9 +1090,14 @@ function suggestionCard(s) {
   });
   add.addEventListener("click", async () => {
     error.hidden = true;
+    // A card for a resume or an account that is no longer on screen changes nothing: nothing is sent.
+    if (!isLiveSuggestionScope(scope)) {
+      retireSuggestionCard(card);
+      return;
+    }
     add.disabled = true;
     try {
-      const res = await authedFetch("/api/career/resume-versions/" + jobState.resumeVersionId + "/suggestions/apply", {
+      const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ choices: [{ term: s.term, experience_index: s.experience_index, text: text.value.trim() }] }),
@@ -1066,11 +1107,14 @@ function suggestionCard(s) {
         throw new Error(formatErrorDetail(err.detail, "Couldn’t add that wording (" + res.status + ")."));
       }
       const data = await res.json();
+      // The wording was saved to the resume this card was for. If the page has moved to another resume or account, nothing is shown here.
+      if (!isSameResumeAndAccount(scope)) return;
       jobState.tailoredResumeData = data.resume_data;
       renderTermReport(data.resume_data.term_report || []);
       await loadSuggestions("Added “" + s.term + "” wording under " + s.role + ". Your saved roles and skills were not changed.");
       announceJob("Added to this resume.");
     } catch (err) {
+      if (!isSameResumeAndAccount(scope)) return;
       error.textContent = err.message || "Couldn’t add that wording.";
       error.hidden = false;
       add.disabled = false;
@@ -1082,16 +1126,25 @@ function suggestionCard(s) {
 
 document.getElementById("job-suggestions-undo-btn").addEventListener("click", async () => {
   const btn = document.getElementById("job-suggestions-undo-btn");
+  const scope = undoScope;
+  // Undo acts only on the resume whose suggestions are on screen. If that has changed, nothing is undone.
+  if (!isLiveSuggestionScope(scope)) {
+    suggestionsEls().status.textContent = "Your resume changed, so nothing was undone. Nothing was changed.";
+    return;
+  }
   btn.disabled = true;
   try {
-    const res = await authedFetch("/api/career/resume-versions/" + jobState.resumeVersionId + "/suggestions/undo", { method: "POST" });
+    const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions/undo", { method: "POST" });
     if (!res.ok) throw new Error("Couldn’t undo that (" + res.status + ").");
     const data = await res.json();
+    // Undone on the resume it was for. If the page has moved to another resume or account, nothing is shown here.
+    if (!isSameResumeAndAccount(scope)) return;
     jobState.tailoredResumeData = data.resume_data;
     renderTermReport(data.resume_data.term_report || []);
     await loadSuggestions("Undone: your resume is back as it was built.");
     announceJob("Undone.");
   } catch (err) {
+    if (!isSameResumeAndAccount(scope)) return;
     suggestionsEls().status.textContent = err.message || "Couldn’t undo that.";
   } finally {
     btn.disabled = false;
