@@ -119,7 +119,8 @@ class EveryAiRouteTests(unittest.TestCase):
                 signature = "\n".join(lines[k:j])
                 self.assertRegex(signature, r"db: Session = Depends\(get_db_session\)", f"{lines[k]} needs the session")
                 checked += 1
-        self.assertEqual(checked, 10)  # 9 + the Build my LinkedIn draft
+        # 9 + the Build my LinkedIn draft + the optional interview question speech (#506), which releases the session before its provider call
+        self.assertEqual(checked, 11)
 
 
 if __name__ == "__main__":

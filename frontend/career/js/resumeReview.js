@@ -300,6 +300,7 @@ function showDraftPrompt(draft) {
 function abandonResumeRequests() {
   resumeFlowId += 1;
   resumeSubmitInFlight = false;
+  cancelResumeSpeech();
   // A save still on its way belongs to the abandoned flow, so the page's own Save button is usable again (#493).
   resumeSaveBtn.disabled = false;
   stopProcessingState(resumeLoadingState);
@@ -322,6 +323,7 @@ function resetResumeFlow() {
 // typed text stays on screen (the member can copy it), and the re-check button reads the saved interview afresh.
 function showInterviewChanged(message) {
   resumeStateToken = null;
+  cancelResumeSpeech();
   dropHeldEvidence();
   showResumeError(document.getElementById("resume-questions-error"), message || INTERVIEW_CHANGED_FALLBACK);
   resumeRecheckBtn.hidden = false;
@@ -332,6 +334,7 @@ function showInterviewChanged(message) {
 // the re-check button reads the saved interview afresh.
 function showSaveInterviewChanged(message) {
   resumeStateToken = null;
+  cancelResumeSpeech();
   dropHeldEvidence();
   showResumeError(document.getElementById("resume-save-error"), message || INTERVIEW_CHANGED_FALLBACK);
   resumeSaveRecheckBtn.hidden = false;
@@ -536,6 +539,9 @@ function renderResumeQuestionsBatch(questions) {
 
     container.appendChild(card);
   });
+  // One card per question, in the same order, so each card pairs with its own question.
+  const batch = ++resumeSpeechBatch;
+  addResumeSpeechControls(Array.from(container.children).map((card, i) => ({ card, question: questions[i] })), batch);
 }
 
 // Speak-your-answer controllers for the question cards on this page. cancelResumeVoiceInput() stops any listening and keeps
@@ -543,8 +549,65 @@ function renderResumeQuestionsBatch(questions) {
 const resumeVoiceCards = window.VoiceAnswer
   ? window.VoiceAnswer.createVoiceRegistry()
   : { add: (controller) => controller, cancelAll: () => {}, disposeAll: () => {} };
-function cancelResumeVoiceInput() { resumeVoiceCards.cancelAll(); }
-function disposeResumeVoiceInput() { resumeVoiceCards.disposeAll(); }
+function cancelResumeVoiceInput() { resumeVoiceCards.cancelAll(); cancelResumeSpeech(); }
+function disposeResumeVoiceInput() { resumeVoiceCards.disposeAll(); disposeResumeSpeech(); }
+
+// Optional "Listen" for each question (#506). It appears only when the server reports the feature on and the browser can play
+// audio. Rules are in js/questionSpeech.js. The browser sends a question's ID and the page's state token, never the text.
+const resumeSpeech = window.QuestionSpeech
+  ? window.QuestionSpeech.createSpeechRegistry({
+      createContext: () => window.QuestionSpeech.createAudioContext(),
+      fetchAudio: (questionId) => fetchQuestionAudio(questionId),
+    })
+  : null;
+let resumeSpeechStatus = null; // the server's answer about the feature, read once per page
+let resumeSpeechBatch = 0;     // moves on with each question list, so a late answer never labels an older list
+function cancelResumeSpeech() { if (resumeSpeech) resumeSpeech.cancelAll(); }
+function disposeResumeSpeech() { if (resumeSpeech) resumeSpeech.disposeAll(); }
+
+function loadResumeSpeechStatus() {
+  if (!resumeSpeechStatus) {
+    resumeSpeechStatus = (async () => {
+      if (!resumeSpeech || !window.QuestionSpeech.isSupported()) return { enabled: false };
+      try {
+        const res = await authedFetch("/api/career/resume-question-speech/status");
+        if (!res.ok) return { enabled: false };
+        return await res.json();
+      } catch (err) {
+        return { enabled: false };
+      }
+    })();
+  }
+  return resumeSpeechStatus;
+}
+
+async function fetchQuestionAudio(questionId) {
+  const res = await authedFetch("/api/career/resume-question-speech", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question_id: questionId, state_token: resumeStateToken }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const error = new Error("speech unavailable");
+    // Only the server's plain message is shown. Raw error text from the browser is never shown.
+    error.memberMessage = data.detail || window.QuestionSpeech.FALLBACK_MESSAGE;
+    throw error;
+  }
+  return res.arrayBuffer();
+}
+
+// Adds the Listen controls under each question text, once the server has said the feature is on for this list.
+function addResumeSpeechControls(cards, batch) {
+  loadResumeSpeechStatus().then((status) => {
+    if (!status || !status.enabled || batch !== resumeSpeechBatch) return;
+    cards.forEach(({ card, question }) => {
+      const anchor = card.querySelector("p");
+      if (!anchor) return;
+      anchor.insertAdjacentElement("afterend", window.QuestionSpeech.createSpeechControls(resumeSpeech, String(question.id), document));
+    });
+  });
+}
 
 // Leaving the question step stops listening: manual entry hides the resume section, or the profile step is hidden.
 (function stopSpeechWhenLeavingStep() {
