@@ -157,6 +157,9 @@ def build_profile_copy_bytes(data: dict, name: str | None = None, contact: str |
         _small(doc, "Career Profile", color=BLUE, after=0)
     if (contact or "").strip():
         _small(doc, contact.strip(), after=2)
+    for note in (data.get("header_unavailable"), data.get("links_unavailable")):
+        if note:
+            _small(doc, note, italic=True, after=2)
     _small(
         doc,
         f"A readable copy of what is saved in your Creating Tomorrow Career Profile, as of {pretty_date(data.get('exported_at'))}. "
@@ -221,7 +224,9 @@ def build_profile_copy_bytes(data: dict, name: str | None = None, contact: str |
 
     applications = data.get("applications") or []
     _heading(doc, "Applications you are tracking")
-    if not applications:
+    if not applications and data.get("applications_unavailable"):
+        _small(doc, data["applications_unavailable"], italic=True)
+    elif not applications:
         _none_yet(doc, "applications")
     else:
         table = doc.add_table(rows=1, cols=5)
@@ -241,7 +246,9 @@ def build_profile_copy_bytes(data: dict, name: str | None = None, contact: str |
 
     approved_docs = data.get("approved_documents") or []
     _heading(doc, "Approved resume documents for saved jobs")
-    if not approved_docs:
+    if not approved_docs and data.get("approved_documents_unavailable"):
+        _small(doc, data["approved_documents_unavailable"], italic=True)
+    elif not approved_docs:
         _none_yet(doc, "approved documents")
     for d in approved_docs:
         p = doc.add_paragraph()
