@@ -83,6 +83,9 @@ function endSessionAndShowLogin(message) {
 // logout, a session that ends, or a token whose account cannot be read locks the page (fail closed): nothing more is sent, and nothing from the old
 // account is shown. The check reads the `sub` claim of the access token the SDK returned, only to compare accounts. The server still checks the token itself.
 let pageOwnerSub = null;
+// The sign-in name (SDK username) of that same first verified session. Owner-bound cleanup (#518) removes only this name's keys, so it never
+// depends on whichever account the tab holds later.
+let pageOwnerUsername = null;
 // One irreversible lock per page (#510). accountLocked is set by an account change, an unreadable identity or a deleted account. sessionEnding (an
 // explicit sign-out, or a session that cannot be restored or refreshed) is the other exit. Once either is set, nothing more is sent, and no response,
 // retry or body is handed back, even if the sign-in service later reports the same account again. Only a reload leaves this state.
@@ -96,6 +99,12 @@ function pageIsLocked() {
 // The account this page belongs to, or null before its first verified session or once the page is locked. The job and suggestion scripts ask this.
 function currentPageOwnerSub() {
   return pageIsLocked() ? null : pageOwnerSub;
+}
+
+// The account this page belongs to and the sign-in name its keys are stored under (#518), or null under the same conditions.
+function currentPageOwner() {
+  if (pageIsLocked() || !pageOwnerSub) return null;
+  return { sub: pageOwnerSub, username: pageOwnerUsername };
 }
 
 // Fail closed: the page's account changed, ended, or cannot be identified. The session is ended and the page reloads to the sign-in form.
@@ -170,6 +179,7 @@ async function authedFetch(path, options = {}) {
     failClosedOnAccountChange();
     throw new Error(ACCOUNT_CHANGED_MESSAGE);
   }
+  if (!pageOwnerSub) pageOwnerUsername = currentSdkUsername(); // the first verified account: its sign-in name is kept for owner-bound cleanup (#518)
   pageOwnerSub = subject;
   currentAccessToken = token;
   let res = await send(token);

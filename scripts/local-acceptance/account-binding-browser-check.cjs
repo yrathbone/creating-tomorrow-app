@@ -43,6 +43,8 @@ const FAKE_SDK = `
     cb(null, sessionFor(next));
   };
   CognitoUser.prototype.signOut = function (cb) { cb && cb(); };
+  // The SDK's own accessor for the sign-in name (#518): the page records it when it binds to an account.
+  CognitoUser.prototype.getUsername = function () { return this.u; };
   function CognitoUserPool() {}
   CognitoUserPool.prototype.getCurrentUser = function () {
     var u = store.getItem(PREFIX + "LastAuthUser");

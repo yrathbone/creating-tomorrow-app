@@ -5,8 +5,8 @@
 //   4. only then does the browser ask Cognito to remove the sign-in account itself, and the person is
 //      signed out and shown a plain confirmation (no dashboard, no data).
 // If step 3 fails, nothing was deleted and the panel says so. If step 4 fails, the data is already gone, and
-// the confirmation says exactly that and how to finish by email. Relies on authedFetch() from login.js and
-// deleteCurrentCognitoUser()/clearCognitoSessionKeys() from auth.js.
+// the confirmation says exactly that and how to finish by email. Relies on authedFetch() and currentPageOwner() from login.js and
+// deleteCurrentCognitoUser()/clearCognitoKeysForUser() from auth.js. Keys are removed only for the account this page belongs to (#518).
 
 const DELETE_ACCOUNT_WORD = "DELETE";
 const DELETE_CONTACT_EMAIL = "yovanarathbone@creatingtomorrow.net";
@@ -37,9 +37,10 @@ function deleteFailureMessage(detail) {
   return (typeof detail === "string" && detail ? detail : "We couldn’t delete your data just now.") + " Nothing was deleted. Please try again in a moment.";
 }
 
-// The request never got an answer (connection lost): we cannot know whether it finished, so we do not claim either.
+// The request never got an answer (connection lost): we cannot know whether it finished, so we do not claim either. A sign-in prompt is not proof:
+// an ordinary expired session shows the same prompt (#518). Only the saved data itself shows the result.
 function deleteUnknownMessage() {
-  return "We couldn’t confirm that the deletion finished. Reload this page: if it asks you to sign in again, your data was deleted. If you can still see your dashboard, try again.";
+  return "We couldn’t confirm whether the deletion finished, so your data may or may not have been deleted. Reload this page and check your Career Profile. A sign-in prompt alone does not mean the deletion finished. If you still see saved data, try again, or email " + DELETE_CONTACT_EMAIL + " and we’ll check for you.";
 }
 
 function wireDeleteAccount() {
@@ -81,9 +82,9 @@ function wireDeleteAccount() {
 
   confirmBtn.addEventListener("click", async () => {
     if (working || !deleteConfirmationMatches(input.value)) return;
-    // The account this page belongs to, captured before anything is sent (#510). Only this account's sign-in is removed afterwards.
-    const ownerSub = typeof currentPageOwnerSub === "function" ? currentPageOwnerSub() : null;
-    if (!ownerSub) {
+    // The account this page belongs to and its sign-in name, captured before anything is sent (#510, #518). Only this account's keys and sign-in are removed afterwards.
+    const owner = typeof currentPageOwner === "function" ? currentPageOwner() : null;
+    if (!owner || !owner.sub || !owner.username) {
       showError(unverifiedAccountMessage());
       return;
     }
@@ -118,14 +119,15 @@ function wireDeleteAccount() {
     let accountRemoved = true;
     let otherAccount = false;
     try {
-      await deleteCurrentCognitoUser(ownerSub);
+      await deleteCurrentCognitoUser(owner.sub);
     } catch (err) {
       accountRemoved = false;
       otherAccount = !!err && err.code === "ACCOUNT_CHANGED";
     }
-    // Another sign-in in this tab is left alone; only the deleted account's local keys are cleared.
+    // Owner-bound cleanup (#518): only the deleted account's own keys are removed, and never when another account is active in this tab.
+    // The removal callback can arrive late, after a different sign-in has started here, so nothing is cleared by a name we did not capture.
     if (!otherAccount) {
-      try { clearCognitoSessionKeys(); } catch (err) { /* nothing left to clear */ }
+      try { clearCognitoKeysForUser(owner.username); } catch (err) { /* nothing left to clear */ }
     }
     if (typeof lockPageWithoutReload === "function") lockPageWithoutReload(); // nothing more is sent from this page after deletion
     if (typeof currentAccessToken !== "undefined") currentAccessToken = null;
