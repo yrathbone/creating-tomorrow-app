@@ -19,6 +19,8 @@ import hashlib
 import hmac
 import json
 
+from sqlalchemy.orm import Session
+
 from models import ResumeIngestionDraft
 
 # The 409 body the page checks for. Member-facing text lives in INTERVIEW_CHANGED_MESSAGE only.
@@ -44,6 +46,19 @@ def interview_state_token(career_profile_id: int, draft: ResumeIngestionDraft) -
     }
     canonical = json.dumps(state, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def pending_state_token(db: Session, career_profile_id: int, draft: ResumeIngestionDraft) -> str:
+    """The token of the interview that the open transaction is about to commit (#534).
+
+    Call this while the caller holds the draft's row lock, after every field and the revision are set, and before db.commit().
+    It flushes the pending write and reloads the row inside the same transaction, so the token comes from the values the commit
+    will store. The caller then commits and returns this token. A token read after the commit would instead come from whatever
+    the database holds by then, which another tab may already have replaced.
+    """
+    db.flush()
+    db.refresh(draft)
+    return interview_state_token(career_profile_id, draft)
 
 
 def token_matches(career_profile_id: int, draft: ResumeIngestionDraft, presented: object) -> bool:
