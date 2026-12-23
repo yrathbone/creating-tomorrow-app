@@ -142,14 +142,33 @@ function signOutCurrentUser() {
   return revoked.then(clearCognitoSessionKeys, clearCognitoSessionKeys);
 }
 
-// Permanently removes the signed-in person's own sign-in account from Cognito (the SDK's deleteUser, which
-// needs their valid session). Only called after their saved data has been erased on our side.
-function deleteCurrentCognitoUser() {
+// The `sub` claim of an access token, or null if it cannot be read. login.js uses it to compare accounts; the server still checks the token.
+function tokenSubject(token) {
+  try {
+    const part = String(token || "").split(".")[1];
+    if (!part) return null;
+    const base64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const sub = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="))).sub;
+    return typeof sub === "string" && sub ? sub : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Permanently removes the signed-in person's own sign-in account from Cognito (the SDK's deleteUser, which needs their valid session). Only called
+// after their saved data has been erased on our side. It removes ONLY the account whose data was erased (ownerSub, captured by the page before anything
+// was sent, #510): the account is read from the SDK session in the same step as the delete. If this tab holds any other account, or none can be read,
+// nothing is deleted and the call fails with code ACCOUNT_CHANGED.
+function deleteCurrentCognitoUser(ownerSub) {
   return new Promise((resolve, reject) => {
     const cognitoUser = userPool.getCurrentUser();
     if (!cognitoUser) return reject(new Error("No saved session."));
     cognitoUser.getSession((err, session) => {
       if (err || !session) return reject(err || new Error("No saved session."));
+      const subject = tokenSubject(session.getAccessToken().getJwtToken());
+      if (!ownerSub || subject !== ownerSub) {
+        return reject(Object.assign(new Error("A different account is signed in here."), { code: "ACCOUNT_CHANGED" }));
+      }
       cognitoUser.deleteUser((deleteErr) => (deleteErr ? reject(deleteErr) : resolve()));
     });
   });

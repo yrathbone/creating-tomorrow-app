@@ -78,30 +78,24 @@ function endSessionAndShowLogin(message) {
   window.location.reload();
 }
 
-// Account binding (#509, from the #458 P1). This page belongs to ONE verified account: the account of the first valid session it holds.
-// Every protected request, refresh, retry and late response is checked against that account. A different account, a logout, or a token
-// whose account cannot be read ends the page's session (fail closed): nothing is sent, and nothing from the old account is shown.
-// The check reads the `sub` claim of the access token the SDK returned, only to compare accounts. The server still checks the token itself.
+// Account binding (#509, from the #458 P1; #510, from the #509 audit). This page belongs to ONE verified account: the account of the first valid
+// session it holds. Every protected request, refresh, retry, late response and body read is checked against that account. A different account, a
+// logout, a session that ends, or a token whose account cannot be read locks the page (fail closed): nothing more is sent, and nothing from the old
+// account is shown. The check reads the `sub` claim of the access token the SDK returned, only to compare accounts. The server still checks the token itself.
 let pageOwnerSub = null;
+// One irreversible lock per page (#510). accountLocked is set by an account change, an unreadable identity or a deleted account. sessionEnding (an
+// explicit sign-out, or a session that cannot be restored or refreshed) is the other exit. Once either is set, nothing more is sent, and no response,
+// retry or body is handed back, even if the sign-in service later reports the same account again. Only a reload leaves this state.
 let accountLocked = false;
 const ACCOUNT_CHANGED_MESSAGE = "For your privacy, this page was closed because the sign-in changed. Please sign in again.";
 
-// The `sub` claim of an access token, or null if it cannot be read.
-function tokenSubject(token) {
-  try {
-    const part = String(token || "").split(".")[1];
-    if (!part) return null;
-    const base64 = part.replace(/-/g, "+").replace(/_/g, "/");
-    const sub = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="))).sub;
-    return typeof sub === "string" && sub ? sub : null;
-  } catch (e) {
-    return null;
-  }
+function pageIsLocked() {
+  return accountLocked || sessionEnding;
 }
 
-// The account this page belongs to, or null before its first verified session or after it was locked. The job and suggestion scripts ask this.
+// The account this page belongs to, or null before its first verified session or once the page is locked. The job and suggestion scripts ask this.
 function currentPageOwnerSub() {
-  return accountLocked ? null : pageOwnerSub;
+  return pageIsLocked() ? null : pageOwnerSub;
 }
 
 // Fail closed: the page's account changed, ended, or cannot be identified. The session is ended and the page reloads to the sign-in form.
@@ -111,24 +105,52 @@ function failClosedOnAccountChange() {
   endSessionAndShowLogin(ACCOUNT_CHANGED_MESSAGE);
 }
 
-// Confirms that the session still belongs to this page's account. Run after every response, so a result that arrives after a switch,
-// a logout or an account change is never handed back to the page. A transient sign-in service error is reported as such, not as a change.
+// Used after the sign-in account has been deleted (deleteAccount.js), or when this tab holds another account at that moment: nothing more is sent
+// from this page. No reload, so the confirmation stays on screen.
+function lockPageWithoutReload() {
+  accountLocked = true;
+  currentAccessToken = null;
+}
+
+// Confirms that the session still belongs to this page's account. Run after every response, so a result that arrives after a switch, a logout or an
+// account change is never handed back to the page. A transient sign-in service error is reported as such, not as a change.
 async function confirmPageOwner() {
+  if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
   let subject = null;
   try {
     subject = tokenSubject((await getValidSession()).getAccessToken().getJwtToken());
   } catch (err) {
+    if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
     if (isTransientAuthError(err)) throw new Error("Couldn’t reach the sign-in service. Please try again.");
   }
+  // A lock that happened while the check was running wins over whatever the sign-in service answered.
+  if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
   if (!subject || subject !== pageOwnerSub) {
     failClosedOnAccountChange();
     throw new Error(ACCOUNT_CHANGED_MESSAGE);
   }
 }
 
+// A response body is handed back only if the page is still bound to its account when it is read (reading the body can take time).
+function guardResponseBody(res) {
+  ["json", "text", "blob", "arrayBuffer"].forEach((name) => {
+    const read = res[name];
+    if (typeof read !== "function") return;
+    res[name] = async (...args) => {
+      if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+      const value = await read.apply(res, args);
+      if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+      return value;
+    };
+  });
+  return res;
+}
+
 async function authedFetch(path, options = {}) {
-  if (accountLocked) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
   const send = (token) => {
+    // Checked again just before anything leaves the page: a lock during a token wait means nothing is sent.
+    if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
     const headers = Object.assign({}, options.headers, { Authorization: "Bearer " + token });
     return fetch(path, Object.assign({}, options, { headers }));
   };
@@ -137,9 +159,11 @@ async function authedFetch(path, options = {}) {
   try {
     token = (await getValidSession()).getAccessToken().getJwtToken();
   } catch (err) {
+    if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
     if (!isTransientAuthError(err)) endSessionAndShowLogin();
     throw new Error(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
   }
+  if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
   // Nothing is sent unless the token is for this page's account. A page with no account yet takes the account of this first token.
   const subject = tokenSubject(token);
   if (!subject || (pageOwnerSub && subject !== pageOwnerSub)) {
@@ -157,8 +181,10 @@ async function authedFetch(path, options = {}) {
     try {
       retryToken = (await forceRefreshSession()).getAccessToken().getJwtToken();
     } catch (err) {
+      if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
       if (isTransientAuthError(err)) throw new Error("Couldn’t reach the sign-in service. Please try again.");
     }
+    if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
     if (!retryToken) {
       endSessionAndShowLogin();
       throw new Error(SESSION_ENDED_MESSAGE);
@@ -177,7 +203,7 @@ async function authedFetch(path, options = {}) {
   }
   // A late result: if the account changed or the session ended while this request was in flight, the result is not handed back.
   await confirmPageOwner();
-  return res;
+  return guardResponseBody(res);
 }
 
 // Populated by loadExperiences/loadEducation/loadCertifications - the one
@@ -985,16 +1011,26 @@ if (document.readyState === "loading") {
   restoreSession();
 }
 
-// Back/forward can bring back an in-memory copy of the dashboard from before Sign Out.
-// Back/forward can also bring back a copy from before a different account signed in here: keep it only if the same account is still signed in.
+// Back/forward can bring back an in-memory copy of the dashboard from before Sign Out, or from before a different account signed in here.
+// Nothing from that copy is shown until its account is verified again (#510): the page is hidden first, shown again only if the same account is
+// still signed in, and reloaded (through the normal check) if that could not be confirmed because of a transient error.
 window.addEventListener("pageshow", (e) => {
   if (!e.persisted) return;
   if (!hasStoredSessionKeys()) {
     window.location.reload();
     return;
   }
-  confirmPageOwner().catch(() => { /* a transient error keeps the copy; a change has already reloaded the page */ });
+  setRestoredCopyHidden(true);
+  confirmPageOwner().then(
+    () => setRestoredCopyHidden(false),
+    () => { if (!pageIsLocked()) window.location.reload(); },
+  );
 });
+
+function setRestoredCopyHidden(hidden) {
+  const main = document.getElementById("main-content");
+  if (main) main.hidden = hidden;
+}
 
 // Everything that happens once there is a valid access token (a normal sign-in, or the first sign-in of an invited person).
 async function finishSignIn(accessToken) {

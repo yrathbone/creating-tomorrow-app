@@ -66,11 +66,12 @@ async function runScenario(browser, name, width, scenario) {
   const log = { api: [], external: [], pageErrors: [] };
   const seed = {
     user: scenario.seedUser || "member-a",
+    signedOut: !!scenario.signedOut,
     refreshTo: scenario.refreshTo || null,
   };
   await context.addInitScript((s) => {
     const P = "CognitoIdentityServiceProvider." + "5rfhr0o7799aa41a5odrt9i9hd" + ".";
-    if (!sessionStorage.getItem("seeded")) {
+    if (!sessionStorage.getItem("seeded") && !s.signedOut) {
       sessionStorage.setItem(P + "LastAuthUser", s.user);
       sessionStorage.setItem(P + "member-a.sub", "aaaaaaaa-0000-4000-8000-00000000000a");
       sessionStorage.setItem(P + "member-a.seq", "1");
@@ -134,7 +135,16 @@ async function runScenario(browser, name, width, scenario) {
   }
 
   const result = { name, width, checks: {} };
-  if (scenario.kind === "switch-or-stay") {
+  if (scenario.kind === "signed-out-keyboard") {
+    // A signed-out visit: the sign-in form is shown, and Tab from the top of the page reaches a field or button inside it.
+    result.checks.signInFormShown = await until(() => shown("#step-login"));
+    let reached = false;
+    for (let i = 0; i < 12 && !reached; i += 1) {
+      await page.keyboard.press("Tab");
+      reached = await page.evaluate(() => { const a = document.activeElement; const box = document.getElementById("step-login"); return !!a && !!box && box.contains(a); });
+    }
+    result.checks.keyboardReachesSignIn = reached;
+  } else if (scenario.kind === "switch-or-stay") {
     // The member is on the consent step, then the same tab's sign-in changes (or does not), then the page comes back from back/forward.
     await until(() => shown("#step-consent"));
     if (scenario.switchTo) {
@@ -143,6 +153,8 @@ async function runScenario(browser, name, width, scenario) {
     await page.evaluate(() => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
     result.checks.reloadedToLogin = await until(async () => (await loads()) >= 2 && (await shown("#step-login")));
     result.checks.noticeShown = scenario.switchTo ? await until(async () => NOTICE.test(await text("#login-error"))) : null;
+    // Whatever the outcome, the page is not left hidden: a restored copy is shown again once its account is verified, or the page reloads.
+    result.checks.mainShownAfterRestore = await until(async () => !(await page.evaluate(() => document.getElementById("main-content").hidden)));
     result.checks.loads = await loads();
   } else {
     // Restored session: the first call to /api/career/me decides the outcome.
@@ -155,6 +167,7 @@ async function runScenario(browser, name, width, scenario) {
   }
   await new Promise((r) => setTimeout(r, 400));
   result.checks.loads = await loads();
+  result.checks.noHorizontalScroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   result.api = log.api.filter((c) => c.path === "/api/career/me").map((c) => ({ sub: c.sub === A ? "A" : c.sub === B ? "B" : c.sub, seq: c.seq }));
   result.sentToB = log.api.some((c) => c.sub === B);
   result.external = log.external;
@@ -171,10 +184,10 @@ async function runScenario(browser, name, width, scenario) {
     { name: "same-account refresh recovers (control)", seedUser: "member-a", refreshTo: null, me401: 1 },
     { name: "back/forward after a switch of account reloads", kind: "switch-or-stay", seedUser: "member-a", switchTo: "member-b" },
     { name: "back/forward with the same account stays (control)", kind: "switch-or-stay", seedUser: "member-a", switchTo: null },
+    { name: "signed-out: sign-in form shown and reachable by keyboard", kind: "signed-out-keyboard", signedOut: true },
   ];
-  for (const width of [390, 1280]) {
+  for (const width of [320, 390, 768, 1280]) {
     for (const s of scenarios) {
-      if (width === 1280 && !/P1|same-account refresh/.test(s.name)) continue;
       out.push(await runScenario(browser, s.name, width, s));
     }
   }

@@ -22,6 +22,16 @@ function deletedMessage(accountRemoved) {
     : "Your saved data has been permanently deleted and you have been signed out. We couldn’t remove your sign-in account automatically. Email " + DELETE_CONTACT_EMAIL + " and we’ll remove it for you.";
 }
 
+// The saved data is gone, but this tab holds a different sign-in, so the sign-in account of the deleted data was not removed and nothing else was touched.
+function deletedOtherAccountMessage() {
+  return "Your saved data has been permanently deleted. Your sign-in account was not removed, because a different sign-in was active on this page. Reload this page and sign in again, or email " + DELETE_CONTACT_EMAIL + " and we’ll remove the sign-in account for you.";
+}
+
+// The page could not say which account it belongs to, so it sent nothing.
+function unverifiedAccountMessage() {
+  return "For your privacy, we couldn’t confirm which account this page belongs to, so nothing was deleted. Reload this page, sign in again, and then try again.";
+}
+
 // The server answered "no": it rolls back as one transaction, so nothing was deleted.
 function deleteFailureMessage(detail) {
   return (typeof detail === "string" && detail ? detail : "We couldn’t delete your data just now.") + " Nothing was deleted. Please try again in a moment.";
@@ -71,6 +81,12 @@ function wireDeleteAccount() {
 
   confirmBtn.addEventListener("click", async () => {
     if (working || !deleteConfirmationMatches(input.value)) return;
+    // The account this page belongs to, captured before anything is sent (#510). Only this account's sign-in is removed afterwards.
+    const ownerSub = typeof currentPageOwnerSub === "function" ? currentPageOwnerSub() : null;
+    if (!ownerSub) {
+      showError(unverifiedAccountMessage());
+      return;
+    }
     working = true;
     cancelBtn.disabled = true;
     confirmBtn.textContent = "Deleting...";
@@ -98,16 +114,26 @@ function wireDeleteAccount() {
       return stop(deleteFailureMessage(body && body.detail));
     }
 
-    // Our side is erased. Now remove the sign-in account itself.
+    // Our side is erased. Now remove the sign-in account itself, but only the account this page belongs to (#510).
     let accountRemoved = true;
-    try { await deleteCurrentCognitoUser(); } catch (err) { accountRemoved = false; }
-    try { clearCognitoSessionKeys(); } catch (err) { /* nothing left to clear */ }
+    let otherAccount = false;
+    try {
+      await deleteCurrentCognitoUser(ownerSub);
+    } catch (err) {
+      accountRemoved = false;
+      otherAccount = !!err && err.code === "ACCOUNT_CHANGED";
+    }
+    // Another sign-in in this tab is left alone; only the deleted account's local keys are cleared.
+    if (!otherAccount) {
+      try { clearCognitoSessionKeys(); } catch (err) { /* nothing left to clear */ }
+    }
+    if (typeof lockPageWithoutReload === "function") lockPageWithoutReload(); // nothing more is sent from this page after deletion
     if (typeof currentAccessToken !== "undefined") currentAccessToken = null;
 
     el("step-profile").hidden = true;
     const signout = el("nav-signout");
     if (signout) signout.hidden = true;
-    el("deleted-message").textContent = deletedMessage(accountRemoved);
+    el("deleted-message").textContent = otherAccount ? deletedOtherAccountMessage() : deletedMessage(accountRemoved);
     el("step-deleted").hidden = false;
     window.scrollTo(0, 0);
   });

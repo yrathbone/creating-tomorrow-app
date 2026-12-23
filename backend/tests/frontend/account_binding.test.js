@@ -26,12 +26,15 @@ function jwt(sub, seq) {
 }
 
 function stubElement(id) {
+  const handlers = {};
   return {
     id, hidden: false, disabled: false, value: "", textContent: "", innerHTML: "", className: "", dataset: {}, style: {}, children: [],
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     setAttribute() {}, getAttribute: () => null, removeAttribute() {}, removeChild() {}, remove() {}, focus() {}, scrollIntoView() {},
     appendChild(c) { this.children.push(c); return c; },
-    querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
+    querySelector: () => null, querySelectorAll: () => [],
+    addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
+    fire(type, ev = {}) { return Promise.all((handlers[type] || []).map((fn) => fn(Object.assign({ preventDefault() {}, currentTarget: this }, ev)))); },
   };
 }
 
@@ -47,7 +50,8 @@ function world() {
   };
   const w = {
     store, reloads: 0, pageshow: null, fetches: [], timers: [],
-    sdk: { user: null, getSessionError: null, onRefresh: (u) => ({ sub: u.sub, seq: u.seq + 1 }) },
+    sdk: { user: null, getSessionError: null, onRefresh: (u) => ({ sub: u.sub, seq: u.seq + 1 }), holdSession: false, heldSessions: [], holdRefresh: false, heldRefreshes: [] },
+    deleted: [],
     // Answers each scripted request. Default: 200 with an empty body.
     respond: async () => ({ status: 200, body: {} }),
   };
@@ -58,16 +62,19 @@ function world() {
   });
   class CognitoUser {
     getSession(cb) {
+      if (w.sdk.holdSession) return w.sdk.heldSessions.push(cb);
       if (w.sdk.getSessionError) return cb(w.sdk.getSessionError, null);
       if (!w.sdk.user) return cb(new Error("No current user"), null);
       cb(null, session(w.sdk.user));
     }
     refreshSession(refreshToken, cb) {
+      if (w.sdk.holdRefresh) return w.sdk.heldRefreshes.push(cb);
       if (!w.sdk.user) return cb(new Error("No current user"), null);
       w.sdk.user = w.sdk.onRefresh(w.sdk.user);
       cb(null, session(w.sdk.user));
     }
     signOut(cb) { w.sdk.user = null; cb(); }
+    deleteUser(cb) { w.deleted.push(w.sdk.user ? w.sdk.user.sub : null); cb(null, "SUCCESS"); }
   }
   class CognitoUserPool {
     getCurrentUser() { return w.sdk.user ? new CognitoUser() : null; }
@@ -107,10 +114,15 @@ function world() {
   // Exports only what exists, so the same file can also run against an older login.js (a positive control).
   const exportsLine = "\nthis.__api = { authedFetch," +
     " confirmPageOwner: typeof confirmPageOwner === 'function' ? confirmPageOwner : null," +
-    " currentPageOwnerSub: typeof currentPageOwnerSub === 'function' ? currentPageOwnerSub : () => null };";
+    " currentPageOwnerSub: typeof currentPageOwnerSub === 'function' ? currentPageOwnerSub : () => null," +
+    " deleteCurrentCognitoUser: typeof deleteCurrentCognitoUser === 'function' ? deleteCurrentCognitoUser : null };";
   vm.runInContext(preload.join("\n") + "\n" + read("login.js") + exportsLine, sandbox);
   w.api = sandbox.__api;
   w.noticeFor = () => storage.getItem(NOTICE_KEY);
+  w.el = (id) => sandbox.document.getElementById(id);
+  w.session = session;
+  w.releaseSessions = (user) => { const held = w.sdk.heldSessions.splice(0); held.forEach((cb) => cb(null, session(user))); };
+  w.releaseRefresh = (user) => { const held = w.sdk.heldRefreshes.splice(0); held.forEach((cb) => cb(null, session(user))); };
   return w;
 }
 
@@ -266,4 +278,133 @@ test("a normal page load (not restored from the back/forward cache) does nothing
   const w = world();
   w.pageshow({ persisted: false });
   assert.strictEqual(w.reloads, 0);
+});
+
+// ---- #510 (from the #509 audit): one irreversible lock per page ------------------------------------------------------------
+// Each test below fails on the pinned base (#509, 215c86d) and passes on the corrected head. Fictional accounts only.
+
+test("P1 #510: a late answer for A is refused after the page locked on B, even when the sign-in service later reports A again", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  let release;
+  w.respond = (call) => (call.url === "/api/career/experiences" ? new Promise((resolve) => { release = resolve; }) : { status: 200, body: {} });
+  const pending = w.api.authedFetch("/api/career/experiences");
+  await settle();
+  w.sdk.user = { sub: B, seq: 1 };
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED); // the page locks on B
+  assert.strictEqual(w.reloads, 1);
+  w.sdk.user = { sub: A, seq: 2 }; // the sign-in service reports A again
+  release({ status: 200, body: { secret: "A's entries" } });
+  await assert.rejects(pending, CHANGED, "A's late answer is not handed back");
+  assert.strictEqual(w.fetches.length, 1, "only A's first request left the page; B's check was refused before anything was sent");
+  assert.strictEqual(w.api.currentPageOwnerSub(), null);
+});
+
+test("P1 #510: a sign-out in flight refuses a late answer, even if the sign-in service still reports the account", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  await w.api.authedFetch("/api/career/me"); // the page is bound to A
+  let release;
+  w.respond = () => new Promise((resolve) => { release = resolve; });
+  const pending = w.api.authedFetch("/api/career/experiences");
+  await settle();
+  await w.el("nav-signout").fire("click"); // Sign Out starts
+  w.sdk.user = { sub: A, seq: 2 }; // the sign-in service still answers for A
+  assert.strictEqual(w.api.currentPageOwnerSub(), null, "a page that is signing out owns nothing");
+  release({ status: 200, body: { secret: "A's entries" } });
+  await assert.rejects(pending, CHANGED, "nothing from A is handed back after Sign Out");
+});
+
+test("P1 #510: a request still waiting for its session when Sign Out starts sends nothing", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  w.sdk.holdSession = true;
+  const pending = w.api.authedFetch("/api/career/experiences", SAVE);
+  await settle();
+  await w.el("nav-signout").fire("click");
+  w.releaseSessions({ sub: A, seq: 1 }); // the session answer that was pending arrives with A
+  await assert.rejects(pending, CHANGED);
+  assert.strictEqual(w.fetches.length, 0, "no token was used and nothing was sent after Sign Out");
+});
+
+test("P1 #510: a 401 retry whose refresh answers after the page locked is never sent", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  let first = true;
+  w.respond = async () => {
+    if (first) { first = false; return { status: 401, body: { detail: "expired" } }; }
+    return { status: 200, body: {} };
+  };
+  w.sdk.holdRefresh = true;
+  const pending = w.api.authedFetch("/api/career/experiences", SAVE);
+  await settle(); // the 401 came back; the refresh is waiting
+  w.sdk.user = { sub: B, seq: 1 };
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED); // the page locks on B
+  w.releaseRefresh({ sub: A, seq: 2 }); // the refresh now answers for A
+  await assert.rejects(pending, CHANGED);
+  assert.strictEqual(w.fetches.length, 1, "A's request was not resent after the lock");
+  assert.strictEqual(w.reloads, 1);
+});
+
+test("P1 #510: a response body read after the page locked is not handed back to the page", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  w.respond = async () => ({ status: 200, body: { secret: "A's entries" } });
+  const res = await w.api.authedFetch("/api/career/experiences");
+  w.sdk.user = { sub: B, seq: 1 };
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED); // the page locks on B
+  await assert.rejects(res.json(), CHANGED, "the body is not read out to the page");
+});
+
+test("P1 #510: a body read before any lock still works (control)", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  w.respond = async () => ({ status: 200, body: { entries: [] } });
+  const res = await w.api.authedFetch("/api/career/experiences");
+  assert.deepStrictEqual(await res.json(), { entries: [] });
+});
+
+// ---- #510: account deletion (a direct SDK action) is checked against the account the page belongs to ----------------------
+test("P1 #510: account deletion never removes another account that is now in this tab", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  await w.api.authedFetch("/api/career/me"); // the page is bound to A
+  w.sdk.user = { sub: B, seq: 1 }; // this tab now holds B
+  await assert.rejects(w.api.deleteCurrentCognitoUser(A), /different account/);
+  assert.deepStrictEqual(w.deleted, [], "B's sign-in account was not deleted");
+});
+
+test("P1 #510: account deletion removes the page's own account (control)", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  await w.api.deleteCurrentCognitoUser(A);
+  assert.deepStrictEqual(w.deleted, [A]);
+});
+
+// ---- #510: back and forward, before the account is verified again ----------------------------------------------------------
+test("back/forward #510: the restored copy is hidden until its account is verified again, then shown", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  w.store[LAST_AUTH_USER_KEY] = "member@example.invalid";
+  await w.api.authedFetch("/api/career/me");
+  w.sdk.holdSession = true;
+  w.pageshow({ persisted: true });
+  assert.strictEqual(w.el("main-content").hidden, true, "nothing from the restored copy is shown while it is verified");
+  w.releaseSessions({ sub: A, seq: 1 });
+  await settle();
+  assert.strictEqual(w.el("main-content").hidden, false, "shown again: the same account is still signed in");
+  assert.strictEqual(w.reloads, 0);
+});
+
+test("back/forward #510: a transient sign-in error keeps the restored copy hidden and reloads to the normal check", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  w.store[LAST_AUTH_USER_KEY] = "member@example.invalid";
+  await w.api.authedFetch("/api/career/me");
+  w.sdk.getSessionError = Object.assign(new Error("offline"), { code: "NetworkError" });
+  w.pageshow({ persisted: true });
+  assert.strictEqual(w.el("main-content").hidden, true);
+  await settle();
+  assert.strictEqual(w.el("main-content").hidden, true, "still hidden: its account is not verified");
+  assert.strictEqual(w.reloads, 1, "the page reloads to the normal sign-in check");
 });

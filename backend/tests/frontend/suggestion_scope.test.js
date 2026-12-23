@@ -374,3 +374,109 @@ test("account: no account on the page (login.js not loaded or locked) means no s
   assert.strictEqual(w.list().length, 0);
   assert.strictEqual(w.callsTo(suggestionsUrl(101), "GET").length, 1, "the page asked, but the answer is not shown");
 });
+
+// ---- #510 (from the #509 audit): suggestion changes are saved one at a time, in order -------------------------------------
+// Each test below fails on the pinned base (#509, 215c86d) and passes on the corrected head. Fictional data only.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const TWO_CARDS = () => [card("SQL", "Analyst", "Wrote SQL reports."), card("Beta", "Coordinator", "Coordinated the beta launch.")];
+
+test("P2 #510: a second Add on the same resume is not sent while the first is still being saved", async () => {
+  const base = answerFor({ 101: TWO_CARDS() });
+  const w = world((call) => (call.method === "POST" ? HOLD : base(call)));
+  w.jobState.resumeVersionId = 101;
+  await w.api.loadSuggestions();
+  const [first, second] = w.list();
+  const p1 = addButton(first).fire("click");
+  const p2 = addButton(second).fire("click");
+  assert.strictEqual(w.callsTo(applyUrl(101), "POST").length, 1, "only one change is out at a time");
+  w.release(applyUrl(101), "POST", 200, { resume_data: { term_report: [{ term: "OLDER" }], applied_suggestions: APPLIED_101 } });
+  await p1;
+  await settle();
+  assert.strictEqual(w.callsTo(applyUrl(101), "POST").length, 2, "the second change is sent once the first is answered");
+  w.release(applyUrl(101), "POST", 200, { resume_data: { term_report: [{ term: "LATEST" }], applied_suggestions: APPLIED_101 } });
+  await p2;
+  assert.strictEqual(w.jobState.tailoredResumeData.term_report[0].term, "LATEST", "the page ends on the latest saved resume");
+});
+
+test("P2 #510: a failed Add does not hold up the Add after it", async () => {
+  const base = answerFor({ 101: TWO_CARDS() });
+  const w = world((call) => (call.method === "POST" ? HOLD : base(call)));
+  w.jobState.resumeVersionId = 101;
+  await w.api.loadSuggestions();
+  const [first, second] = w.list();
+  const p1 = addButton(first).fire("click");
+  const p2 = addButton(second).fire("click");
+  assert.strictEqual(w.callsTo(applyUrl(101), "POST").length, 1, "one change at a time");
+  w.release(applyUrl(101), "POST", 409, { detail: "This resume is locked by a recorded application." });
+  await p1;
+  await settle();
+  assert.strictEqual(w.callsTo(applyUrl(101), "POST").length, 2, "the next change still goes out");
+  w.release(applyUrl(101), "POST", 200, { resume_data: { term_report: [{ term: "SECOND" }], applied_suggestions: APPLIED_101 } });
+  await p2;
+  assert.strictEqual(w.jobState.tailoredResumeData.term_report[0].term, "SECOND");
+});
+
+test("P2 #510: a change queued behind another is not sent once the page has moved to another resume", async () => {
+  const base = answerFor({ 101: TWO_CARDS(), 202: SUG_202 });
+  const w = world((call) => (call.method === "POST" ? HOLD : base(call)));
+  w.jobState.resumeVersionId = 101;
+  await w.api.loadSuggestions();
+  const [first, second] = w.list();
+  w.jobState.tailoredResumeData = { kept: "resume 202, as it was" };
+  const p1 = addButton(first).fire("click");
+  const p2 = addButton(second).fire("click");
+  w.jobState.resumeVersionId = 202; // the page moves on while the first change is out
+  w.release(applyUrl(101), "POST", 200, { resume_data: { term_report: [{ term: "FIRST" }], applied_suggestions: APPLIED_101 } });
+  await p1;
+  await p2;
+  await settle();
+  assert.strictEqual(w.callsTo(applyUrl(101), "POST").length, 1, "the queued change for resume 101 was not sent");
+  assert.strictEqual(w.callsTo(applyUrl(202), "POST").length, 0, "resume 202 was never changed");
+  assert.strictEqual(w.jobState.tailoredResumeData.kept, "resume 202, as it was", "nothing from resume 101 is shown");
+});
+
+test("P2 #510: a change queued behind another is not sent once the page has changed account", async () => {
+  const base = answerFor({ 101: TWO_CARDS() });
+  const w = world((call) => (call.method === "POST" ? HOLD : base(call)));
+  w.jobState.resumeVersionId = 101;
+  await w.api.loadSuggestions();
+  const [first, second] = w.list();
+  const p1 = addButton(first).fire("click");
+  const p2 = addButton(second).fire("click");
+  w.account.sub = ACCOUNT_B;
+  w.release(applyUrl(101), "POST", 200, { resume_data: { term_report: [{ term: "FIRST" }], applied_suggestions: APPLIED_101 } });
+  await p1;
+  await p2;
+  await settle();
+  assert.strictEqual(w.callsTo(applyUrl(101), "POST").length, 1, "nothing is sent for the earlier account");
+});
+
+test("P2 #510: an Undo waits for an Add still being saved, then is sent once for the same resume", async () => {
+  const base = answerFor({ 101: SUG_101 }, { applied: { 101: APPLIED_101 } });
+  const w = world((call) => (call.method === "POST" ? HOLD : base(call)));
+  w.jobState.resumeVersionId = 101;
+  await w.api.loadSuggestions();
+  assert.strictEqual(w.undoVisible(), true);
+  const pAdd = addButton(w.list()[0]).fire("click");
+  const pUndo = w.el("job-suggestions-undo-btn").fire("click");
+  assert.strictEqual(w.callsTo(undoUrl(101), "POST").length, 0, "the Undo waits for the Add");
+  w.release(applyUrl(101), "POST", 200, { resume_data: { term_report: [{ term: "ADDED" }], applied_suggestions: APPLIED_101 } });
+  await pAdd;
+  await settle();
+  assert.strictEqual(w.callsTo(undoUrl(101), "POST").length, 1, "the Undo is sent once the Add is answered");
+  w.release(undoUrl(101), "POST", 200, { resume_data: { term_report: [{ term: "UNDONE" }], applied_suggestions: [] } });
+  await pUndo;
+  assert.strictEqual(w.jobState.tailoredResumeData.term_report[0].term, "UNDONE");
+});
+
+test("P2 #510: a single Add on an idle page is still sent at once (control)", async () => {
+  const base = answerFor({ 101: SUG_101 });
+  const w = world((call) => (call.method === "POST" ? HOLD : base(call)));
+  w.jobState.resumeVersionId = 101;
+  await w.api.loadSuggestions();
+  const p = addButton(w.list()[0]).fire("click");
+  assert.strictEqual(w.callsTo(applyUrl(101), "POST").length, 1, "sent straight away when nothing is in flight");
+  w.release(applyUrl(101), "POST", 200, { resume_data: { term_report: [{ term: "ONE" }], applied_suggestions: APPLIED_101 } });
+  await p;
+  assert.strictEqual(w.jobState.tailoredResumeData.term_report[0].term, "ONE");
+});

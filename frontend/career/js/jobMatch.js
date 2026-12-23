@@ -978,6 +978,24 @@ function clearSuggestions() {
   els.undo.hidden = true;
 }
 
+// Suggestion changes (Add, Undo) are sent ONE AT A TIME, in the order the person made them (#510, from the #509 audit). A change waits until the one
+// before it has been answered, so the server's answers reach the page in the order the changes were saved: an older answer can never replace a newer
+// one, and no committed edit is dropped. A change made while the page is idle is sent at once. A queued change checks its resume and account again
+// when its turn comes, so nothing is sent for a resume or an account the page has left.
+let suggestionChangeTail = null;
+function queueSuggestionChange(task) {
+  const run = suggestionChangeTail ? suggestionChangeTail.then(task) : task();
+  const settled = run.then(() => undefined, () => undefined);
+  suggestionChangeTail = settled;
+  settled.then(() => { if (suggestionChangeTail === settled) suggestionChangeTail = null; });
+  return run;
+}
+
+// Whether a card is still on the page (a reload of the suggestions removes the cards it replaced).
+function suggestionCardIsShown(card) {
+  return Array.from(suggestionsEls().list.children).includes(card);
+}
+
 async function loadSuggestions(message) {
   clearSuggestions();
   const scope = currentSuggestionScope();
@@ -1097,25 +1115,38 @@ function suggestionCard(s, scope) {
     }
     add.disabled = true;
     try {
-      const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions/apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ choices: [{ term: s.term, experience_index: s.experience_index, text: text.value.trim() }] }),
+      await queueSuggestionChange(async () => {
+        // The change waits for the changes before it. If the page has moved to another resume or account by then, nothing is sent.
+        if (!isSameResumeAndAccount(scope)) {
+          retireSuggestionCard(card);
+          return;
+        }
+        const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ choices: [{ term: s.term, experience_index: s.experience_index, text: text.value.trim() }] }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(formatErrorDetail(err.detail, "Couldn’t add that wording (" + res.status + ")."));
+        }
+        const data = await res.json();
+        // The wording was saved to the resume this card was for. If the page has moved to another resume or account, nothing is shown here.
+        if (!isSameResumeAndAccount(scope)) return;
+        jobState.tailoredResumeData = data.resume_data;
+        renderTermReport(data.resume_data.term_report || []);
+        await loadSuggestions("Added “" + s.term + "” wording under " + s.role + ". Your saved roles and skills were not changed.");
+        announceJob("Added to this resume.");
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(formatErrorDetail(err.detail, "Couldn’t add that wording (" + res.status + ")."));
-      }
-      const data = await res.json();
-      // The wording was saved to the resume this card was for. If the page has moved to another resume or account, nothing is shown here.
-      if (!isSameResumeAndAccount(scope)) return;
-      jobState.tailoredResumeData = data.resume_data;
-      renderTermReport(data.resume_data.term_report || []);
-      await loadSuggestions("Added “" + s.term + "” wording under " + s.role + ". Your saved roles and skills were not changed.");
-      announceJob("Added to this resume.");
     } catch (err) {
       if (!isSameResumeAndAccount(scope)) return;
-      error.textContent = err.message || "Couldn’t add that wording.";
+      const message = err.message || "Couldn’t add that wording.";
+      // The list was reloaded while this change waited, so the card is gone: the message goes to the status line instead.
+      if (!suggestionCardIsShown(card)) {
+        suggestionsEls().status.textContent = message;
+        return;
+      }
+      error.textContent = message;
       error.hidden = false;
       add.disabled = false;
       focusJob(add);
@@ -1134,15 +1165,22 @@ document.getElementById("job-suggestions-undo-btn").addEventListener("click", as
   }
   btn.disabled = true;
   try {
-    const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions/undo", { method: "POST" });
-    if (!res.ok) throw new Error("Couldn’t undo that (" + res.status + ").");
-    const data = await res.json();
-    // Undone on the resume it was for. If the page has moved to another resume or account, nothing is shown here.
-    if (!isSameResumeAndAccount(scope)) return;
-    jobState.tailoredResumeData = data.resume_data;
-    renderTermReport(data.resume_data.term_report || []);
-    await loadSuggestions("Undone: your resume is back as it was built.");
-    announceJob("Undone.");
+    // Waits for any change still being saved, so the undo is answered after it (#510).
+    await queueSuggestionChange(async () => {
+      if (!isSameResumeAndAccount(scope)) {
+        suggestionsEls().status.textContent = "Your resume changed, so nothing was undone. Nothing was changed.";
+        return;
+      }
+      const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions/undo", { method: "POST" });
+      if (!res.ok) throw new Error("Couldn’t undo that (" + res.status + ").");
+      const data = await res.json();
+      // Undone on the resume it was for. If the page has moved to another resume or account, nothing is shown here.
+      if (!isSameResumeAndAccount(scope)) return;
+      jobState.tailoredResumeData = data.resume_data;
+      renderTermReport(data.resume_data.term_report || []);
+      await loadSuggestions("Undone: your resume is back as it was built.");
+      announceJob("Undone.");
+    });
   } catch (err) {
     if (!isSameResumeAndAccount(scope)) return;
     suggestionsEls().status.textContent = err.message || "Couldn’t undo that.";
