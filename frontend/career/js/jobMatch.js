@@ -24,6 +24,7 @@ const jobState = {
 let currentJobQuestions = [];
 let jobFitBaseline = null; // the fit from the comparison itself, before any answers
 let jobFitSeq = 0; // bumped by every edit, removal, or job switch; replies to older requests are ignored
+let jobTargetGen = 0; // bumped whenever the job on screen changes; a discovery reply made under an earlier generation is dropped (#525)
 const JOB_MAX_ROUNDS = 4;
 
 const jobTargetEmpty = document.getElementById("job-target-empty");
@@ -78,6 +79,13 @@ function confirmHeaderDetails(name, contact) {
   if (!contact.includes("@")) problems.push("Your contact line has no email address. Recruiters and applicant tracking systems look for one.");
   if (problems.length === 0) return true;
   return window.confirm(problems.join("\n\n") + "\n\nBuild the resume anyway?\n(Cancel to go back and fix it.)");
+}
+
+// The job on screen is changing: a saved job is opened, reopened, or reset (#525). A discovery reply still out for the job being left is
+// dropped (see submitJobAnswers), and that job's progress card stops, so it cannot keep rotating messages under the next job.
+function retireJobTarget() {
+  jobTargetGen += 1;
+  stopProcessingState(jobLoadingState);
 }
 
 function hideAllJobStates() {
@@ -365,6 +373,12 @@ async function submitJobAnswers(forceFinish) {
   ]);
 
   const effectiveForceFinish = forceFinish || jobState.roundNumber >= JOB_MAX_ROUNDS;
+  // The reply belongs to the job and the account on screen when the request was sent (#525). If the member has opened another saved job,
+  // opened this one again, or changed account while the request was out, the reply is dropped without a change: it must not write facts,
+  // questions, the build form, an error or focus onto what is shown now. The discover step stores nothing on the server.
+  const generation = jobTargetGen;
+  const account = currentPageAccount();
+  const stillOnScreen = () => generation === jobTargetGen && account === currentPageAccount();
 
   try {
     const res = await authedFetch("/api/career/job-discover", {
@@ -378,11 +392,14 @@ async function submitJobAnswers(forceFinish) {
         round_number: jobState.roundNumber,
       }),
     });
+    if (!stillOnScreen()) return;
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      if (!stillOnScreen()) return;
       throw new Error(formatErrorDetail(err.detail, `Request failed (${res.status})`));
     }
     const data = await res.json();
+    if (!stillOnScreen()) return;
 
     stopProcessingState(jobLoadingState);
     jobLoadingState.hidden = true;
@@ -390,6 +407,7 @@ async function submitJobAnswers(forceFinish) {
     if (data.stage === "confirm") {
       jobState.discoveredFacts = data.discovered_facts || [];
       await refreshJobFit();
+      if (!stillOnScreen()) return; // the member moved on while Job Fit was being computed
       showJobBuildForm();
       jobStepDone(JOB_BUILD_FORM_MESSAGE);
     } else {
@@ -400,6 +418,7 @@ async function submitJobAnswers(forceFinish) {
       jobStepDone("More questions ready.");
     }
   } catch (err) {
+    if (!stillOnScreen()) return;
     stopProcessingState(jobLoadingState);
     jobLoadingState.hidden = true; // the progress card no longer stays on screen above the questions after a failure
     jobQuestionsState.hidden = false;
@@ -1465,6 +1484,7 @@ async function markResumeDownloaded(id) {
 }
 
 function resetJobTarget() {
+  retireJobTarget();
   jobState.jobDescription = "";
   jobState.categories = [];
   jobState.history = [];
@@ -1629,6 +1649,7 @@ async function recordSavedJobApplication(opportunityId, appliedOn) {
 }
 
 function openJobTarget(latest) {
+  retireJobTarget(); // a reply still out for the job being left, or for this same job before it was reopened, is not applied (#525)
   clearOpportunityContext();
   const data = latest.result_data;
   if (data.opportunity_id) {
