@@ -22,6 +22,8 @@ const jobState = {
   opportunityId: null,
 };
 let currentJobQuestions = [];
+let jobFitBaseline = null; // the fit from the comparison itself, before any answers
+let jobFitSeq = 0; // bumped by every edit, removal, or job switch; replies to older requests are ignored
 const JOB_MAX_ROUNDS = 4;
 
 const jobTargetEmpty = document.getElementById("job-target-empty");
@@ -144,6 +146,7 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
 
     renderJobMatch(data.match_report);
     jobState.jobFit = data.job_fit || null;
+    jobFitBaseline = jobState.jobFit;
     jobState.jobTitle = data.job_title || "";
     renderJobFit(jobState.jobFit);
 
@@ -185,28 +188,58 @@ function renderJobFit(fit) {
   }
 }
 
-// After the gap interview, gaps the candidate confirmed count as met.
+// Job Fit is computed from the posting and the answers the member has reviewed (the server does the arithmetic; no AI call).
+// Editing or removing an answer makes the grade on screen stale, so it is hidden at once; one recomputation then runs against
+// the same comparison (same posting and version). A reply applies only while its request is still the latest, and the comparison
+// and the account are unchanged. The note reports up, down, or unchanged against the comparison's own fit. It never claims a
+// better score by itself.
+function invalidateJobFit() {
+  jobFitSeq += 1; // any reply still in flight was computed from the old wording and is ignored
+  jobState.jobFit = null;
+  renderJobFit(null);
+  document.getElementById("job-fit-after").hidden = true;
+}
+
+function showJobFitUnavailable() {
+  jobState.jobFit = null;
+  renderJobFit(null);
+  const note = document.getElementById("job-fit-after");
+  note.textContent = "Job Fit could not be updated for these answers. Your resume is unchanged.";
+  note.hidden = false;
+}
+
 async function refreshJobFit() {
   const note = document.getElementById("job-fit-after");
   note.hidden = true;
-  if (!jobState.jobFit || !jobState.matchReport || !jobState.discoveredFacts.length) return;
+  if (!jobState.matchReport || !jobFitBaseline) return;
+  const seq = ++jobFitSeq;
+  const report = jobState.matchReport;
+  const baseline = jobFitBaseline;
+  const account = currentPageAccount();
+  const facts = jobState.discoveredFacts.map((f) => ({ ...f })); // the answers this request is about
+  const stillCurrent = () => seq === jobFitSeq && report === jobState.matchReport && account === currentPageAccount();
   try {
     const res = await authedFetch("/api/career/job-fit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ match_report: jobState.matchReport, confirmed_facts: jobState.discoveredFacts }),
+      body: JSON.stringify({ match_report: report, confirmed_facts: facts }),
     });
-    if (!res.ok) return;
+    if (!stillCurrent()) return;
+    if (!res.ok) return showJobFitUnavailable();
     const data = await res.json();
-    if (!data.job_fit) return;
-    const before = jobState.jobFit;
+    if (!stillCurrent()) return;
+    if (!data.job_fit) return showJobFitUnavailable();
     jobState.jobFit = data.job_fit;
     renderJobFit(data.job_fit);
-    note.textContent = "Job Fit after your answers: " + data.job_fit.letter + " (" + data.job_fit.band + ")" +
-      (data.job_fit.letter !== before.letter ? ", up from " + before.letter + "." : ".");
+    if (facts.length === 0) return; // no answers left: this is the comparison's own fit, so there is no change to report
+    const now = data.job_fit.letter;
+    const was = baseline.letter;
+    const change = now === was ? "" : (now < was ? ", up from " : ", down from ") + was;
+    note.textContent = "Job Fit after your answers: " + now + " (" + data.job_fit.band + ")" + change + ".";
     note.hidden = false;
   } catch (err) {
     // The fit is informational; never block building the resume on it.
+    if (stillCurrent()) showJobFitUnavailable();
   }
 }
 
@@ -421,7 +454,9 @@ function renderFactsReview() {
     box.addEventListener("input", () => {
       fact.bullet_text = box.value;
       nudge.hidden = !factNeedsDetail(box.value);
+      invalidateJobFit();
     });
+    box.addEventListener("change", () => refreshJobFit()); // one recomputation when the edit is committed
 
     const remove = document.createElement("button");
     remove.type = "button";
@@ -429,7 +464,9 @@ function renderFactsReview() {
     remove.textContent = "Remove";
     remove.addEventListener("click", () => {
       jobState.discoveredFacts = jobState.discoveredFacts.filter((f) => f !== fact);
+      invalidateJobFit();
       renderFactsReview();
+      refreshJobFit();
     });
     li.appendChild(remove);
     list.appendChild(li);
@@ -1418,6 +1455,8 @@ function resetJobTarget() {
   jobState.tailoredResumeData = null;
   jobState.scanHistoryId = null;
   jobState.jobFit = null;
+  jobFitBaseline = null;
+  jobFitSeq += 1;
   jobState.jobTitle = "";
   jobState.resumeVersionId = null;
   clearOpportunityContext();
@@ -1593,6 +1632,8 @@ function openJobTarget(latest) {
 
   renderJobMatch(jobState.matchReport);
   jobState.jobFit = data.job_fit || null;
+  jobFitBaseline = jobState.jobFit;
+  jobFitSeq += 1;
   jobState.jobTitle = latest.job_title || data.job_title || "";
   renderJobFit(jobState.jobFit);
   hideAllJobStates();
