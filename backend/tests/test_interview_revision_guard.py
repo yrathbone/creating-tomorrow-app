@@ -337,7 +337,7 @@ class RevisionMigration(unittest.TestCase):
             if down:
                 parents.add(down.group(1))
         heads = set(revisions) - parents
-        self.assertEqual(heads, {"0022"}, f"migration heads: {sorted(heads)}")
+        self.assertEqual(heads, {"0023"}, f"migration heads: {sorted(heads)}")
         self.assertNotIn("0020", revisions, "the deferred 0020 (PR #448) must be reconciled before it joins this chain")
 
     def test_upgrade_gives_each_existing_draft_its_own_revision_and_downgrade_removes_only_the_column(self):
