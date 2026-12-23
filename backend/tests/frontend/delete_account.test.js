@@ -49,7 +49,8 @@ function world(opts = {}) {
       if (opts.cognito === "fail") throw new Error("NotAuthorizedException");
       if (opts.cognito === "other") throw Object.assign(new Error("A different account is signed in here."), { code: "ACCOUNT_CHANGED" });
     },
-    clearCognitoSessionKeys: () => log.push("keys-cleared"),
+    // Key clearing is per account and lives in auth.js (#512). The page itself never clears keys, so no stand-in is needed.
+    clearCognitoSessionKeys: () => log.push("keys-cleared-by-page"),
     lockPageWithoutReload: () => { state.locked = true; },
   };
   vm.createContext(sandbox);
@@ -129,7 +130,8 @@ test("happy path: server first, then the sign-in account, then a plain confirmat
   await w.els["delete-confirm-btn"].click();
   const steps = w.log.filter((x) => typeof x !== "string" || x !== "scrolled");
   assert.deepStrictEqual(steps[0], { fetch: "/api/career/account/delete", method: "POST", body: { confirm: "DELETE" } });
-  assert.deepStrictEqual(steps.slice(1), ["cognito-delete", "keys-cleared"], "our data first, then the sign-in account, then the browser is cleaned");
+  assert.deepStrictEqual(steps.slice(1), ["cognito-delete"], "our data first, then the sign-in account (its keys are cleared by auth.js, #512)");
+  assert.ok(!w.log.includes("keys-cleared-by-page"), "the page never clears the whole tab");
   assert.strictEqual(w.els["step-profile"].hidden, true);
   assert.strictEqual(w.els["nav-signout"].hidden, true);
   assert.strictEqual(w.els["step-deleted"].hidden, false);
@@ -145,7 +147,7 @@ test("if only the sign-in account could not be removed, we say so plainly and gi
   assert.match(w.els["deleted-message"].textContent, /saved data has been permanently deleted/);
   assert.match(w.els["deleted-message"].textContent, /couldn['’]t remove your sign-in account/);
   assert.match(w.els["deleted-message"].textContent, /yovanarathbone@creatingtomorrow\.net/);
-  assert.ok(w.log.includes("keys-cleared"), "signed out either way");
+  assert.ok(!w.log.includes("keys-cleared-by-page"), "the page leaves key clearing to auth.js, which clears this account only (#512)");
 });
 
 test("if the server refuses, nothing is deleted: the sign-in account is untouched and the person is told", async () => {
@@ -153,7 +155,7 @@ test("if the server refuses, nothing is deleted: the sign-in account is untouche
   await typeWord(w, "DELETE");
   await w.els["delete-confirm-btn"].click();
   assert.ok(!w.log.includes("cognito-delete"), "never touch the sign-in account if the data was not erased");
-  assert.ok(!w.log.includes("keys-cleared"));
+  assert.ok(!w.log.includes("keys-cleared-by-page"));
   assert.strictEqual(w.els["step-profile"].hidden, false);
   assert.strictEqual(w.els["step-deleted"].hidden, true);
   assert.strictEqual(w.els["delete-error"].hidden, false);
@@ -212,7 +214,7 @@ test("another sign-in is active in this tab: the data is deleted, that other acc
   await typeWord(w, "DELETE");
   await w.els["delete-confirm-btn"].click();
   assert.ok(w.log.includes("cognito-delete"), "the removal was attempted for the account the page belongs to");
-  assert.ok(!w.log.includes("keys-cleared"), "another sign-in's keys are not cleared");
+  assert.ok(!w.log.includes("keys-cleared-by-page"), "another sign-in's keys are not cleared");
   assert.strictEqual(w.state.locked, true);
   assert.strictEqual(w.els["step-deleted"].hidden, false);
   assert.match(w.els["deleted-message"].textContent, /saved data has been permanently deleted/);

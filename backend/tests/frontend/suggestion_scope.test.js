@@ -480,3 +480,35 @@ test("P2 #510: a single Add on an idle page is still sent at once (control)", as
   await p;
   assert.strictEqual(w.jobState.tailoredResumeData.term_report[0].term, "ONE");
 });
+
+// ---- the wording sent is the wording on the card when Add was pressed (#512 probe) --------------------------------------------
+// The change waits behind an earlier one, and the person can still edit the box meanwhile. The change must carry what they asked for.
+const wordingBox = (c) => findByClassName(c, "suggestion-text");
+function findByClassName(node, cls) {
+  if (node.className === cls) return node;
+  for (const c of node.children || []) {
+    const found = findByClassName(c, cls);
+    if (found) return found;
+  }
+  return null;
+}
+
+test("P2 #512: a card edited while its Add waits is sent with the wording it had when Add was pressed", async () => {
+  const base = answerFor({ 101: TWO_CARDS() });
+  const w = world((call) => (call.method === "POST" ? HOLD : base(call)));
+  w.jobState.resumeVersionId = 101;
+  await w.api.loadSuggestions();
+  const [first, second] = w.list();
+  const pressedWording = wordingBox(second).value;
+  const p1 = addButton(first).fire("click");
+  const p2 = addButton(second).fire("click"); // waits behind the first change
+  wordingBox(second).value = "Wording typed after Add was pressed";
+  w.release(applyUrl(101), "POST", 200, { resume_data: { term_report: [{ term: "FIRST" }], applied_suggestions: APPLIED_101 } });
+  await p1;
+  await settle();
+  const applies = w.callsTo(applyUrl(101), "POST");
+  assert.strictEqual(applies.length, 2, "the second change is sent once the first is answered");
+  assert.strictEqual(JSON.parse(applies[1].body).choices[0].text, pressedWording, "the wording on the card when Add was pressed is what is saved");
+  w.release(applyUrl(101), "POST", 200, { resume_data: { term_report: [{ term: "SECOND" }], applied_suggestions: APPLIED_101 } });
+  await p2;
+});

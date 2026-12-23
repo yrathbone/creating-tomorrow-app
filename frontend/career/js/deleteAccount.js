@@ -6,7 +6,7 @@
 //      signed out and shown a plain confirmation (no dashboard, no data).
 // If step 3 fails, nothing was deleted and the panel says so. If step 4 fails, the data is already gone, and
 // the confirmation says exactly that and how to finish by email. Relies on authedFetch() from login.js and
-// deleteCurrentCognitoUser()/clearCognitoSessionKeys() from auth.js.
+// deleteCurrentCognitoUser() from auth.js, which clears only the deleted account's keys (#512).
 
 const DELETE_ACCOUNT_WORD = "DELETE";
 const DELETE_CONTACT_EMAIL = "yovanarathbone@creatingtomorrow.net";
@@ -37,9 +37,10 @@ function deleteFailureMessage(detail) {
   return (typeof detail === "string" && detail ? detail : "We couldn’t delete your data just now.") + " Nothing was deleted. Please try again in a moment.";
 }
 
-// The request never got an answer (connection lost): we cannot know whether it finished, so we do not claim either.
+// The request never got an answer (connection lost): we cannot know whether it finished, so we do not claim either. A sign-in prompt after a reload
+// proves nothing either way (an ordinary expired session shows the same prompt), so the message does not treat it as evidence (#512).
 function deleteUnknownMessage() {
-  return "We couldn’t confirm that the deletion finished. Reload this page: if it asks you to sign in again, your data was deleted. If you can still see your dashboard, try again.";
+  return "We couldn’t confirm that the deletion finished, so we can’t say whether anything was deleted. Reload this page and check what is still saved. A sign-in prompt by itself does not show that your data was deleted. If your saved data is still there, you can try again.";
 }
 
 function wireDeleteAccount() {
@@ -114,7 +115,8 @@ function wireDeleteAccount() {
       return stop(deleteFailureMessage(body && body.detail));
     }
 
-    // Our side is erased. Now remove the sign-in account itself, but only the account this page belongs to (#510).
+    // Our side is erased. Now remove the sign-in account itself, but only the account this page belongs to (#510). deleteCurrentCognitoUser()
+    // clears that account's local keys when Cognito answers, and leaves any other sign-in in this tab alone (#512).
     let accountRemoved = true;
     let otherAccount = false;
     try {
@@ -122,10 +124,6 @@ function wireDeleteAccount() {
     } catch (err) {
       accountRemoved = false;
       otherAccount = !!err && err.code === "ACCOUNT_CHANGED";
-    }
-    // Another sign-in in this tab is left alone; only the deleted account's local keys are cleared.
-    if (!otherAccount) {
-      try { clearCognitoSessionKeys(); } catch (err) { /* nothing left to clear */ }
     }
     if (typeof lockPageWithoutReload === "function") lockPageWithoutReload(); // nothing more is sent from this page after deletion
     if (typeof currentAccessToken !== "undefined") currentAccessToken = null;

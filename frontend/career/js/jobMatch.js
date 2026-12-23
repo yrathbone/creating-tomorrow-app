@@ -1113,7 +1113,11 @@ function suggestionCard(s, scope) {
       retireSuggestionCard(card);
       return;
     }
+    // The wording is the one on the card when Add is pressed (#512). The change can wait behind an earlier one, so the box is read-only
+    // until the change is answered: what the card shows is what gets saved.
+    const wording = text.value.trim();
     add.disabled = true;
+    text.readOnly = true;
     try {
       await queueSuggestionChange(async () => {
         // The change waits for the changes before it. If the page has moved to another resume or account by then, nothing is sent.
@@ -1124,7 +1128,7 @@ function suggestionCard(s, scope) {
         const res = await authedFetch("/api/career/resume-versions/" + scope.resumeId + "/suggestions/apply", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ choices: [{ term: s.term, experience_index: s.experience_index, text: text.value.trim() }] }),
+          body: JSON.stringify({ choices: [{ term: s.term, experience_index: s.experience_index, text: wording }] }),
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
@@ -1149,6 +1153,7 @@ function suggestionCard(s, scope) {
       error.textContent = message;
       error.hidden = false;
       add.disabled = false;
+      text.readOnly = false;
       focusJob(add);
     }
   });

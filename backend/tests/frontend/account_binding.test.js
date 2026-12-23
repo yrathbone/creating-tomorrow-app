@@ -61,6 +61,9 @@ function world() {
     getRefreshToken: () => ({ getToken: () => "refresh-" + u.sub }),
   });
   class CognitoUser {
+    // As the real SDK: the user object carries its username (#512). In this fake the username is the account's sub.
+    constructor(username) { this.username = username; }
+    getUsername() { return this.username; }
     getSession(cb) {
       if (w.sdk.holdSession) return w.sdk.heldSessions.push(cb);
       if (w.sdk.getSessionError) return cb(w.sdk.getSessionError, null);
@@ -77,7 +80,7 @@ function world() {
     deleteUser(cb) { w.deleted.push(w.sdk.user ? w.sdk.user.sub : null); cb(null, "SUCCESS"); }
   }
   class CognitoUserPool {
-    getCurrentUser() { return w.sdk.user ? new CognitoUser() : null; }
+    getCurrentUser() { return w.sdk.user ? new CognitoUser(w.sdk.user.sub) : null; }
   }
   const elements = new Map();
   const sandbox = {
@@ -94,7 +97,8 @@ function world() {
       w.fetches.push(call);
       return w.respond(call).then((r) => ({
         status: r.status, ok: r.status >= 200 && r.status < 300,
-        json: async () => r.body, text: async () => JSON.stringify(r.body),
+        // A test can hold the body read open (#512): the body is handed over only once w.bodyGate resolves.
+        json: async () => { if (w.bodyGate) await w.bodyGate(); return r.body; }, text: async () => JSON.stringify(r.body),
       }));
     },
     atob: (s) => Buffer.from(s, "base64").toString("binary"),
@@ -407,4 +411,36 @@ test("back/forward #510: a transient sign-in error keeps the restored copy hidde
   await settle();
   assert.strictEqual(w.el("main-content").hidden, true, "still hidden: its account is not verified");
   assert.strictEqual(w.reloads, 1, "the page reloads to the normal sign-in check");
+});
+
+// ---- owner switch during the response body read (#512 probe) ----------------------------------------------------------------
+test("control: same owner during a body read (token refreshed meanwhile) hands the body back", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  const res = await w.api.authedFetch("/api/career/me");
+  let open;
+  w.bodyGate = () => new Promise((resolve) => { open = resolve; });
+  const reading = res.json();
+  w.sdk.user = { sub: A, seq: 2 }; // the same account's token is refreshed while the body is read
+  open();
+  assert.deepStrictEqual(await reading, {});
+  assert.strictEqual(w.api.currentPageOwnerSub(), A);
+  assert.strictEqual(w.reloads, 0);
+});
+
+test("owner switch during a body read: A's body is not handed back, and the page locks", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  w.respond = async () => ({ status: 200, body: { resume_data: "A's data" } });
+  const res = await w.api.authedFetch("/api/career/me");
+  let open;
+  w.bodyGate = () => new Promise((resolve) => { open = resolve; });
+  const reading = res.json();
+  w.sdk.user = { sub: B, seq: 1 }; // the sign-in service now reports B while A's body is being read
+  open();
+  await assert.rejects(reading, CHANGED);
+  assert.strictEqual(w.api.currentPageOwnerSub(), null, "the page is locked to nobody");
+  const sent = w.fetches.length;
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED);
+  assert.strictEqual(w.fetches.length, sent, "nothing more is sent from this page");
 });

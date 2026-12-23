@@ -131,7 +131,8 @@ async function confirmPageOwner() {
   }
 }
 
-// A response body is handed back only if the page is still bound to its account when it is read (reading the body can take time).
+// A response body is handed back only if the page is still bound to its account when it is read (reading the body can take time). The sign-in
+// service is checked again after the read too: an account switch during the read is a switch, not a lock, so the lock check alone does not see it (#512).
 function guardResponseBody(res) {
   ["json", "text", "blob", "arrayBuffer"].forEach((name) => {
     const read = res[name];
@@ -140,6 +141,7 @@ function guardResponseBody(res) {
       if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
       const value = await read.apply(res, args);
       if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+      await confirmPageOwner(); // fails closed on a different account; a same-account token refresh passes
       return value;
     };
   });

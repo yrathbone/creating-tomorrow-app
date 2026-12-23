@@ -1,0 +1,273 @@
+// Deletion callback isolation (#512, from the #510 source review). "Delete my data and account" runs the REAL frontend/career/js/auth.js,
+// login.js and deleteAccount.js in a bare VM. The Cognito SDK is a stand-in that keeps tokens in this tab's storage the way
+// amazon-cognito-identity-js 6.3.20 does: cacheTokens() writes one account's keys and points LastAuthUser at it; deleteUser() on success
+// calls clearCachedUser(), which removes that account's tokens AND LastAuthUser whichever account LastAuthUser names (checked in the SDK
+// source, src/CognitoUser.js). The delete callback is held by the test, so another sign-in can happen while it is pending.
+// Fictional accounts only; no network; no real sign-in; no real token.
+// Run:  node --test backend/tests/frontend/deletion_callback_isolation.test.js
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const CAREER = path.join(__dirname, "..", "..", "..", "frontend", "career");
+const read = (...p) => fs.readFileSync(path.join(CAREER, ...p), "utf8");
+
+const CLIENT_ID = "5rfhr0o7799aa41a5odrt9i9hd";
+const PREFIX = "CognitoIdentityServiceProvider." + CLIENT_ID + ".";
+const LAST = PREFIX + "LastAuthUser";
+const key = (username, suffix) => PREFIX + username + "." + suffix;
+
+// Fictional members. The org-suffixed name starts with A's name: it must never be treated as A.
+const A_USER = "member-a@example.test", A_SUB = "aaaaaaaa-0000-4000-8000-00000000000a";
+const B_USER = "member-b@example.test", B_SUB = "bbbbbbbb-0000-4000-8000-00000000000b";
+const C_USER = "member-a@example.test.org", C_SUB = "cccccccc-0000-4000-8000-00000000000c";
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+async function settleMany(n = 12) { for (let i = 0; i < n; i += 1) await settle(); }
+
+function jwt(sub, seq) {
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  return enc({ alg: "RS256", kid: "fictional" }) + "." + enc({ sub, token_use: "access", seq }) + ".signature";
+}
+
+function stubElement(id) {
+  const handlers = {};
+  return {
+    id, hidden: false, disabled: false, value: "", textContent: "", innerHTML: "", className: "", dataset: {}, style: {}, children: [],
+    attrs: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute(k, v) { this.attrs[k] = v; }, getAttribute: () => null, removeAttribute() {}, removeChild() {}, remove() {},
+    focus() {}, scrollIntoView() {}, appendChild(c) { this.children.push(c); return c; },
+    querySelector: () => null, querySelectorAll: () => [],
+    addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
+    fire(type, ev = {}) { return Promise.all((handlers[type] || []).map((fn) => fn(Object.assign({ preventDefault() {}, currentTarget: this }, ev)))); },
+  };
+}
+
+function world() {
+  const store = {};
+  const storage = {
+    get length() { return Object.keys(store).length; },
+    key: (i) => Object.keys(store)[i] || null,
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; },
+  };
+  const w = {
+    store, reloads: 0, fetches: [], sdk: { seq: 0, holdDelete: false, heldDeletes: [], deleteError: null },
+    respond: async () => ({ status: 200, body: {} }),
+  };
+
+  // amazon-cognito-identity-js 6.3.20, cacheTokens(): this account's tokens, then LastAuthUser names it.
+  w.signIn = (username, sub) => {
+    w.sdk.seq += 1;
+    const token = jwt(sub, w.sdk.seq);
+    store[key(username, "idToken")] = token;
+    store[key(username, "accessToken")] = token;
+    store[key(username, "refreshToken")] = "refresh-" + username;
+    store[key(username, "clockDrift")] = "0";
+    store[LAST] = username;
+  };
+  // clearCachedUser() / clearCachedTokens() in 6.3.20: this user's keys, and LastAuthUser whoever it names.
+  const clearCachedUserLikeSdk = (username) => {
+    ["idToken", "accessToken", "refreshToken", "clockDrift"].forEach((s) => { delete store[key(username, s)]; });
+    delete store[LAST];
+  };
+
+  const sessionFor = (token) => ({
+    isValid: () => true,
+    getAccessToken: () => ({ getJwtToken: () => token }),
+    getIdToken: () => ({ getJwtToken: () => token }),
+    getRefreshToken: () => ({ getToken: () => "refresh" }),
+  });
+  class CognitoUser {
+    constructor(opts) { this.username = opts.Username; this.session = null; }
+    getUsername() { return this.username; }
+    getSession(cb) {
+      const token = store[key(this.username, "accessToken")];
+      if (!token) return cb(new Error("No saved session."), null);
+      this.session = sessionFor(token);
+      cb(null, this.session);
+    }
+    deleteUser(cb) {
+      if (!this.session) return cb(new Error("User is not authenticated"), null);
+      const finish = (err) => {
+        if (!err) clearCachedUserLikeSdk(this.username); // the SDK clears on success only, before it calls back
+        cb(err || null, err ? null : "SUCCESS");
+      };
+      if (w.sdk.holdDelete) return w.sdk.heldDeletes.push(finish);
+      return finish(w.sdk.deleteError);
+    }
+  }
+  class CognitoUserPool {
+    // As 6.3.20: the account named by LastAuthUser, or null.
+    getCurrentUser() { const u = store[LAST]; return u ? new CognitoUser({ Username: u }) : null; }
+  }
+
+  const elements = new Map();
+  const sandbox = {
+    document: {
+      readyState: "complete",
+      body: stubElement("body"),
+      getElementById: (id) => { if (!elements.has(id)) elements.set(id, stubElement(id)); return elements.get(id); },
+      querySelector: () => null, querySelectorAll: () => [], createElement: () => stubElement("created"),
+      addEventListener() {},
+    },
+    fetch: (url, init = {}) => {
+      const headers = init.headers || {};
+      const call = { url, method: init.method || "GET", auth: headers.Authorization || null, body: init.body === undefined ? null : init.body };
+      w.fetches.push(call);
+      return w.respond(call).then((r) => ({
+        status: r.status, ok: r.status >= 200 && r.status < 300,
+        json: async () => r.body, text: async () => JSON.stringify(r.body),
+      }));
+    },
+    atob: (s) => Buffer.from(s, "base64").toString("binary"),
+    setTimeout, clearTimeout, console,
+    AmazonCognitoIdentity: { CognitoUserPool, CognitoUser, CognitoUserAttribute: class {} },
+  };
+  sandbox.window = {
+    location: { reload() { w.reloads += 1; }, replace() {} },
+    sessionStorage: storage,
+    localStorage: { length: 0, key: () => null, getItem: () => null, removeItem() {}, setItem() {} },
+    addEventListener() {},
+    scrollTo() {},
+  };
+  vm.createContext(sandbox);
+  // Same order as login.html: auth.js and its neighbours, then login.js, then deleteAccount.js (which needs authedFetch from login.js).
+  const preload = [read("js", "auth.js"), fs.readFileSync(path.join(CAREER, "..", "loading.js"), "utf8"), read("js", "visualCards.js"),
+    read("js", "resumeLayout.js"), read("js", "resumeDownload.js"), read("js", "roleConfirmation.js")];
+  const exportsLine = "\nthis.__api = { authedFetch, currentPageOwnerSub, deleteCurrentCognitoUser };";
+  vm.runInContext(preload.join("\n") + "\n" + read("login.js") + exportsLine, sandbox);
+  vm.runInContext(read("js", "deleteAccount.js"), sandbox);
+  w.api = sandbox.__api;
+  w.el = (id) => sandbox.document.getElementById(id);
+  // The page's starting state (login.html): the panel, the error line and the final screen are hidden.
+  ["delete-account-panel", "delete-error", "step-deleted"].forEach((id) => { w.el(id).hidden = true; });
+  w.keysOf = (username) => Object.keys(store).filter((k) => k.startsWith(PREFIX + username + "."));
+  return w;
+}
+
+// The page binds to the account it was signed in as (its first verified request), then the person presses the final button.
+async function bindPageTo(w, username) {
+  w.signIn(username, { [A_USER]: A_SUB, [B_USER]: B_SUB, [C_USER]: C_SUB }[username]);
+  await w.api.authedFetch("/api/career/me");
+}
+function startDelete(w) {
+  w.el("delete-confirm-input").value = "DELETE";
+  return w.el("delete-confirm-btn").fire("click");
+}
+
+test("control: with no other sign-in in the tab, the deleted account's keys go and the page reports the account deleted", async () => {
+  const w = world();
+  await bindPageTo(w, A_USER);
+  const finished = startDelete(w);
+  await finished;
+  assert.deepStrictEqual(w.keysOf(A_USER), [], "A's keys are removed");
+  assert.strictEqual(w.store[LAST], undefined, "nothing is signed in");
+  assert.strictEqual(w.el("step-deleted").hidden, false);
+  assert.match(w.el("deleted-message").textContent, /sign-in account have been permanently deleted/);
+});
+
+test("control: while the deletion callback is pending nothing is reported as deleted and the request for the server is sent once", async () => {
+  const w = world();
+  await bindPageTo(w, A_USER);
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  assert.strictEqual(w.sdk.heldDeletes.length, 1, "Cognito's answer for A is still pending");
+  assert.strictEqual(w.el("step-deleted").hidden, true, "no confirmation yet");
+  assert.strictEqual(w.fetches.filter((c) => c.url === "/api/career/account/delete").length, 1);
+  w.sdk.heldDeletes.splice(0)[0](null);
+  await finished;
+  assert.strictEqual(w.el("step-deleted").hidden, false);
+});
+
+test("a sign-in for B that completes while A's deletion callback is held keeps B's keys and B's sign-in pointer", async () => {
+  const w = world();
+  await bindPageTo(w, A_USER);
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  assert.strictEqual(w.sdk.heldDeletes.length, 1);
+  w.signIn(B_USER, B_SUB); // another sign-in in this tab, while the callback for A is held
+  w.sdk.heldDeletes.splice(0)[0](null); // Cognito now answers for A: A's account was deleted
+  await finished;
+  assert.ok(w.store[key(B_USER, "accessToken")], "B's access token is kept");
+  assert.ok(w.store[key(B_USER, "refreshToken")], "B's refresh token is kept");
+  assert.strictEqual(w.store[LAST], B_USER, "the tab still points at B's sign-in");
+  assert.deepStrictEqual(w.keysOf(A_USER), [], "A's keys are removed");
+  // The deletion report is about A's account only, and this page now belongs to nobody.
+  assert.match(w.el("deleted-message").textContent, /sign-in account have been permanently deleted/);
+  assert.strictEqual(w.api.currentPageOwnerSub(), null, "the page is locked after the deletion");
+});
+
+test("after that callback this page sends nothing: no request carries B's token or asks for A's data", async () => {
+  const w = world();
+  await bindPageTo(w, A_USER);
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  w.signIn(B_USER, B_SUB);
+  w.sdk.heldDeletes.splice(0)[0](null);
+  await finished;
+  const before = w.fetches.length;
+  await assert.rejects(w.api.authedFetch("/api/career/me"), /closed because the sign-in changed/);
+  assert.strictEqual(w.fetches.length, before, "no request left the page");
+});
+
+test("a failed removal of A while B is signed in removes A's keys only and keeps B's", async () => {
+  const w = world();
+  await bindPageTo(w, A_USER);
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  w.signIn(B_USER, B_SUB);
+  w.sdk.heldDeletes.splice(0)[0](new Error("NotAuthorizedException"));
+  await finished;
+  assert.ok(w.store[key(B_USER, "accessToken")], "B's access token is kept after A's failed removal");
+  assert.strictEqual(w.store[LAST], B_USER, "the tab still points at B's sign-in");
+  assert.deepStrictEqual(w.keysOf(A_USER), [], "A's keys are removed, so A is signed out of this tab");
+  assert.match(w.el("deleted-message").textContent, /couldn['’]t remove your sign-in account automatically/);
+});
+
+test("boundary: a sign-in whose name starts with the deleted account's name is not touched", async () => {
+  const w = world();
+  await bindPageTo(w, A_USER);
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  w.signIn(C_USER, C_SUB); // "member-a@example.test.org" begins with "member-a@example.test"
+  w.sdk.heldDeletes.splice(0)[0](null);
+  await finished;
+  assert.ok(w.store[key(C_USER, "accessToken")], "the other sign-in's access token is kept");
+  assert.ok(w.store[key(C_USER, "idToken")], "the other sign-in's id token is kept");
+  assert.strictEqual(w.store[LAST], C_USER);
+});
+
+test("control: if another sign-in is in the tab before the final button is pressed, nothing is sent to the server and the page locks", async () => {
+  const w = world();
+  await bindPageTo(w, A_USER);
+  w.signIn(B_USER, B_SUB); // B is in the tab before the person presses the final button
+  await startDelete(w);
+  assert.strictEqual(w.fetches.filter((c) => c.url === "/api/career/account/delete").length, 0, "the page's own account check refuses before any request");
+  assert.strictEqual(w.el("step-deleted").hidden, true);
+  assert.strictEqual(w.api.currentPageOwnerSub(), null, "the page is locked");
+  assert.match(w.el("delete-error").textContent, /couldn['’]t confirm which account this page belongs to|closed because the sign-in changed|couldn['’]t confirm that the deletion finished/);
+});
+
+test("a dropped deletion request does not let a sign-in prompt stand in for proof that the data was deleted", async () => {
+  const w = world();
+  await bindPageTo(w, A_USER);
+  w.respond = async (call) => { if (call.url === "/api/career/account/delete") throw new Error("Failed to fetch"); return { status: 200, body: {} }; };
+  await startDelete(w);
+  const msg = w.el("delete-error").textContent;
+  assert.match(msg, /couldn['’]t confirm that the deletion finished/);
+  assert.match(msg, /sign-in prompt by itself does not/i, "a sign-in prompt is not presented as evidence either way");
+  assert.doesNotMatch(msg, /(^|\. )Your (saved )?data (was|has been) deleted/, "no sentence claims the data was deleted");
+  assert.doesNotMatch(msg, /if it asks you to sign in again/, "the old rule that treated a sign-in prompt as proof is gone");
+  assert.strictEqual(w.el("step-deleted").hidden, true);
+  assert.strictEqual(w.el("delete-confirm-btn").disabled, false, "they can try again");
+});
