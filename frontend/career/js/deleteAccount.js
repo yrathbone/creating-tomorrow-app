@@ -75,6 +75,21 @@ function wireDeleteAccount() {
 
   const showError = (text) => { errorEl.textContent = text; errorEl.hidden = !text; };
   const sync = () => { confirmBtn.disabled = working || !deleteConfirmationMatches(input.value); };
+  // (#515) Runs the moment the server confirms the erasure, before the sign-in service is asked. The old dashboard, its open dialogs and the sign-out
+  // link go out of sight at once, so none of it stays on screen during the bounded wait. Focus moves to the progress line, which reuses the existing
+  // "Deleting..." wording and holds no member data, so a keyboard or screen-reader user is not left on a control that no longer exists.
+  const concealDashboardAndShowProgress = () => {
+    const profile = el("step-profile");
+    if (profile) {
+      profile.querySelectorAll("dialog[open]").forEach((dialog) => { if (typeof dialog.close === "function") dialog.close(); });
+      profile.hidden = true;
+    }
+    const signout = el("nav-signout");
+    if (signout) signout.hidden = true;
+    const progress = el("step-deleting");
+    if (progress) { progress.hidden = false; progress.focus(); }
+    window.scrollTo(0, 0);
+  };
   const close = () => {
     panel.hidden = true;
     startBtn.setAttribute("aria-expanded", "false");
@@ -135,9 +150,10 @@ function wireDeleteAccount() {
     }
 
     // (#514) Our side is erased: lock the page now, before the sign-in service is asked. Nothing more is sent, read or rendered for this account from
-    // here on, even while Cognito's answer is pending or times out.
+    // here on, even while Cognito's answer is pending or times out. (#515) The old dashboard is concealed in the same step.
     if (typeof lockPageWithoutReload === "function") lockPageWithoutReload();
     if (typeof currentAccessToken !== "undefined") currentAccessToken = null;
+    concealDashboardAndShowProgress();
 
     // Now remove the sign-in account itself, but only the account this page belongs to (#510). deleteCurrentCognitoUser() clears that account's
     // local keys when Cognito answers, and leaves any other sign-in in this tab alone (#512).
@@ -158,7 +174,10 @@ function wireDeleteAccount() {
     el("deleted-message").textContent = otherAccount ? deletedOtherAccountMessage()
       : signInUnknown ? deleteSignInTimeoutMessage()
       : deletedMessage(accountRemoved);
-    el("step-deleted").hidden = false;
+    el("step-deleting").hidden = true;
+    const done = el("step-deleted");
+    done.hidden = false;
+    done.focus(); // (#515) the progress line is hidden, so focus moves to the final confirmation
     window.scrollTo(0, 0);
   });
 }

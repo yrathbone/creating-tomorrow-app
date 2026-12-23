@@ -118,6 +118,25 @@ async function runWidth(browser, width, memberBKeys) {
   record(width, 'DeleteUser for A is pending (held, not sent)', held.length === 1, { held: held.length, serverDeletes: serverDeletes.length });
   const shownWhileHeld = await page.evaluate(() => !document.getElementById('step-deleted').hidden);
   record(width, 'nothing is reported as deleted while DeleteUser is pending', shownWhileHeld === false);
+  // (#515) After the server confirmed the erasure and while DeleteUser is still pending: the old dashboard and its sign-out link are out of sight,
+  // a progress line is shown, and keyboard focus is on that line, not on a control that no longer exists.
+  const concealedWhileHeld = await page.evaluate(() => {
+    const profile = document.getElementById('step-profile');
+    const signout = document.getElementById('nav-signout');
+    const progress = document.getElementById('step-deleting');
+    return {
+      profileDisplay: getComputedStyle(profile).display,
+      signoutDisplay: signout ? getComputedStyle(signout).display : 'absent',
+      progressDisplay: progress ? getComputedStyle(progress).display : 'absent',
+      progressText: progress ? progress.textContent.trim() : '',
+      focusedId: document.activeElement && document.activeElement.id,
+    };
+  });
+  record(width, '#515: the old dashboard is out of sight while DeleteUser is pending', concealedWhileHeld.profileDisplay === 'none', { display: concealedWhileHeld.profileDisplay });
+  record(width, '#515: the sign-out link of the old session is out of sight while DeleteUser is pending', concealedWhileHeld.signoutDisplay === 'none' || concealedWhileHeld.signoutDisplay === 'absent', { display: concealedWhileHeld.signoutDisplay });
+  record(width, '#515: a progress line reuses the existing "Deleting..." wording', concealedWhileHeld.progressDisplay !== 'none' && concealedWhileHeld.progressText === 'Deleting...', { display: concealedWhileHeld.progressDisplay, text: concealedWhileHeld.progressText });
+  record(width, '#515: keyboard focus is on the progress line while DeleteUser is pending', concealedWhileHeld.focusedId === 'step-deleting', { focused: concealedWhileHeld.focusedId });
+  if (OUT) await page.screenshot({ path: path.join(OUT, 'deletion-a-concealed-' + width + '.png') });
   if (OUT) await page.screenshot({ path: path.join(OUT, 'deletion-a-pending-' + width + '.png') });
 
   // While the callback is held, member B signs in in this tab (B's session keys, written as the SDK writes them).
@@ -159,6 +178,12 @@ async function runWidth(browser, width, memberBKeys) {
   record(width, 'the page reports A\'s sign-in account deleted (and no more)', /sign-in account have been permanently deleted/.test(after.message), { message: after.message.slice(0, 120) });
   const profileHidden = await page.evaluate(() => document.getElementById('step-profile').hidden);
   record(width, 'the dashboard is hidden on the confirmation', profileHidden === true);
+  // (#515) The progress line gives way to the final confirmation, and focus moves to it.
+  const finalFocus = await page.evaluate(() => ({
+    focusedId: document.activeElement && document.activeElement.id,
+    progressDisplay: document.getElementById('step-deleting') ? getComputedStyle(document.getElementById('step-deleting')).display : 'absent',
+  }));
+  record(width, '#515: after the answer, the progress line is gone and focus is on the final confirmation', finalFocus.focusedId === 'step-deleted' && finalFocus.progressDisplay === 'none', finalFocus);
   if (OUT) await page.screenshot({ path: path.join(OUT, 'deletion-confirmed-' + width + '.png') });
 
   // Nothing more leaves this page as A: the page's own request function refuses, and no request reaches the server.

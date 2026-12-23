@@ -18,6 +18,7 @@ function element(extra = {}) {
     addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
     setAttribute(k, v) { this.attrs[k] = v; },
     focus() { this.focused = true; },
+    querySelectorAll: () => [], // (#515) the old dashboard's open dialogs; none in these fixtures
     click() { this.clicks += 1; return this.fire("click"); },
     fire(type, event = {}) { return Promise.all((handlers[type] || []).map((fn) => fn(event))); },
   }, extra);
@@ -26,12 +27,13 @@ function element(extra = {}) {
 // opts: server -> async () => response, cognito -> "ok" | "fail"
 function world(opts = {}) {
   const ids = ["delete-account-start-btn", "delete-account-panel", "delete-confirm-input", "delete-confirm-btn", "delete-cancel-btn", "delete-error",
-    "delete-backup-btn", "delete-readable-btn", "export-profile-btn", "export-readable-btn", "step-profile", "nav-signout", "deleted-message", "step-deleted"];
+    "delete-backup-btn", "delete-readable-btn", "export-profile-btn", "export-readable-btn", "step-profile", "nav-signout", "deleted-message", "step-deleted", "step-deleting"];
   const els = Object.fromEntries(ids.map((id) => [id, element()]));
   els["delete-account-panel"].hidden = true;
   els["delete-confirm-btn"].disabled = true;
   els["delete-error"].hidden = true;
   els["step-deleted"].hidden = true;
+  els["step-deleting"].hidden = true; // (#515) the progress line is hidden until the erasure is confirmed
   const log = [];
   const state = { locked: false };
   const sandbox = {

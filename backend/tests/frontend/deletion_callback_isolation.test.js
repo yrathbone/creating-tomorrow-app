@@ -155,7 +155,8 @@ function world(opts = {}) {
   w.api = sandbox.__api;
   w.el = (id) => sandbox.document.getElementById(id);
   // The page's starting state (login.html): the panel, the error line and the final screen are hidden.
-  ["delete-account-panel", "delete-error", "step-deleted"].forEach((id) => { w.el(id).hidden = true; });
+  // (#515) step-deleting is the progress line shown while the sign-in service is asked; it is hidden at the start like the final screen.
+  ["delete-account-panel", "delete-error", "step-deleted", "step-deleting"].forEach((id) => { w.el(id).hidden = true; });
   w.keysOf = (username) => Object.keys(store).filter((k) => k.startsWith(PREFIX + username + "."));
   return w;
 }
@@ -404,4 +405,100 @@ test("#514 control: a deletion the server refuses does not lock the page, so the
   assert.strictEqual(w.api.currentPageOwnerSub(), A_SUB, "the page is still bound to its account");
   const res = await w.api.authedFetch(EXPERIENCES_URL, SAVE);
   assert.strictEqual(res.status, 200, "a refused deletion changed nothing, so saving still works");
+});
+
+// ---- #515: a confirmed deletion conceals the old dashboard at once, before the sign-in service answers -----------------------------------
+// #514 stopped requests at the confirmation, but the dashboard stayed on screen until Cognito answered (up to DELETE_SIGN_IN_TIMEOUT_MS). The
+// first, second and third tests fail on the page as it was at c2637b7, where step-profile was hidden only after the bounded wait.
+test("#515: once the server confirms the erasure, the old dashboard is hidden while Cognito's answer is still pending", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  assert.strictEqual(w.el("step-profile").hidden, false, "the dashboard is on screen before the deletion");
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  assert.strictEqual(sentTo(w, DELETE_URL), 1, "the server confirmed the deletion");
+  assert.strictEqual(w.sdk.heldDeletes.length, 1, "Cognito's answer for A is still pending");
+  assert.strictEqual(w.el("step-profile").hidden, true, "the old dashboard is concealed before Cognito answers");
+  assert.strictEqual(w.el("nav-signout").hidden, true, "the sign-out link for the old session is concealed too");
+  assert.strictEqual(w.el("step-deleting").hidden, false, "a progress line is shown in its place");
+  assert.strictEqual(w.el("step-deleted").hidden, true, "no final confirmation is shown yet");
+  w.sdk.heldDeletes.splice(0)[0](null);
+  await finished;
+  assert.strictEqual(w.el("step-profile").hidden, true, "the dashboard stays concealed after Cognito answers");
+  assert.strictEqual(w.el("step-deleting").hidden, true, "the progress line gives way to the final confirmation");
+  assert.strictEqual(w.el("step-deleted").hidden, false);
+  assert.match(w.el("deleted-message").textContent, /sign-in account have been permanently deleted/);
+});
+
+test("#515: an open dialog inside the old dashboard is closed at the confirmation, before Cognito answers", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  const closes = [];
+  const openDialog = { close() { closes.push("closed"); } };
+  w.el("step-profile").querySelectorAll = (selector) => (selector === "dialog[open]" ? [openDialog] : []);
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  assert.strictEqual(w.sdk.heldDeletes.length, 1, "Cognito's answer is still pending");
+  assert.deepStrictEqual(closes, ["closed"], "the open dialog was closed at the confirmation");
+  w.sdk.heldDeletes.splice(0)[0](null);
+  await finished;
+});
+
+test("#515: keyboard focus moves from the old dashboard to the progress line, then to the final confirmation", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  const focused = [];
+  ["step-deleting", "step-deleted"].forEach((id) => { w.el(id).focus = () => focused.push(id); });
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  assert.deepStrictEqual(focused, ["step-deleting"], "focus is on the progress line while Cognito is pending");
+  w.sdk.heldDeletes.splice(0)[0](null);
+  await finished;
+  assert.deepStrictEqual(focused, ["step-deleting", "step-deleted"], "focus moves to the final confirmation");
+});
+
+test("#515: when the sign-in service never answers, the dashboard stays concealed, the unknown outcome is shown, and a late answer changes nothing", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  w.sdk.holdDelete = true;
+  const finished = startDelete(w);
+  await settleMany();
+  assert.strictEqual(w.el("step-profile").hidden, true, "the dashboard is concealed while the wait runs");
+  const bound = w.timers.find((t) => t.live && t.ms >= 10000 && t.ms <= 30000);
+  assert.ok(bound, "the bounded wait is armed");
+  bound.fn();
+  await finished;
+  assert.match(w.el("deleted-message").textContent, /couldn’t confirm whether your sign-in account was removed/);
+  assert.strictEqual(w.el("step-profile").hidden, true, "the dashboard is not shown again after the timeout");
+  assert.strictEqual(w.el("step-deleting").hidden, true, "the progress line is gone");
+  w.sdk.heldDeletes.splice(0)[0](null); // a late Cognito answer
+  await settleMany();
+  assert.strictEqual(w.el("step-profile").hidden, true, "a late answer does not bring the dashboard back");
+  assert.match(w.el("deleted-message").textContent, /couldn’t confirm whether your sign-in account was removed/);
+});
+
+test("#515 control: a deletion the server refuses keeps the dashboard on screen and shows no progress line", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  w.respond = async (call) => (call.url === DELETE_URL
+    ? { status: 500, body: { detail: "Something went wrong." } }
+    : { status: 200, body: {} });
+  await startDelete(w);
+  assert.strictEqual(w.el("step-profile").hidden, false, "the dashboard stays, because nothing was deleted");
+  assert.strictEqual(w.el("step-deleting").hidden, true, "no progress line");
+  assert.strictEqual(w.el("step-deleted").hidden, true, "nothing is reported as deleted");
+  assert.match(w.el("delete-error").textContent, /Nothing was deleted/);
+});
+
+test("#515 control: a dropped deletion request keeps the dashboard visible, because the outcome is unknown", async () => {
+  const w = world({ controlledTimers: true });
+  await bindPageTo(w, A_USER);
+  w.respond = async (call) => { if (call.url === DELETE_URL) throw new Error("Failed to fetch"); return { status: 200, body: {} }; };
+  await startDelete(w);
+  assert.strictEqual(w.el("step-profile").hidden, false, "the page is not locked on an unknown outcome, so the person can retry");
+  assert.strictEqual(w.el("step-deleting").hidden, true, "no progress line");
+  assert.strictEqual(w.el("step-deleted").hidden, true, "nothing is reported as deleted");
 });

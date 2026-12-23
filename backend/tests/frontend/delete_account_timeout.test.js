@@ -20,6 +20,7 @@ function element() {
     addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
     setAttribute(k, v) { this.attrs[k] = v; },
     focus() {},
+    querySelectorAll: () => [], // (#515) the old dashboard's open dialogs; none in these fixtures
     fire(type) { return Promise.all((handlers[type] || []).map((fn) => fn({}))); },
   };
 }
@@ -27,12 +28,13 @@ function element() {
 // cognito: "never" (the sign-in service does not answer), "ok" (answers at once), or "fail" (refuses)
 function world(cognito) {
   const ids = ["delete-account-start-btn", "delete-account-panel", "delete-confirm-input", "delete-confirm-btn", "delete-cancel-btn", "delete-error",
-    "delete-backup-btn", "delete-readable-btn", "export-profile-btn", "export-readable-btn", "step-profile", "nav-signout", "deleted-message", "step-deleted"];
+    "delete-backup-btn", "delete-readable-btn", "export-profile-btn", "export-readable-btn", "step-profile", "nav-signout", "deleted-message", "step-deleted", "step-deleting"];
   const els = Object.fromEntries(ids.map((id) => [id, element()]));
   els["delete-account-panel"].hidden = true;
   els["delete-confirm-btn"].disabled = true;
   els["delete-error"].hidden = true;
   els["step-deleted"].hidden = true;
+  els["step-deleting"].hidden = true; // (#515) the progress line is hidden until the erasure is confirmed
   const timers = [];
   const cleared = [];
   const log = [];
