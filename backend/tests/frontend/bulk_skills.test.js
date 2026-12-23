@@ -124,7 +124,8 @@ test("bulk save stops on a dead session and keeps the unsaved rows", () => {
   const source = read("js", "bulkSkills.js");
   assert.match(source, /if \(res\.status === 401\) \{[\s\S]*?break;/);
   assert.match(source, /catch \(err\) \{[\s\S]*?break;/);
-  assert.match(source, /rows = rows\.filter\(\(r\) => !r\.saved\);/);
+  assert.match(source, /rows = rows\.filter\(\(r\) => !savedIds\.has\(r\.id\)\);/, "saved rows are matched by id, so a rebuilt row object is still recognised");
+  assert.match(source, /\} finally \{\s*busy = false;\s*startOverBtn\.disabled = false;\s*\}/, "the list unlocks whatever happens during the batch");
 });
 
 test("the bulk panel has visible labels and status text, and the stylesheet keeps 44px touch targets", () => {
@@ -134,4 +135,207 @@ test("the bulk panel has visible labels and status text, and the stylesheet keep
   const source = read("js", "bulkSkills.js");
   assert.match(source, /labelText\.textContent = "Skill " \+ \(index \+ 1\) \+ " name";/);
   assert.match(source, /status\.id = "bulk-skill-status-" \+ row\.id;/);
+});
+
+// ---- #532: a pending batch save freezes the rows it is sending ----
+// A minimal DOM stand-in (no new dependency). It models only what the page wiring uses, and it ignores a click on a
+// disabled control the way a browser does. Each test gets its own page, its own in-flight requests and its own timers.
+function wiredPage() {
+  const byId = {};
+  const make = (tag) => {
+    const listeners = {};
+    const children = [];
+    const attrs = {};
+    const classes = new Set();
+    let text = "";
+    let id = "";
+    const el = {
+      tagName: tag.toUpperCase(), className: "", dataset: {}, htmlFor: "", type: "", value: "", maxLength: 0,
+      autocomplete: "", hidden: false, disabled: false, readOnly: false, focusCount: 0, listeners, children, attrs,
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        toggle: (c, on) => { const f = on === undefined ? !classes.has(c) : Boolean(on); if (f) classes.add(c); else classes.delete(c); return f; },
+        contains: (c) => classes.has(c),
+      },
+      appendChild: (child) => { children.push(child); return child; },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: (k) => (k in attrs ? attrs[k] : null),
+      addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+      focus: () => { el.focusCount += 1; },
+    };
+    Object.defineProperty(el, "textContent", {
+      get: () => text,
+      set: (v) => { text = String(v); if (text === "") children.length = 0; },
+    });
+    Object.defineProperty(el, "id", {
+      get: () => id,
+      set: (v) => { id = String(v); byId[id] = el; },
+    });
+    return el;
+  };
+  ["bulk-skill-section", "bulk-skill-paste-area", "bulk-skill-text", "bulk-skill-paste-msg", "bulk-skill-check-btn",
+    "bulk-skill-preview", "bulk-skill-preview-heading", "bulk-skill-summary", "bulk-skill-rows", "bulk-skill-save-btn",
+    "bulk-skill-start-over-btn", "bulk-skill-result"].forEach((elId) => { make("div").id = elId; });
+  byId["bulk-skill-preview"].hidden = true;
+  byId["bulk-skill-result"].hidden = true;
+  const requests = [];
+  const sandbox = {
+    document: { getElementById: (elId) => byId[elId] || null, createElement: make },
+    allSkills: [],
+    formatErrorDetail: (detail, fallback) => detail || fallback,
+    loadSkills: async () => {},
+    authedFetch: (path, options) => new Promise((resolve, reject) => {
+      requests.push({ path, body: JSON.parse(options.body), resolve, reject });
+    }),
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(read("js", "bulkSkills.js"), sandbox);
+  return { byId, requests };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+// Dispatches an event the way a browser does: a disabled control fires no click. Pass ignoreDisabled to simulate a stale or forced event.
+function fire(el, type, { ignoreDisabled = false } = {}) {
+  if (el.disabled && !ignoreDisabled) return Promise.resolve();
+  return Promise.all((el.listeners[type] || []).map((fn) => fn({ preventDefault() {} })));
+}
+
+function firstDescendant(root, pred) {
+  for (const child of root.children) {
+    if (pred(child)) return child;
+    const found = firstDescendant(child, pred);
+    if (found) return found;
+  }
+  return null;
+}
+
+function rowControls(byId) {
+  return byId["bulk-skill-rows"].children.map((li) => ({
+    input: firstDescendant(li, (el) => el.tagName === "INPUT"),
+    remove: firstDescendant(li, (el) => el.className.split(" ").includes("bulk-skill-remove")),
+    status: firstDescendant(li, (el) => el.className.split(" ").includes("bulk-skill-status")),
+  }));
+}
+
+async function pasteAndCheck(byId, text) {
+  byId["bulk-skill-text"].value = text;
+  await fire(byId["bulk-skill-check-btn"], "click");
+}
+
+// Waits until the save loop has sent request `index`, then answers it.
+async function answer(requests, index, res) {
+  await settle();
+  assert.ok(requests[index], "request " + index + " should have been sent");
+  requests[index].resolve(res);
+  await settle();
+}
+
+const SAVED = { ok: true, status: 201 };
+
+test("#532: a later row cannot be removed while its batch save is pending, and the batch sends exactly the rows on screen", async () => {
+  const { byId, requests } = wiredPage();
+  await pasteAndCheck(byId, "SQL\nExcel\nWriting");
+  const save = fire(byId["bulk-skill-save-btn"], "click");
+  await settle();
+  assert.deepStrictEqual(requests.map((r) => r.body.name), ["SQL"], "the first request is in flight");
+  assert.strictEqual(byId["bulk-skill-rows"].getAttribute("aria-busy"), "true", "the list reports it is busy");
+
+  const [, excel] = rowControls(byId);
+  assert.strictEqual(excel.remove.disabled, true, "Remove on a later row is disabled during the save");
+  await fire(excel.remove, "click");
+  assert.strictEqual(rowControls(byId).length, 3, "the attempted removal changed nothing on screen");
+
+  await answer(requests, 0, SAVED);
+  await answer(requests, 1, SAVED);
+  await answer(requests, 2, SAVED);
+  await save;
+  assert.deepStrictEqual(requests.map((r) => r.body.name), ["SQL", "Excel", "Writing"], "no request is sent for a removed row");
+  assert.strictEqual(byId["bulk-skill-result"].textContent, "Saved 3 skills.");
+  assert.strictEqual(rowControls(byId).length, 0, "nothing is left to save");
+  assert.strictEqual(byId["bulk-skill-rows"].getAttribute("aria-busy"), "false");
+});
+
+test("#532: a later row cannot be edited during its batch save, even by a forced input event", async () => {
+  const { byId, requests } = wiredPage();
+  await pasteAndCheck(byId, "SQL\nExcel");
+  const save = fire(byId["bulk-skill-save-btn"], "click");
+  await settle();
+  const [, excel] = rowControls(byId);
+  assert.strictEqual(excel.input.readOnly, true, "the row input is read-only during the save");
+
+  excel.input.value = "Excel 365";
+  await fire(excel.input, "input", { ignoreDisabled: true });
+  await answer(requests, 0, SAVED);
+  await answer(requests, 1, SAVED);
+  await save;
+
+  assert.deepStrictEqual(requests.map((r) => r.body.name), ["SQL", "Excel"], "the edit was not sent and did not change the batch");
+  assert.strictEqual(rowControls(byId).length, 0, "both saved rows leave the list; no stale ready row remains");
+  assert.strictEqual(byId["bulk-skill-result"].textContent, "Saved 2 skills.");
+});
+
+test("#532: a second save or a Start over press during the batch sends nothing extra", async () => {
+  const { byId, requests } = wiredPage();
+  await pasteAndCheck(byId, "SQL\nExcel");
+  const save = fire(byId["bulk-skill-save-btn"], "click");
+  await settle();
+  await fire(byId["bulk-skill-save-btn"], "click", { ignoreDisabled: true });
+  await fire(byId["bulk-skill-start-over-btn"], "click", { ignoreDisabled: true });
+  assert.strictEqual(requests.length, 1, "only the first row is in flight");
+  assert.strictEqual(byId["bulk-skill-preview"].hidden, false, "Start over did not reset the list");
+  await answer(requests, 0, SAVED);
+  await answer(requests, 1, SAVED);
+  await save;
+  assert.deepStrictEqual(requests.map((r) => r.body.name), ["SQL", "Excel"]);
+});
+
+test("#532: a partial failure keeps the failed row with its message, unlocks the list, and a retry sends only that row", async () => {
+  const { byId, requests } = wiredPage();
+  await pasteAndCheck(byId, "SQL\nExcel\nWriting");
+  const save = fire(byId["bulk-skill-save-btn"], "click");
+  await answer(requests, 0, SAVED);
+  await answer(requests, 1, { ok: false, status: 500, json: async () => ({ detail: "Synthetic server error." }) });
+  await answer(requests, 2, SAVED);
+  await save;
+
+  assert.deepStrictEqual(requests.map((r) => r.body.name), ["SQL", "Excel", "Writing"]);
+  const controls = rowControls(byId);
+  assert.strictEqual(controls.length, 1, "only the failed row is left");
+  assert.match(controls[0].status.textContent, /Synthetic server error\./);
+  assert.strictEqual(controls[0].input.readOnly, false, "the row input unlocks after a partial failure");
+  assert.strictEqual(controls[0].remove.disabled, false, "Remove unlocks after a partial failure");
+  assert.strictEqual(byId["bulk-skill-save-btn"].disabled, false, "Save unlocks for a retry");
+  assert.strictEqual(byId["bulk-skill-start-over-btn"].disabled, false, "Start over unlocks");
+
+  const retry = fire(byId["bulk-skill-save-btn"], "click");
+  await answer(requests, 3, SAVED);
+  await retry;
+  assert.deepStrictEqual(requests.slice(3).map((r) => r.body.name), ["Excel"], "the retry sends only the row that failed");
+  assert.strictEqual(byId["bulk-skill-result"].textContent, "Saved 1 skill.");
+});
+
+test("#532: a sign-in that ends or a dropped network stops the batch, keeps every unsaved row, and unlocks the list", async () => {
+  const cases = [
+    { name: "network drop", settleWith: (req) => req.reject(new Error("Couldn’t reach the sign-in service. Please try again.")) },
+    { name: "sign-in ended", settleWith: (req) => req.reject(new Error("Your sign-in had expired, so nothing was changed. Please try again.")) },
+    { name: "401 response", settleWith: (req) => req.resolve({ ok: false, status: 401, json: async () => ({}) }) },
+  ];
+  for (const c of cases) {
+    const { byId, requests } = wiredPage();
+    await pasteAndCheck(byId, "SQL\nExcel\nWriting");
+    const save = fire(byId["bulk-skill-save-btn"], "click");
+    await settle();
+    c.settleWith(requests[0]);
+    await save;
+
+    assert.strictEqual(requests.length, 1, c.name + ": nothing else is sent after the stop");
+    const controls = rowControls(byId);
+    assert.strictEqual(controls.length, 3, c.name + ": every unsaved row stays in the list");
+    assert.ok(controls.every((x) => x.input.readOnly === false && x.remove.disabled === false), c.name + ": rows unlock");
+    assert.strictEqual(byId["bulk-skill-save-btn"].disabled, false, c.name + ": Save unlocks");
+    assert.strictEqual(byId["bulk-skill-start-over-btn"].disabled, false, c.name + ": Start over unlocks");
+    assert.match(byId["bulk-skill-result"].textContent, /sign-in|reach|expired/i, c.name + ": the person is told why it stopped");
+  }
 });
