@@ -1,4 +1,4 @@
-# Local synthetic acceptance package (review only, #505)
+# Local synthetic acceptance package (review only, #505; SDK loading #508)
 
 This package runs the **existing** localhost harness (`backend/tests/harness/local_signed_in.py`) for a manual browser
 acceptance pass. It is for review only. It is not a production portal, not a release, and not a route to real member data.
@@ -6,33 +6,60 @@ acceptance pass. It is for review only. It is not a production portal, not a rel
 ## What it is and is not
 
 - **Is:** the real application on `127.0.0.1` only, a fresh SQLite database in a scratch folder, two synthetic members
-  (A and B), mocked AI, and three fictional job postings in `fixtures/`.
+  (A and B), mocked AI, three fictional job postings in `fixtures/`, and your approved Cognito SDK copy, served to your
+  browser from `127.0.0.1` only.
 - **Is not:** Amazon Cognito (no sign-in with a real account), a hosted service, a paid AI call, a microphone test, or anything
-  that touches real member records. The harness refuses to run on a hosting platform or when `CT_ENV` is `production`.
+  that touches real member records. The harness refuses to run on a hosting platform or when `CT_ENV` is `production`. It
+  does not contact Amazon Cognito, the CDN, or any other host.
 
-## Verified in the cloud sandbox (Linux, this checkout)
+## How the Cognito SDK is handled
+
+The production sign-in page loads `amazon-cognito-identity-js` 6.3.20 from jsDelivr with a pinned SHA-384 (`integrity`).
+The cloud sandbox cannot reach that CDN, and some networks cannot either. For this acceptance run:
+
+1. `-Action start` requires `-SdkPath`, your approved copy of `dist\amazon-cognito-identity.min.js`. Before anything starts,
+   the script hashes that file and compares it with the pinned value in `frontend\career\login.html`. A missing or different
+   file stops the run, and nothing is started.
+2. The harness reads the file once, into memory, and serves it at `http://127.0.0.1:8765/__harness/vendor/amazon-cognito-identity.min.js`.
+   The sign-in page, as the harness serves it, points at that path with the same pinned SHA-384. The production page
+   (`frontend\career\login.html`), the file on disk, and production itself are unchanged.
+3. These harness routes answer only to loopback requests: the connecting address and the `Host` header must both be
+   `127.0.0.1` or `localhost`. Anything else gets `403`.
+
+## Verified in the cloud sandbox (Linux, #508)
 
 | Step | Result |
 |---|---|
-| Harness starts on `127.0.0.1` with `CT_LOCAL_HARNESS=1`, alembic runs to head | yes |
-| Sign-in helper for member A and member B | HTTP 200 |
-| Unknown member value | HTTP 404 |
-| Sign-in page | HTTP 200 |
-| Career API with no token | HTTP 401 |
-| Stop by process ID; port closed afterwards | yes |
+| The pinned SDK tag in `login.html` is found exactly once (URL and SHA-384 are asserted by tests) | yes |
+| The npm registry copy of `amazon-cognito-identity-js@6.3.20`, `dist/amazon-cognito-identity.min.js` (112,313 bytes), hashes to the pinned SHA-384 | yes. This is a sandbox fixture, not your copy. |
+| No `--sdk-path`, a different file, or a missing file: the harness refuses to start and creates no database | yes (exit 2, exit 1, exit 1) |
+| Harness routes refuse a `Host: attacker.example` request, including from loopback (sign-in page, SDK copy, sign-in helper) | yes, 403 each |
+| The sign-in page loads the SDK from the loopback path, and the browser resolves the `AmazonCognitoIdentity` global | yes |
+| Synthetic browser matrix in headless Chromium at 320, 390, 768 and 1280 px: a signed-out visit and member A and member B visits | 72 of 72 checks passed |
+| New unit tests (`backend/tests/test_local_harness_sdk.py`) | 21 passed |
+| Full backend suite (`python -m unittest discover -s tests -t .`), Python 3.12 virtual environment in the sandbox | 1215 run, 26 skipped (PostgreSQL-gated), OK |
 
-The harness log shows `[ai-key] error class=AttributeError`. This is a known harness-only artifact of the AI stub. It fails before
-any network call and does not affect the checks above.
+What the synthetic matrix checks, at each width: the SDK global resolves; the dashboard appears; the member's own profile
+count shows (A: 1 role, B: 0 roles); there is no horizontal scrolling; every request goes to `127.0.0.1` only; and there
+is no page or console error. The one exception is member B's `404` for the opportunities feature, which the harness allows
+for member A only. The browser reports that `404` as a console error, and the script excepts only that exact message from
+that exact URL.
 
-## NOT verified in the cloud (founder-local-required)
+Run it with the harness running: `node scripts/local-acceptance/synthetic-browser-check.cjs` (optional `CT_BASE`, default
+`http://127.0.0.1:8765`, which must be loopback; optional `CT_CHROMIUM`). It prints one JSON line per check.
 
-1. **The Windows launcher was not executed.** `Invoke-LocalAcceptance.ps1` was written for Windows PowerShell 5.1 and later,
-   but no PowerShell interpreter is available in the cloud sandbox. Run `check` first and report any error.
-2. **Signed-in browser pages.** The sign-in page loads the Amazon Cognito SDK from a CDN, pinned with an SRI hash. The cloud
-   sandbox cannot reach that CDN (`ERR_TUNNEL_CONNECTION_FAILED`), so the signed-in dashboard cannot load there. The browser
-   matrix below has therefore **not been run anywhere**. It must be run on the founder machine with the approved SDK copy.
-3. **Widths 320, 390, tablet and 1280 px** were not checked in a real browser in this run.
-4. **PostgreSQL gated tests** were not run (see `docs/PILOT-UAT-505.md`, section 4).
+## NOT verified (founder-local-required)
+
+1. **The Windows launcher was not run.** No PowerShell interpreter is available in the cloud sandbox. Only a text test
+   checks its wiring. Run `check` first and report any error.
+2. **Your copy of the SDK.** The cloud run used the npm registry copy, whose hash equals the pin. Run `check` and `start`
+   with your own approved file.
+3. **Your browser and the full matrix.** The table below is the founder's manual pass. The synthetic script covers only the
+   sign-in, dashboard, width and isolation checks. It does not cover résumé upload, the interview, or the other rows.
+4. **Real sign-in.** Synthetic sign-in says nothing about Amazon Cognito. Real sign-in is not validated by this package.
+5. **PostgreSQL gated tests** were not run (see `docs/PILOT-UAT-505.md`, section 4).
+6. **CI** has not run on this branch. No pull request was opened (#508 forbids one), and the Tests workflow runs on pushes
+   to `main` and on pull requests.
 
 ## Founder steps (Windows PowerShell, from the checkout's `scripts\local-acceptance` folder)
 
@@ -42,28 +69,28 @@ any network call and does not affect the checks above.
    .\Invoke-LocalAcceptance.ps1 -Action check -SdkPath "<path to your approved amazon-cognito-identity.min.js>"
    ```
 
-   It stops with a clear message if Python, the dependencies, the guards, or the SDK fingerprint fail. The SDK file is read
-   and hashed only. It is compared with the pinned `sha384` in `frontend\career\login.html`.
-
-2. Start the harness on loopback only:
+2. Start the harness on loopback only. `start` needs the same `-SdkPath`. It stops before starting if the file is missing or
+   different:
 
    ```powershell
-   .\Invoke-LocalAcceptance.ps1 -Action start
+   .\Invoke-LocalAcceptance.ps1 -Action start -SdkPath "<path to your approved amazon-cognito-identity.min.js>"
+   .\Invoke-LocalAcceptance.ps1 -Action status
    ```
 
-   Open `http://127.0.0.1:8765/__harness/signin?member=a` in a browser. Member B is at `?member=b`.
+   Open `http://127.0.0.1:8765/__harness/signin?member=a` in a browser. Member B is at `?member=b`. Logs and the process ID
+   are in `%LOCALAPPDATA%\CreatingTomorrow\acceptance-run\` (`harness.log`, `harness.err.log`, `harness.pid`).
 
-3. Run the browser matrix below and record each result in the table.
+3. Run the browser matrix below, and record each result in the table.
 
-4. Stop, and confirm the port is closed:
+4. Stop, then confirm the port is closed:
 
    ```powershell
    .\Invoke-LocalAcceptance.ps1 -Action stop
    .\Invoke-LocalAcceptance.ps1 -Action status
    ```
 
-Do not change the harness, the guards, or the pinned fingerprint. Do not put a real résumé, a real job, or a real account
-into this run. Use the fixtures.
+Do not change the harness, the guards, or the pinned fingerprint. Do not put a real résumé, a real job, or a real account into
+this run. Use the fixtures.
 
 ## Browser matrix (founder-run; record the actual width shown in your browser's developer tools)
 
@@ -86,7 +113,7 @@ Use the three job postings in `fixtures/job-postings/` and the synthetic skill s
 
 **Stop and report immediately** if any of these happen:
 
-- a console error about `AmazonCognitoIdentity`, or any request that leaves `127.0.0.1` other than the pinned SDK;
+- a console error about `AmazonCognitoIdentity`, or any request that leaves `127.0.0.1` (the SDK is served from `127.0.0.1` too);
 - a sign-in prompt for a real account, or any real member data on screen;
 - any text on screen that says a draft expired (drafts are kept until saved or discarded);
 - horizontal scrolling, clipped text, or an overlapping control at any width.

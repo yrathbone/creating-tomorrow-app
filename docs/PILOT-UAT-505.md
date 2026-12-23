@@ -92,7 +92,7 @@ Location: `scripts/local-acceptance/`. Contents: `Invoke-LocalAcceptance.ps1` (c
 |---|---|
 | The existing harness starts on `127.0.0.1` only, with `CT_LOCAL_HARNESS=1`. Alembic reaches head. | Run `check`, `start` and `stop` on Windows PowerShell. The script was **not executed** (no PowerShell on the cloud host). |
 | Member A and B sign-in helpers return 200. Unknown member returns 404. Login page returns 200. API with no token returns 401. | **Signed-in browser matrix** (320, 390, tablet, 1280 px). The Cognito SDK is loaded from a CDN with an SRI pin. The cloud cannot reach it (`ERR_TUNNEL_CONNECTION_FAILED`), so **no signed-in browser test has run anywhere in this pass.** |
-| Stop by process ID, and the port closes. | Confirm the SDK copy with `-SdkPath`. The script hashes the copy against the pinned fingerprint. It does not serve it. |
+| Stop by process ID, and the port closes. | `start` requires `-SdkPath`. The script hashes the copy against the pinned fingerprint and stops if it differs. The harness then serves that one file on `127.0.0.1` only; the production page is unchanged (#508). |
 
 **Automated browser UAT was not produced.** Its selectors cannot be validated without the signed-in page, so the matrix is a manual recording sheet in `scripts/local-acceptance/README.md`. This is a gap against #505, not a pass.
 
@@ -133,7 +133,7 @@ No hosting-platform query, deployment, binding change or configuration change wa
 
 1. **Member-facing copy.** Approve, amend or reject the two new strings: the Start over refusal ("This interview was changed in another tab or on another device, so nothing was discarded. Check the latest interview below.") and the gone-interview message in section 2, B3. Copy review by Dot or Data is recommended.
 2. **PostgreSQL run.** Decide whether to run the 25 gated PostgreSQL tests on a disposable database. If yes, the founder sets the confirmation personally for that run.
-3. **Browser route for the SDK.** Decide how the founder's browser loads the approved SDK copy for the matrix.
+3. **Browser route for the SDK.** Resolved in #508: the harness serves the approved, hash-checked copy from `127.0.0.1` only. The founder runs the signed-in matrix with their own copy (see `scripts/local-acceptance/README.md`).
 4. **Integration order.** Accept or change the order in section 5, and direct the #458 owner to apply the one-line resolution.
 5. **Staging.** Approve staging only after every check in section 7 passes, and only for a named SHA.
 

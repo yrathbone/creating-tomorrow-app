@@ -8,10 +8,15 @@
   scratch folder, two synthetic members and mocked AI. It never contacts Amazon Cognito, a hosted service, or a real member.
   It refuses to run on a hosting platform or when CT_ENV is production.
 
+  The approved Cognito SDK copy (-SdkPath) is checked against the pinned SHA-384 in login.html. The harness then serves that one
+  file to the local browser from 127.0.0.1 only, so the sign-in page can load it without reaching the CDN. Nothing is copied into
+  the repository, and the production page and the file on disk are not changed.
+
   Actions:
     check   Verifies prerequisites and, when -SdkPath is given, the SDK copy's SHA-384 against the pinned value in login.html.
             Starts nothing.
-    start   Starts the harness in the background, waits until it answers, and records its process ID in the scratch folder.
+    start   Requires -SdkPath. Checks the SDK copy first and starts nothing if it is missing or different. Otherwise starts the
+            harness in the background, waits until it answers, and records its process ID in the scratch folder.
     status  Reports whether the recorded process is alive and whether the port has a loopback listener.
     stop    Stops only the process recorded by 'start', and only if its command line is the harness.
 
@@ -25,13 +30,14 @@
   Scratch folder outside the repository (database, logs, process ID). Default: %LOCALAPPDATA%\CreatingTomorrow\acceptance-run.
 
 .PARAMETER SdkPath
-  Optional path to the approved local copy of amazon-cognito-identity-js 6.3.20 (dist\amazon-cognito-identity.min.js).
-  It is only read and hashed. This script does not copy it or serve it to the browser.
+  Path to the approved local copy of amazon-cognito-identity-js 6.3.20 (dist\amazon-cognito-identity.min.js).
+  Required for start; optional for check. It is hashed and must match the pinned SHA-384 in login.html. Start then serves that
+  one file to the local browser on 127.0.0.1 only. It is not copied into the repository.
 
 .EXAMPLE
   .\Invoke-LocalAcceptance.ps1 -Action check -SdkPath "C:\approved\amazon-cognito-identity.min.js"
 .EXAMPLE
-  .\Invoke-LocalAcceptance.ps1 -Action start
+  .\Invoke-LocalAcceptance.ps1 -Action start -SdkPath "C:\approved\amazon-cognito-identity.min.js"
 .EXAMPLE
   .\Invoke-LocalAcceptance.ps1 -Action stop
 #>
@@ -108,19 +114,19 @@ function Get-PinnedSdkFingerprint {
 }
 
 function Test-Sdk {
-    if (-not (Test-Path $SdkPath)) {
-        Fail 'The SDK file was not found at -SdkPath. Nothing was changed.'
+    if (-not (Test-Path -LiteralPath $SdkPath -PathType Leaf)) {
+        Fail 'The SDK file was not found at -SdkPath. Nothing was started.'
     }
     $sha = [System.Security.Cryptography.SHA384]::Create()
     try {
-        $actual = 'sha384-' + [Convert]::ToBase64String($sha.ComputeHash([System.IO.File]::ReadAllBytes((Resolve-Path $SdkPath).Path)))
+        $actual = 'sha384-' + [Convert]::ToBase64String($sha.ComputeHash([System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $SdkPath).Path)))
     } finally {
         $sha.Dispose()
     }
     if ($actual -ne (Get-PinnedSdkFingerprint)) {
-        Fail 'The SDK file does not match the pinned fingerprint in login.html. Do not use it.'
+        Fail 'The SDK file does not match the pinned fingerprint in login.html. Do not use it. Nothing was started.'
     }
-    Write-Host 'SDK copy: matches the pinned fingerprint. It was read and hashed only, not copied or served.'
+    Write-Host 'SDK copy: matches the pinned fingerprint. The harness will serve this one file to the local browser on 127.0.0.1 only; it is not copied into the repository.'
 }
 
 function Get-Listener {
@@ -129,6 +135,11 @@ function Get-Listener {
 
 function Start-Harness {
     Test-Guards
+    if (-not $SdkPath) {
+        Fail 'start needs -SdkPath, the approved amazon-cognito-identity.min.js. Nothing was started.'
+    }
+    Test-Sdk
+    $SdkFull = (Resolve-Path -LiteralPath $SdkPath).Path
     if (-not (Test-Path $WorkDir)) {
         New-Item -ItemType Directory -Path $WorkDir | Out-Null
     }
@@ -142,7 +153,7 @@ function Start-Harness {
 
     $env:CT_LOCAL_HARNESS = '1'
     try {
-        $harnessArgs = '"{0}" --port {1} --workdir "{2}" --host 127.0.0.1' -f $Harness, $Port, $WorkDir
+        $harnessArgs = '"{0}" --port {1} --workdir "{2}" --host 127.0.0.1 --sdk-path "{3}"' -f $Harness, $Port, $WorkDir, $SdkFull
         $proc = Start-Process -FilePath 'python' -ArgumentList $harnessArgs -WorkingDirectory $Backend -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput (Join-Path $WorkDir 'harness.log') -RedirectStandardError (Join-Path $WorkDir 'harness.err.log')
     } finally {
