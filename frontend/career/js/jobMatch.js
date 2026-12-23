@@ -427,9 +427,12 @@ function factNeedsDetail(text) {
   const words = (text || "").trim().split(/\s+/).filter(Boolean).length;
   return words < 9 || STOCK_FACT.test(text || "");
 }
+// Each render starts a new generation; listeners on an earlier render's elements do nothing (see commitEdit below).
+let factsReviewGen = 0;
 function renderFactsReview() {
   const block = document.getElementById("job-facts-review");
   const list = document.getElementById("job-facts-list");
+  const gen = ++factsReviewGen;
   list.textContent = "";
   block.hidden = jobState.discoveredFacts.length === 0;
   jobState.discoveredFacts.forEach((fact) => {
@@ -451,17 +454,33 @@ function renderFactsReview() {
     nudge.hidden = !factNeedsDetail(box.value);
     li.appendChild(nudge);
 
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "entry-remove-btn";
+    remove.textContent = "Remove";
+
+    // One recomputation per committed edit. An edit is committed when focus leaves the answer for anything other than this
+    // answer's Remove button, which recomputes once by itself. A mouse press on Remove does not move focus (mousedown is
+    // cancelled), so the edit is not committed on the way to the button. Chromium also fires focusout when the list is
+    // rebuilt; the generation check makes that event do nothing.
+    let committed = box.value;
+    const commitEdit = () => {
+      if (gen !== factsReviewGen || box.value === committed) return;
+      committed = box.value;
+      refreshJobFit();
+    };
     box.addEventListener("input", () => {
       fact.bullet_text = box.value;
       nudge.hidden = !factNeedsDetail(box.value);
       invalidateJobFit();
     });
-    box.addEventListener("change", () => refreshJobFit()); // one recomputation when the edit is committed
-
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "entry-remove-btn";
-    remove.textContent = "Remove";
+    box.addEventListener("focusout", (e) => {
+      if (e.relatedTarget !== remove) commitEdit();
+    });
+    remove.addEventListener("mousedown", (e) => e.preventDefault());
+    remove.addEventListener("focusout", (e) => {
+      if (e.relatedTarget !== box) commitEdit(); // focus left Remove without removing the answer
+    });
     remove.addEventListener("click", () => {
       jobState.discoveredFacts = jobState.discoveredFacts.filter((f) => f !== fact);
       invalidateJobFit();
