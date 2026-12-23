@@ -132,17 +132,27 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
     "Identifying what’s worth exploring...",
   ]);
 
+  // The reply belongs to the job and the account on screen when the request was sent (#526; the same rule #525 gave job discovery). If the
+  // member has opened another saved job, opened this one again, reset the job, or changed account while the request was out, the reply
+  // is dropped without a change: no match, error, progress, focus or state write reaches what is shown now.
+  const generation = jobTargetGen;
+  const account = currentPageAccount();
+  const stillOnScreen = () => generation === jobTargetGen && account === currentPageAccount();
+
   try {
     const res = await authedFetch("/api/career/job-compare", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(jobState.opportunityId ? { job_description: jobDescription, opportunity_id: jobState.opportunityId } : { job_description: jobDescription }),
     });
+    if (!stillOnScreen()) return;
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      if (!stillOnScreen()) return;
       throw new Error(formatErrorDetail(err.detail, `Request failed (${res.status})`));
     }
     const data = await res.json();
+    if (!stillOnScreen()) return;
 
     jobState.matchReport = data.match_report;
     jobState.categories = data.categories || [];
@@ -163,6 +173,7 @@ document.getElementById("job-compare-form").addEventListener("submit", async (e)
     jobMatchState.hidden = false;
     jobStepDone("Job comparison ready.");
   } catch (err) {
+    if (!stillOnScreen()) return; // a late failure for a job that is no longer on screen (#526)
     stopProcessingState(jobLoadingState);
     hideAllJobStates();
     jobInputState.hidden = false;
@@ -816,9 +827,10 @@ function renderKeywordCards(alreadyCovered) {
     const extra = document.createElement("div");
     extra.className = "keyword-extra";
 
-    const roleLabel = document.createElement("label");
-    roleLabel.className = "field keyword-role-field";
-    roleLabel.innerHTML = "<span>Which role did this come from? (optional)</span>";
+    // Named roleField, not roleLabel: roleLabel(role) is the shared helper from roleConfirmation.js (#412 P1 / #524 P2).
+    const roleField = document.createElement("label");
+    roleField.className = "field keyword-role-field";
+    roleField.innerHTML = "<span>Which role did this come from? (optional)</span>";
     const roleSelect = document.createElement("select");
     roleSelect.className = "keyword-role";
     const none = document.createElement("option");
@@ -831,8 +843,8 @@ function renderKeywordCards(alreadyCovered) {
       opt.textContent = roleLabel(e);
       roleSelect.appendChild(opt);
     });
-    roleLabel.appendChild(roleSelect);
-    extra.appendChild(roleLabel);
+    roleField.appendChild(roleSelect);
+    extra.appendChild(roleField);
 
     const sentenceLabel = document.createElement("label");
     sentenceLabel.className = "field";
@@ -846,7 +858,7 @@ function renderKeywordCards(alreadyCovered) {
 
     const sync = () => {
       extra.hidden = select.value === "skip";
-      roleLabel.hidden = select.value !== "skill";
+      roleField.hidden = select.value !== "skill";
     };
     select.addEventListener("change", sync);
     sync();

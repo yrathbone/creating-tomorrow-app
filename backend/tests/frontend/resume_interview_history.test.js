@@ -203,7 +203,7 @@ test("normal progression: round 2 sends the earlier answers once, then confirmat
   const page = openPage();
   await uploadResume(page, [Q1, Q2]);
   answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
-  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4] }));
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4], state_token: "tok-round-2" }));
   await page.click("resume-questions-submit-btn");
 
   answer(page, { q3: "yes", q4: "Weekly visit counts" });
@@ -271,7 +271,7 @@ test("late reply after a new upload cannot replace the new interview's questions
   const pending = page.click("resume-questions-submit-btn");
 
   await uploadResume(page, [Q5]);
-  gate.resolve(json(200, { stage: "questions", questions: [Q3, Q4] }));
+  gate.resolve(json(200, { stage: "questions", questions: [Q3, Q4], state_token: "tok-round-2" }));
   await pending;
 
   assert.deepStrictEqual(idsOf(page.snapshot("currentResumeQuestions")), ["q5"], "the new upload's questions stand");
@@ -326,11 +326,11 @@ test("same session, round 2: a re-read of the draft keeps Continue and the earli
   const page = openPage();
   await uploadResume(page, [Q1, Q2]);
   answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
-  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4] }));
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4], state_token: "tok-round-2" }));
   await page.click("resume-questions-submit-btn");
 
-  // The member leaves for the upload area and comes back. The server draft is round 2 with the same questions.
-  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4] })));
+  // The member leaves for the upload area and comes back. The server draft is round 2 with the same questions and the same token.
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4], state_token: "tok-round-2" })));
   await page.run("checkForResumeDraft()");
   assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, true, "the answers are still on the page: no restart");
   assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, false);
@@ -346,7 +346,7 @@ test("a round that ran on the server while the page was re-reading: the old answ
   const page = openPage();
   await uploadResume(page, [Q1, Q2]);
   answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
-  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4] }));
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4], state_token: "tok-round-2" }));
   await page.click("resume-questions-submit-btn");
 
   // Round 2 is sent, and the member leaves before it returns. The server finishes it and moves to round 3.
@@ -368,15 +368,15 @@ test("a round still on the server at the same number (request failed server-side
   const page = openPage();
   await uploadResume(page, [Q1, Q2]);
   answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
-  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4] }));
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4], state_token: "tok-round-2" }));
   await page.click("resume-questions-submit-btn");
 
   answer(page, { q3: "yes", q4: "Weekly visit counts" });
   const gate = deferred();
   page.on("POST /api/career/resume-discover", () => gate.promise);
   const pending = page.click("resume-questions-submit-btn");
-  // The member leaves; the server still holds round 2 (its update never happened).
-  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4] })));
+  // The member leaves; the server still holds round 2 (its update never happened), with the token that round issued.
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4], state_token: "tok-round-2" })));
   await page.run("checkForResumeDraft()");
   gate.resolve(json(409, { detail: "Draft gone" }));
   await pending;
@@ -471,7 +471,7 @@ const REPLACEMENT_ROLES = [{ title: "Machine technician", company: "Example Plan
 async function reachRoundTwo(page) {
   await uploadResume(page, [Q1, Q2]);
   answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
-  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4] }));
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4], state_token: "tok-round-2" }));
   await page.click("resume-questions-submit-btn");
 }
 
@@ -567,11 +567,12 @@ function draftReadSteps(page, ...steps) {
 async function holdRoundTwo(page) {
   await uploadResume(page, [Q1, Q2]);
   answer(page, { q1: "Ran the front desk", q2: "Trained two volunteers" });
-  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4] }));
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "questions", questions: [Q3, Q4], state_token: "tok-round-2" }));
   await page.click("resume-questions-submit-btn");
 }
 
-const ROUND_TWO = () => draftPayload({ round_number: 2, pending_questions: [Q3, Q4] });
+// The server issues a state token with every successful round, and a re-read returns the same token (#526).
+const ROUND_TWO = () => draftPayload({ round_number: 2, pending_questions: [Q3, Q4], state_token: "tok-round-2" });
 
 test("overlapping reads: an older read that returns after a newer round advanced cannot drop that round's answers", async () => {
   const page = openPage();
@@ -1177,4 +1178,55 @@ test("a failed Start over keeps the prompt and never resets the page", async () 
   assert.strictEqual(page.getEl("resume-draft-prompt").hidden, false, "the server did not confirm the discard, so the prompt stays");
   assert.strictEqual(page.getEl("resume-upload-state").hidden, true);
   assert.strictEqual(page.getEl("resume-draft-error").textContent, "We couldn’t start over just now. Try again in a moment.");
+});
+
+// Held answers are bound to the server's state token as well as to the content (#526). Replacement tests above use different content;
+// the cases below keep the content identical, so only the token can tell the two interviews apart.
+test("an identical replacement in another tab (same content, new server token) is not the held interview: restart, answers dropped, Continue not offered", async () => {
+  const page = openPage();
+  await reachRoundTwo(page);
+  // Another tab replaced the interview: the same roles, categories, round and question batch, with a new token from the server.
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4], state_token: "tok-replacement" })));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, false, "restart is required");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, true, "Continue is not offered");
+  assert.deepStrictEqual(page.snapshot("resumeState.history"), [], "the held answers are forgotten");
+
+  // Pressing the hidden Continue control cannot bring the old answers back, and nothing is sent again.
+  await page.click("resume-draft-continue-btn");
+  assert.strictEqual(page.getEl("resume-questions-state").hidden, true, "the questions are not reopened");
+  assert.deepStrictEqual(page.snapshot("resumeState.history"), [], "still nothing held after Continue");
+  assert.strictEqual(page.discoverCalls().length, 1, "only the original round was sent; nothing was sent with the replacement's token");
+
+  // A later read of the same replacement does not restore the forgotten answers either.
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, true);
+  assert.deepStrictEqual(page.snapshot("resumeState.history"), []);
+});
+
+test("the same saved interview (same content and same token) read again keeps Continue, and the next round sends that token with the earlier answers", async () => {
+  const page = openPage();
+  await reachRoundTwo(page);
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4], state_token: "tok-round-2" })));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, true, "no restart: these answers belong to this saved interview");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, false, "Continue is offered");
+  await page.click("resume-draft-continue-btn");
+
+  answer(page, { q3: "yes", q4: "Weekly visit counts" });
+  page.on("POST /api/career/resume-discover", () => json(200, { stage: "confirm", discovered_facts: [] }));
+  await page.click("resume-questions-submit-btn");
+  const last = page.discoverCalls().at(-1);
+  assert.deepStrictEqual(idsOf(last.body.history), ["q1", "q2", "q3", "q4"], "each answer once");
+  assert.strictEqual(last.body.state_token, "tok-round-2", "the round carries the token of the interview it continues");
+});
+
+test("a saved interview with no state token is never matched to held answers, even with identical content (fails closed)", async () => {
+  const page = openPage();
+  await reachRoundTwo(page);
+  page.on("GET /api/career/resume-draft", () => json(200, draftPayload({ round_number: 2, pending_questions: [Q3, Q4] })));
+  await page.run("checkForResumeDraft()");
+  assert.strictEqual(page.getEl("resume-draft-restart-note").hidden, false, "restart is required when the server gives no token");
+  assert.strictEqual(page.getEl("resume-draft-continue-btn").hidden, true, "Continue is not offered");
+  assert.deepStrictEqual(page.snapshot("resumeState.history"), [], "the held answers are forgotten");
 });

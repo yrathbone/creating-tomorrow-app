@@ -214,8 +214,9 @@ const resumeSaveBtn = document.getElementById("resume-save-btn");
 class InterviewChangedError extends Error {}
 
 // The page's own copy of the interview state the server holds, taken only right after this page received that state from
-// the server. It is kept in memory only: never stored, logged, or sent. Question IDs are interview-local, so a replacement
-// interview in another tab or on another device can reuse them; this copy lets the page tell the two interviews apart.
+// the server, with the state token the server issued for it: { key, token }. It is kept in memory only: never stored, logged,
+// or sent. Question IDs are interview-local, so a replacement interview in another tab or on another device can reuse them.
+// The content copy alone cannot tell two interviews apart when their content is identical; the token can (#526).
 let resumeHeldSnapshot = null;
 
 // JSON with keys in sorted order, so the same state compares equal however the server orders its keys.
@@ -261,6 +262,12 @@ function draftInterviewKey(draft) {
   });
 }
 
+// The snapshot the held answers belong to: the interview's content and the server's state token for it (#526). A snapshot
+// without a token is never kept, so the page fails closed when the server gives no token.
+function heldSnapshotFor(key, token) {
+  return token ? { key, token } : null;
+}
+
 // Forgets the answers this page holds, so they cannot be sent with an interview they do not belong to.
 function dropHeldEvidence() {
   resumeState.history = [];
@@ -269,13 +276,15 @@ function dropHeldEvidence() {
 
 // Round 2 and later build on the answers from earlier rounds. The server keeps none of them (only structured results are
 // saved), so a reload loses them. This page can supply them only while it still holds them from this session, and only when
-// the saved draft is the same interview: the same roles, categories, education, certifications, round and question batch as
-// the state this page last received. Matching round numbers and question IDs are not enough, because a replacement
-// interview started in another tab can reuse both.
+// the saved draft is the same interview: the same state token the page received with it, and the same roles, categories,
+// education, certifications, round and question batch. Matching round numbers and question IDs are not enough, because a
+// replacement interview started in another tab can reuse both. Matching content is not enough either: an identical
+// replacement has identical content, and only its server token differs (#526).
 function pageHoldsEvidenceFor(draft) {
   return resumeState.history.length > 0
     && resumeHeldSnapshot !== null
-    && resumeHeldSnapshot === draftInterviewKey(draft);
+    && resumeHeldSnapshot.token === draft.state_token
+    && resumeHeldSnapshot.key === draftInterviewKey(draft);
 }
 
 // True when questions are waiting that need earlier answers this page no longer has. Round one and the review step need
@@ -400,7 +409,7 @@ function loadDraftIntoState(draft) {
   resumeState.categories = draft.categories || [];
   resumeState.history = keepHeldAnswers ? resumeState.history : (draft.history || []);
   // Held answers keep their snapshot. Answers taken from the saved draft are, by definition, that draft's state.
-  if (!keepHeldAnswers) resumeHeldSnapshot = resumeState.history.length ? draftInterviewKey(draft) : null;
+  if (!keepHeldAnswers) resumeHeldSnapshot = resumeState.history.length ? heldSnapshotFor(draftInterviewKey(draft), draft.state_token) : null;
   resumeState.discoveredFacts = draft.discovered_facts || [];
   resumeState.skills = [];  // not kept in the saved draft; re-import to see skills again
   resumeState.roundNumber = draft.round_number || 1;
@@ -759,7 +768,7 @@ async function submitResumeAnswers(forceFinish) {
       resumeState.history = outgoingHistory;  // committed only now that the AI has answered
       currentResumeQuestions = data.questions || [];
       resumeState.roundNumber += 1;
-      resumeHeldSnapshot = heldInterviewKey();  // the committed answers belong to exactly this state
+      resumeHeldSnapshot = heldSnapshotFor(heldInterviewKey(), resumeStateToken);  // the committed answers belong to exactly this state and token
       renderResumeQuestionsBatch(currentResumeQuestions);
       resumeQuestionsState.hidden = false;
     }
