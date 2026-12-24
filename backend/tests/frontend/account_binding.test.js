@@ -16,6 +16,7 @@ const B = "bbbbbbbb-0000-4000-8000-00000000000b"; // fictional member B
 const CLIENT_ID = "5rfhr0o7799aa41a5odrt9i9hd";
 const LAST_AUTH_USER_KEY = "CognitoIdentityServiceProvider." + CLIENT_ID + ".LastAuthUser";
 const NOTICE_KEY = "ct.auth-notice";
+const REAUTH_KEY = "ct.reauth-required"; // (#568) the tab's reauthentication requirement, as login.js names it
 const CHANGED = /closed because the sign-in changed/;
 
 // A fake access token for an account. sub omitted = a token whose identity cannot be read.
@@ -40,17 +41,27 @@ function stubElement(id) {
 
 // One dashboard tab. sdk.user is the single account the tab's SDK holds right now (null = signed out).
 // (#567) world(previous) builds a reloaded page on the SAME tab: the same storage and the same SDK. A reload runs login.js again, as a browser does.
-function world(previous) {
+// (#568) faults = { read: true } or { write: true }: the tab's storage refuses that operation on the reauthentication key only.
+function world(previous, faults) {
   const store = previous ? previous.store : {};
   const storage = {
     get length() { return Object.keys(store).length; },
     key: (i) => Object.keys(store)[i] || null,
-    getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
-    setItem: (k, v) => { store[k] = String(v); },
-    removeItem: (k) => { delete store[k]; },
+    getItem: (k) => {
+      if (k === REAUTH_KEY && w.faults.read) throw new Error("storage read refused");
+      return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null;
+    },
+    setItem: (k, v) => {
+      if (k === REAUTH_KEY && w.faults.write) throw new Error("storage write refused");
+      store[k] = String(v);
+    },
+    removeItem: (k) => {
+      if (k === REAUTH_KEY && w.faults.write) throw new Error("storage write refused");
+      delete store[k];
+    },
   };
   const w = {
-    store, reloads: 0, pageshow: null, fetches: [], timers: [],
+    store, faults: faults || {}, reloads: 0, pageshow: null, fetches: [], timers: [],
     sdk: previous ? previous.sdk : { user: null, getSessionError: null, onRefresh: (u) => ({ sub: u.sub, seq: u.seq + 1 }), holdSession: false, heldSessions: [], holdRefresh: false, heldRefreshes: [] },
     deleted: [],
     // Answers each scripted request. Default: 200 with an empty body.
@@ -577,17 +588,244 @@ test("#567 a deliberate sign-in on the awaiting page binds it to the account tha
   assert.strictEqual(page.api.currentPageOwnerSub(), A, "the page is bound to A after the sign-in");
 });
 
-test("#567 the awaiting state is set only by the account-changed notice, and cleared only by a sign-in on the page", () => {
+test("#567 the awaiting state is set only by the account-changed notice or the #568 requirement, and cleared only by a verified sign-in on the page", () => {
   const login = read("login.js");
   const restoreAt = login.indexOf("async function restoreSession()");
-  const noticeAt = login.indexOf("if (notice === ACCOUNT_CHANGED_MESSAGE) {", restoreAt);
+  const noticeAt = login.indexOf("if (notice === ACCOUNT_CHANGED_MESSAGE || reauthRequired()) {", restoreAt);
   const storedAt = login.indexOf("if (!hasStoredSessionKeys()) {", restoreAt);
-  assert.ok(restoreAt > 0 && noticeAt > restoreAt, "the notice check is in restoreSession");
-  assert.ok(noticeAt < storedAt, "the notice check runs before the stored sign-in is used");
-  assert.match(login, /awaitingSignIn = true;\n\s*showLoginForm\(notice\);\n\s*return;/, "the notice path shows the sign-in form and returns");
+  assert.ok(restoreAt > 0 && noticeAt > restoreAt, "the notice-or-requirement check is in restoreSession");
+  assert.ok(noticeAt < storedAt, "the notice-or-requirement check runs before the stored sign-in is used");
+  assert.match(login, /awaitingSignIn = true;\n\s*showLoginForm\(notice === ACCOUNT_CHANGED_MESSAGE \|\| hasStoredSessionKeys\(\) \? ACCOUNT_CHANGED_MESSAGE : notice\);\n\s*return;/,
+    "the awaiting path shows the sign-in form and returns");
   const fetchAt = login.indexOf("async function authedFetch(");
-  assert.match(login.slice(fetchAt, fetchAt + 400), /pageIsLocked\(\) \|\| awaitingSignIn/, "authedFetch refuses while awaiting");
+  assert.match(login.slice(fetchAt, fetchAt + 900), /const mayRequest = \(\) => !pageIsLocked\(\) && \(!awaitingSignIn \|\| !!options\.verifyingSignIn\);/,
+    "authedFetch refuses while awaiting, except the verification of a sign-in");
   const finishAt = login.indexOf("async function finishSignIn(");
-  assert.match(login.slice(finishAt, finishAt + 200), /awaitingSignIn = false;/, "finishSignIn clears it before its request");
+  const finishEnd = login.indexOf("\n}\n", finishAt);
+  const finish = login.slice(finishAt, finishEnd);
+  // (#568) The verification comes first; the awaiting state and the requirement are cleared only after it has answered for this sign-in.
+  assert.ok(finish.indexOf("verifyingSignIn: true") > 0, "finishSignIn verifies the sign-in with the backend");
+  assert.ok(finish.indexOf("verifyingSignIn: true") < finish.indexOf("awaitingSignIn = false;"), "the awaiting state is cleared only after the verification");
+  assert.ok(finish.indexOf("awaitingSignIn = false;") < finish.indexOf("clearReauthRequired();"), "the requirement is lifted only after the awaiting state is cleared");
+  assert.strictEqual((login.match(/clearReauthRequired\(\);/g) || []).length, 1, "the requirement is lifted at exactly one place");
+  assert.match(finish, /if \(!res\.ok\) throw/, "a refused verification throws before anything is cleared");
+  assert.match(finish, /tokenSubject\(accessToken\) !== pageOwnerSub/, "only a verification for the account that signed in clears the requirement");
   assert.match(login, /if \(awaitingSignIn\) return;/, "the back/forward handler does not bind an awaiting page");
+});
+
+test("#568 source: the requirement is stored before a fail-closed reload, and kept only when the store accepted it", () => {
+  const login = read("login.js");
+  const failAt = login.indexOf("function failClosedOnAccountChange()");
+  const failBody = login.slice(failAt, login.indexOf("\n}\n", failAt));
+  assert.match(failBody, /const stored = rememberReauthRequired\(\);\s*\n\s*endSessionAndShowLogin\(ACCOUNT_CHANGED_MESSAGE, \{ keepStoredSignIn: stored \}\);/,
+    "the requirement is stored first, and the stored sign-in is kept only when it was");
+  const rememberAt = login.indexOf("function rememberReauthRequired()");
+  assert.match(login.slice(rememberAt, rememberAt + 260), /getItem\(REAUTH_REQUIRED_KEY\) === "1"/, "the requirement is read back before it counts as stored");
+  const reauthAt = login.indexOf("function reauthRequired()");
+  assert.match(login.slice(reauthAt, reauthAt + 200), /catch \(e\) \{\s*\n\s*return true;/, "a requirement that cannot be read counts as set");
+  assert.strictEqual((login.match(/sessionStorage\.(setItem|removeItem)\(REAUTH_REQUIRED_KEY/g) || []).length, 2, "only the store and the clear write the key");
+  assert.match(login, /if \(reauthRequired\(\)\) \{\s*\n\s*window\.location\.reload\(\);/, "a back/forward copy from before the requirement reloads");
+});
+
+// ---- #568: the tab keeps the reauthentication requirement across repeated reloads, back/forward, refused and delayed checks --------------------
+
+// The awaiting page after a cross-account refresh (#567): the page was bound to A, the refresh answered for B, and the fail-closed reload ran.
+// Returns the reloaded page (the first load after the switch).
+async function awaitingAfterSwitch(faults) {
+  const w = world(undefined, faults);
+  w.sdk.user = { sub: A, seq: 1 };
+  let first = true;
+  w.respond = async () => { if (first) { first = false; return { status: 401, body: {} }; } return { status: 200, body: {} }; };
+  w.sdk.onRefresh = () => ({ sub: B, seq: 1 });
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED);
+  return world(w, faults);
+}
+
+const SIGN_IN_PREFIX = "CognitoIdentityServiceProvider." + CLIENT_ID + ".";
+
+test("#568 P1: the second and third reloads after a cross-account refresh still show the sign-in form, send nothing, and keep the tab's sign-ins", async () => {
+  const first = await awaitingAfterSwitch();
+  first.store[LAST_AUTH_USER_KEY] = B; // the tab still holds B's sign-in, as the SDK leaves it after the refresh
+  const keysAfterSwitch = Object.keys(first.store).filter((k) => k !== NOTICE_KEY).sort().join("|");
+  const second = world(first);
+  await settle();
+  assert.strictEqual(second.fetches.length, 0, "the second load sends nothing, as A or as B");
+  assert.strictEqual(second.el("step-login").hidden, false, "the sign-in form is shown");
+  const third = world(second);
+  await settle();
+  assert.strictEqual(third.fetches.length, 0, "the third load sends nothing, as A or as B");
+  assert.strictEqual(third.el("step-login").hidden, false, "the sign-in form is still shown");
+  assert.match(third.el("login-error").textContent, CHANGED, "the notice is shown again while the tab still holds a sign-in");
+  assert.strictEqual(third.reloads, 0, "the awaiting page does not reload into the other account");
+  assert.strictEqual(third.store[REAUTH_KEY], "1", "the requirement is still set");
+  assert.strictEqual(Object.keys(third.store).filter((k) => k !== NOTICE_KEY).sort().join("|"), keysAfterSwitch, "no stored key is removed or written");
+  await assert.rejects(third.api.authedFetch("/api/career/me"), CHANGED);
+  assert.strictEqual(third.fetches.length, 0, "a request from the awaiting page is still refused before anything is sent");
+});
+
+test("#568 back/forward after repeated reloads: the restored awaiting copy does not reload and does not bind to the tab's account", async () => {
+  const first = await awaitingAfterSwitch();
+  first.store[LAST_AUTH_USER_KEY] = B; // the tab's sign-in pointer names B, as the SDK leaves it
+  const second = world(first);
+  await settle();
+  const third = world(second);
+  await settle();
+  await third.pageshow({ persisted: true });
+  await settle();
+  assert.strictEqual(third.reloads, 0, "a restored copy of the awaiting page is not reloaded into B's account");
+  assert.strictEqual(third.fetches.length, 0, "nothing is sent");
+  assert.strictEqual(third.el("step-login").hidden, false, "the sign-in form stays on screen");
+});
+
+test("#568 back/forward: a copy from before the requirement was set reloads instead of being checked against the tab's account", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  await w.api.authedFetch("/api/career/me"); // bound to A, as before the switch
+  // Another page of this tab records the requirement, and the tab now holds B's sign-in.
+  w.store[REAUTH_KEY] = "1";
+  w.store[LAST_AUTH_USER_KEY] = B;
+  w.sdk.user = { sub: B, seq: 1 };
+  const sentBefore = w.fetches.length;
+  await w.pageshow({ persisted: true });
+  await settle();
+  assert.strictEqual(w.reloads, 1, "the old copy reloads to the sign-in form");
+  assert.strictEqual(w.fetches.length, sentBefore, "nothing is sent from the old copy");
+  assert.ok(!w.fetches.some((f) => f.auth && f.auth.includes(jwt(B, 1))), "nothing is sent as B");
+});
+
+test("#568: a sign-in whose verification is refused keeps the requirement, and the reloaded page still sends nothing", async () => {
+  const page = await awaitingAfterSwitch();
+  page.sdk.user = { sub: A, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = A;
+  page.respond = async () => ({ status: 500, body: {} });
+  await assert.rejects(page.api.finishSignIn(jwt(A, 2)), /sign you in/);
+  assert.strictEqual(page.store[REAUTH_KEY], "1", "the refused verification clears nothing");
+  const reloaded = world(page);
+  await settle();
+  assert.strictEqual(reloaded.fetches.length, 0, "the reloaded page sends nothing");
+  assert.match(reloaded.el("login-error").textContent, CHANGED, "with the notice");
+});
+
+test("#568 delayed verification: the requirement stays set until the check answers, then clears for the account that signed in", async () => {
+  const page = await awaitingAfterSwitch();
+  page.sdk.user = { sub: A, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = A;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  page.respond = async () => { await gate; return { status: 200, body: {} }; };
+  const pending = page.api.finishSignIn(jwt(A, 2));
+  await settle();
+  assert.strictEqual(page.fetches.length, 1, "the one verification request is in flight");
+  assert.strictEqual(page.store[REAUTH_KEY], "1", "still set while the check is pending");
+  release();
+  await pending;
+  assert.strictEqual(page.store[REAUTH_KEY], undefined, "cleared once the check answered for the signed-in account");
+  assert.strictEqual(page.reloads, 0);
+});
+
+test("#568: a sign-in result for an account other than the one the tab verified clears nothing", async () => {
+  const page = await awaitingAfterSwitch();
+  page.sdk.user = { sub: A, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = A;
+  await assert.rejects(page.api.finishSignIn(jwt(B, 1)), CHANGED);
+  assert.strictEqual(page.store[REAUTH_KEY], "1", "the requirement stays set");
+  const reloaded = world(page);
+  await settle();
+  assert.strictEqual(reloaded.fetches.length, 0, "the reloaded page sends nothing");
+});
+
+test("#568 storage refuses to read the requirement: the page shows the sign-in form and sends nothing", async () => {
+  const first = await awaitingAfterSwitch();
+  first.store[LAST_AUTH_USER_KEY] = B; // the tab holds B's sign-in, so a restore would send a request
+  const second = world(first);
+  await settle();
+  const third = world(second, { read: true });
+  await settle();
+  assert.strictEqual(third.fetches.length, 0, "nothing is sent while the requirement cannot be read");
+  assert.strictEqual(third.el("step-login").hidden, false, "the sign-in form is shown");
+  assert.strictEqual(third.reloads, 0);
+});
+
+test("#568 storage refuses to store the requirement: the stored sign-in is cleared, so the reloaded page cannot restore either account", async () => {
+  const w = world(undefined, { write: true });
+  w.sdk.user = { sub: A, seq: 1 };
+  let first = true;
+  w.respond = async () => { if (first) { first = false; return { status: 401, body: {} }; } return { status: 200, body: {} }; };
+  w.sdk.onRefresh = () => ({ sub: B, seq: 1 });
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED);
+  assert.strictEqual(w.reloads, 1, "the page reloads to the sign-in form");
+  const signInKeys = Object.keys(w.store).filter((k) => k.indexOf(SIGN_IN_PREFIX) === 0);
+  assert.deepStrictEqual(signInKeys, [], "the stored sign-in is cleared, because the requirement could not be kept");
+  const page = world(w, { write: true });
+  await settle();
+  assert.strictEqual(page.fetches.length, 0, "the reloaded page sends nothing, as A or as B");
+  assert.strictEqual(page.el("step-login").hidden, false, "the sign-in form is shown");
+});
+
+for (const account of [A, B]) {
+  const other = account === A ? B : A;
+  const name = account === A ? "A" : "B";
+  test(`#568 control: a verified deliberate sign-in as ${name} lifts the requirement, a later reload restores ${name}, and the other account's stored sign-in is kept`, async () => {
+    const page = await awaitingAfterSwitch();
+    const otherKey = SIGN_IN_PREFIX + other + ".accessToken";
+    page.store[otherKey] = "stored-for-the-other-account";
+    page.sdk.user = { sub: account, seq: 2 };
+    page.store[LAST_AUTH_USER_KEY] = account;
+    await page.api.finishSignIn(jwt(account, 2));
+    assert.strictEqual(page.store[REAUTH_KEY], undefined, "the verified sign-in lifts the requirement");
+    const later = world(page);
+    await settle();
+    assert.ok(later.fetches.length >= 1, "the reloaded page restores the signed-in account");
+    assert.ok(later.fetches.every((f) => f.auth && f.auth.includes(jwt(account, 2))), "every request carries that account's token");
+    assert.ok(later.fetches.every((f) => !f.auth || !f.auth.includes(jwt(other, 1))), "no request carries the other account's token");
+    assert.strictEqual(later.store[otherKey], "stored-for-the-other-account", "the other account's stored sign-in is kept");
+    assert.strictEqual(later.reloads, 0);
+  });
+}
+
+test("#568: after a sign-out the requirement is kept, and the reloaded page shows the plain sign-in form and sends nothing", async () => {
+  const page = await awaitingAfterSwitch();
+  for (const k of Object.keys(page.store)) if (k.indexOf(SIGN_IN_PREFIX) === 0) delete page.store[k];
+  const reloaded = world(page);
+  await settle();
+  assert.strictEqual(reloaded.fetches.length, 0, "nothing is sent");
+  assert.strictEqual(reloaded.el("step-login").hidden, false, "the sign-in form is shown");
+  assert.strictEqual(reloaded.el("login-error").textContent, "", "no account-changed notice once nothing is stored");
+  assert.strictEqual(reloaded.store[REAUTH_KEY], "1", "the requirement is kept until a verified sign-in");
+});
+
+test("#568: a sign-in the backend refuses with 401 keeps the requirement and the other account's stored sign-in, and nothing is restored", async () => {
+  const page = await awaitingAfterSwitch();
+  page.sdk.user = { sub: A, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = A;
+  const otherKey = SIGN_IN_PREFIX + B + ".accessToken";
+  page.store[otherKey] = "stored-for-b";
+  // The refresh answers for the same account (the SDK's shared fake still names B from the switch above, so it is set here).
+  page.sdk.onRefresh = (u) => ({ sub: u.sub, seq: u.seq + 1 });
+  page.respond = async () => ({ status: 401, body: {} }); // refused, and still refused after one refresh for the same account
+  await assert.rejects(page.api.finishSignIn(jwt(A, 2)), /sign you in/);
+  assert.strictEqual(page.store[REAUTH_KEY], "1", "the requirement stays set");
+  assert.strictEqual(page.store[otherKey], "stored-for-b", "the other account's stored sign-in is not removed by the refusal");
+  assert.strictEqual(page.reloads, 0, "the refusal does not reload the page into an ended session");
+  const reloaded = world(page);
+  await settle();
+  assert.strictEqual(reloaded.fetches.length, 0, "the reloaded page sends nothing");
+  assert.match(reloaded.el("login-error").textContent, CHANGED, "with the notice");
+});
+
+test("#568: a verification whose 401 refresh answers for ANOTHER account fails closed, keeps the requirement and both stored sign-ins", async () => {
+  const page = await awaitingAfterSwitch(); // the shared fake's refresh still answers for B
+  page.sdk.user = { sub: A, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = A;
+  const otherKey = SIGN_IN_PREFIX + B + ".accessToken";
+  page.store[otherKey] = "stored-for-b";
+  page.respond = async () => ({ status: 401, body: {} });
+  await assert.rejects(page.api.finishSignIn(jwt(A, 2)), CHANGED);
+  assert.strictEqual(page.reloads, 1, "the page reloads to the sign-in form, as for any account change");
+  assert.strictEqual(page.store[REAUTH_KEY], "1", "the requirement stays set");
+  assert.strictEqual(page.store[otherKey], "stored-for-b", "the other account's stored sign-in is kept");
+  const reloaded = world(page);
+  await settle();
+  assert.strictEqual(reloaded.fetches.length, 0, "the reloaded page sends nothing, as A or as B");
+  assert.strictEqual(reloaded.reloads, 0);
 });

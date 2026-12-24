@@ -58,6 +58,40 @@ let sessionEnding = false;
 const AUTH_NOTICE_KEY = "ct.auth-notice";
 
 const SESSION_ENDED_MESSAGE = "Your session has ended. Please sign in again.";
+const SIGN_IN_REFUSED_MESSAGE = "We couldn’t sign you in. Please try again.";
+
+// (#568) Tab-scoped reauthentication requirement. It is set before a page closes because the sign-in changed, and it stays in this tab's
+// sessionStorage until a deliberate sign-in is verified (finishSignIn). A reload, a repeated refresh or a back/forward restore does not clear it,
+// so no later load of this page restores whichever account the tab holds. A requirement that cannot be read counts as set (fail closed).
+const REAUTH_REQUIRED_KEY = "ct.reauth-required";
+
+// Records the requirement. Returns false if the browser refuses to store it (or will not return it).
+function rememberReauthRequired() {
+  try {
+    window.sessionStorage.setItem(REAUTH_REQUIRED_KEY, "1");
+    return window.sessionStorage.getItem(REAUTH_REQUIRED_KEY) === "1";
+  } catch (e) {
+    return false;
+  }
+}
+
+// True while the requirement is set. If the browser cannot answer, the requirement is treated as set.
+function reauthRequired() {
+  try {
+    return window.sessionStorage.getItem(REAUTH_REQUIRED_KEY) !== null;
+  } catch (e) {
+    return true;
+  }
+}
+
+// Lifts the requirement. Called only after a deliberate sign-in has been verified. If the browser refuses, the requirement stays in force.
+function clearReauthRequired() {
+  try {
+    window.sessionStorage.removeItem(REAUTH_REQUIRED_KEY);
+  } catch (e) {
+    /* the requirement stays in force */
+  }
+}
 
 // A failure that says nothing about the session itself (offline, throttled, Cognito
 // hiccup): keep whatever is stored and let the person try again.
@@ -126,7 +160,10 @@ function currentPageOwner() {
 function failClosedOnAccountChange() {
   accountLocked = true;
   currentAccessToken = null;
-  endSessionAndShowLogin(ACCOUNT_CHANGED_MESSAGE, { keepStoredSignIn: true });
+  // (#568) The requirement is stored before the reload, and the stored sign-in is kept only if it was. If the browser refuses to store it, the tab's
+  // stored sign-in is cleared instead, so the reloaded page cannot restore the other account. The person then signs in again.
+  const stored = rememberReauthRequired();
+  endSessionAndShowLogin(ACCOUNT_CHANGED_MESSAGE, { keepStoredSignIn: stored });
 }
 
 // (#517) A token whose account cannot be read at all cannot be attributed to either account, so this tab's sign-in is cleared as before. Clearing
@@ -193,13 +230,16 @@ function notSentError(message) {
 
 async function authedFetch(path, options = {}) {
   // (#567) A page waiting for a new sign-in sends nothing: the tab's stored sign-in is not bound to this page by any caller.
-  if (pageIsLocked() || awaitingSignIn) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
+  // (#567, #568) A page awaiting a deliberate sign-in sends nothing, except the one verification that finishSignIn makes for that sign-in.
+  const mayRequest = () => !pageIsLocked() && (!awaitingSignIn || !!options.verifyingSignIn);
+  if (!mayRequest()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
   const send = (token) => {
     // Checked again just before anything leaves the page: a lock during a token wait means nothing is sent.
-    if (pageIsLocked() || awaitingSignIn) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
+    if (!mayRequest()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
     const headers = Object.assign({}, options.headers, { Authorization: "Bearer " + token });
     const init = Object.assign({}, options, { headers });
     delete init.lockPageOnSuccess; // a page option (#514), not a fetch option
+    delete init.verifyingSignIn; // a page option (#568), not a fetch option
     return fetch(path, init);
   };
 
@@ -210,6 +250,8 @@ async function authedFetch(path, options = {}) {
     if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
     // (#516) A session call that went stale (the sign-in changed or ended while it ran) closes the page; nothing from it is sent.
     if (err && err.code === "ACCOUNT_CHANGED") { failClosedOnAccountChange(); throw notSentError(ACCOUNT_CHANGED_MESSAGE); }
+    // (#568) A sign-in being verified that the SDK cannot supply a session for is refused: the stored sign-ins are left as they are.
+    if (options.verifyingSignIn && !isTransientAuthError(err)) throw notSentError(SIGN_IN_REFUSED_MESSAGE);
     if (!isTransientAuthError(err)) endSessionAndShowLogin();
     throw notSentError(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
   }
@@ -247,6 +289,8 @@ async function authedFetch(path, options = {}) {
     }
     if (pageIsLocked()) throw new Error(ACCOUNT_CHANGED_MESSAGE);
     if (!retryToken) {
+      // (#568) A sign-in the backend refused is reported as such: the tab's stored sign-ins are left as they are, and the requirement stays.
+      if (options.verifyingSignIn) throw new Error(SIGN_IN_REFUSED_MESSAGE);
       endSessionAndShowLogin();
       throw new Error(SESSION_ENDED_MESSAGE);
     }
@@ -262,6 +306,7 @@ async function authedFetch(path, options = {}) {
     }
     res = await send(retryToken);
     if (res.status === 401) {
+      if (options.verifyingSignIn) throw new Error(SIGN_IN_REFUSED_MESSAGE); // (#568) see above: the stored sign-ins are kept
       endSessionAndShowLogin();
       throw new Error(SESSION_ENDED_MESSAGE);
     }
@@ -1049,11 +1094,12 @@ async function restoreSession() {
     window.sessionStorage.removeItem(AUTH_NOTICE_KEY);
   } catch (e) { /* no notice */ }
 
-  if (notice === ACCOUNT_CHANGED_MESSAGE) {
-    // (#567) The sign-in changed on the previous page. Show the sign-in form with the notice and do not restore the tab's stored sign-in here:
-    // restoring it would bind this page to the other account without the notice. The stored keys are left exactly as they are.
+  // (#567, #568) The sign-in changed on an earlier page, and this tab has not yet had a deliberate, verified sign-in since. Show the sign-in form and do
+  // not restore the tab's stored sign-in here: restoring it would bind this page to the other account. The stored keys are left exactly as they are.
+  // The requirement outlives the notice, so a later reload shows the same form (with the notice while a sign-in is still held in the tab).
+  if (notice === ACCOUNT_CHANGED_MESSAGE || reauthRequired()) {
     awaitingSignIn = true;
-    showLoginForm(notice);
+    showLoginForm(notice === ACCOUNT_CHANGED_MESSAGE || hasStoredSessionKeys() ? ACCOUNT_CHANGED_MESSAGE : notice);
     return;
   }
 
@@ -1100,6 +1146,11 @@ window.addEventListener("pageshow", (e) => {
     return;
   }
   if (awaitingSignIn) return; // (#567) the sign-in form is what this copy shows; nothing is bound until a new sign-in
+  // (#568) A copy from before the requirement was set still shows the other account's page. It reloads to the sign-in form instead of being checked.
+  if (reauthRequired()) {
+    window.location.reload();
+    return;
+  }
   setRestoredCopyHidden(true);
   confirmPageOwner().then(
     () => setRestoredCopyHidden(false),
@@ -1114,12 +1165,18 @@ function setRestoredCopyHidden(hidden) {
 
 // Everything that happens once there is a valid access token (a normal sign-in, or the first sign-in of an invited person).
 async function finishSignIn(accessToken) {
-  awaitingSignIn = false; // (#567) a deliberate sign-in on this page: it may now bind to the account that just signed in
   currentAccessToken = accessToken;
   document.getElementById("step-newpassword").hidden = true;
 
-  const res = await authedFetch("/api/career/me");
+  // (#568) The backend verifies the sign-in before anything is cleared. This one check is the only request an awaiting page sends. A refused, failed or
+  // stale check keeps the requirement and the sign-in form in place: the page is not bound and nothing is restored.
+  const res = await authedFetch("/api/career/me", { verifyingSignIn: true });
+  if (!res.ok) throw new Error(SIGN_IN_REFUSED_MESSAGE);
   const me = await res.json();
+  // Only a check that is still current clears the requirement: a lock, or a verified account other than the one that just signed in, verifies nothing.
+  if (pageIsLocked() || !pageOwnerSub || tokenSubject(accessToken) !== pageOwnerSub) throw new Error(ACCOUNT_CHANGED_MESSAGE);
+  awaitingSignIn = false; // (#567) a deliberate, verified sign-in on this page: it may now bind to the account that just signed in
+  clearReauthRequired(); // (#568) the only thing that lifts the tab's reauthentication requirement
 
   if (me.consent_given) {
     await showProfileStep();

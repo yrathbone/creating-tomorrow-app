@@ -27,9 +27,19 @@ const FAKE_SDK = `
     var token = b64u({ alg: "RS256" }) + "." + b64u({ sub: sub, token_use: "access", seq: seq }) + ".sig";
     return { isValid: function () { return true; },
       getAccessToken: function () { return { getJwtToken: function () { return token; } }; },
+      getIdToken: function () { return { getJwtToken: function () { return token; } }; },
       getRefreshToken: function () { return { getToken: function () { return "refresh-" + username; } }; } };
   }
   function CognitoUser(o) { this.u = o.Username; }
+  function AuthenticationDetails(o) { this.o = o; }
+  // (#568) A synthetic sign-in: the one synthetic password signs the named member in, and anything else is refused. No network.
+  CognitoUser.prototype.authenticateUser = function (details, cb) {
+    // The sign-in field is type=email, so the username is an address; the member name is its local part.
+    var u = details.o.Username.replace(/@example\.invalid$/, "");
+    if (details.o.Password !== "correct-password") return cb.onFailure(Object.assign(new Error("Incorrect username or password."), { code: "NotAuthorizedException" }));
+    store.setItem(PREFIX + "LastAuthUser", u);
+    cb.onSuccess(sessionFor(u));
+  };
   CognitoUser.prototype.getSession = function (cb) {
     if (!store.getItem(PREFIX + this.u + ".sub")) return cb(new Error("No current user"), null);
     cb(null, sessionFor(this.u));
@@ -51,7 +61,7 @@ const FAKE_SDK = `
     return u ? new CognitoUser({ Username: u }) : null;
   };
   function CognitoUserAttribute(o) { this.o = o; }
-  window.AmazonCognitoIdentity = { CognitoUserPool: CognitoUserPool, CognitoUser: CognitoUser, CognitoUserAttribute: CognitoUserAttribute };
+  window.AmazonCognitoIdentity = { CognitoUserPool: CognitoUserPool, CognitoUser: CognitoUser, CognitoUserAttribute: CognitoUserAttribute, AuthenticationDetails: AuthenticationDetails };
 })();
 `;
 
@@ -158,6 +168,39 @@ async function runScenario(browser, name, width, scenario) {
     // Whatever the outcome, the page is not left hidden: a restored copy is shown again once its account is verified, or the page reloads.
     result.checks.mainShownAfterRestore = await until(async () => !(await page.evaluate(() => document.getElementById("main-content").hidden)));
     result.checks.loads = await loads();
+  } else if (scenario.kind === "repeated-reload") {
+    // (#568) A cross-account refresh has shown the notice. The page is then reloaded twice, and taken back and forward: each load shows the sign-in
+    // form with the notice, sends no request, and never reaches B. A wrong password keeps the requirement. Only a deliberate sign-in as A is verified,
+    // and only after it does a reload restore A.
+    result.checks.noticeShown = await until(async () => NOTICE.test(await text("#login-error")) && (await shown("#step-login")));
+    // A sign-in form that is not on screen (the page restored another state) is recorded as a failed check, not thrown.
+    const signInTolerant = async (pw) => { try { await page.fill("#login-email", "member-a@example.invalid", { timeout: 5000 }); await page.fill("#login-password", pw, { timeout: 5000 }); await page.click("#login-btn", { timeout: 5000 }); } catch (e) { /* checked below */ } };
+    const apiBefore = log.api.length;
+    for (let i = 1; i <= 2; i += 1) {
+      const before = await loads();
+      await page.reload();
+      result.checks[`reload${i}ShowsSignIn`] = await until(async () => (await loads()) > before && (await shown("#step-login")) && NOTICE.test(await text("#login-error")));
+      await new Promise((r) => setTimeout(r, 400));
+      result.checks[`reload${i}SentNothing`] = log.api.length === apiBefore;
+    }
+    const loadsBeforeBack = await loads();
+    await page.evaluate(() => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
+    await new Promise((r) => setTimeout(r, 400));
+    result.checks.backForwardStaysSignedOut = (await loads()) === loadsBeforeBack && (await shown("#step-login")) && log.api.length === apiBefore;
+    await signInTolerant("wrong-password");
+    result.checks.wrongPasswordRefused = await until(async () => (await text("#login-error")).indexOf("Incorrect") >= 0);
+    await page.reload();
+    result.checks.reloadAfterFailedSignInShowsSignIn = await until(async () => (await shown("#step-login")) && NOTICE.test(await text("#login-error")));
+    await new Promise((r) => setTimeout(r, 400));
+    result.checks.failedSignInSentNothing = log.api.length === apiBefore;
+    await signInTolerant("correct-password");
+    result.checks.signInAsAShowsConsent = await until(() => shown("#step-consent"));
+    result.checks.signInSentOnlyAsA = log.api.length > apiBefore && log.api.slice(apiBefore).every((c) => c.sub === A);
+    await page.reload();
+    result.checks.reloadAfterSignInRestoresA = await until(() => shown("#step-consent"));
+    await new Promise((r) => setTimeout(r, 400));
+    result.checks.noNoticeAfterSignIn = !NOTICE.test(await text("#login-error"));
+    result.checks.neverSentToB = !log.api.some((c) => c.sub === B);
   } else {
     // Restored session: the first call to /api/career/me decides the outcome.
     if (scenario.expectNotice) {
@@ -187,6 +230,7 @@ async function runScenario(browser, name, width, scenario) {
     { name: "back/forward after a switch of account reloads", kind: "switch-or-stay", seedUser: "member-a", switchTo: "member-b" },
     { name: "back/forward with the same account stays (control)", kind: "switch-or-stay", seedUser: "member-a", switchTo: null },
     { name: "signed-out: sign-in form shown and reachable by keyboard", kind: "signed-out-keyboard", signedOut: true },
+    { name: "#568 repeated reloads after a switch stay signed out; a wrong password keeps it; a deliberate sign-in as A restores A", kind: "repeated-reload", seedUser: "member-a", refreshTo: "member-b", me401: 1 },
   ];
   for (const width of [320, 390, 768, 1280]) {
     for (const s of scenarios) {
