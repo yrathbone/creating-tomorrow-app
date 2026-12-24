@@ -655,6 +655,20 @@ test("normal control: a save with a layout change and nothing typed says Saved a
   assert.deepStrictEqual(w.layoutSaves, ["list"]);
 });
 
+test("a layout chosen during the header save is not made the default by that save: the save sends the layout as it began (#552)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "list";
+  const save = w.submit();
+  w.el("profile-resume-layout").value = "other"; // a newer menu choice, not yet saved
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.layoutReplies[0].resolve({ ok: true, layout: "list" });
+  await save;
+  assert.deepStrictEqual(w.layoutSaves, ["list"], "the save sent the layout chosen as it began");
+  assert.strictEqual(w.el("profile-resume-layout").value, "other", "the newer choice stays on the menu");
+});
+
 test("a header save that fails in transit shows its error, keeps the typed text, saves no layout, and is not sent again", async () => {
   const w = world();
   await loadNow(w, replyOk(SAVED_ADA));

@@ -380,6 +380,9 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
     const linksField = document.getElementById("profile-links-field");
     // What the form holds as the save begins. Text typed after this point is newer than the reply and is kept when the reply lands.
     const sent = { name: nameInput.value, city: cityInput.value, phone: phoneInput.value, email: emailInput.value };
+    // The layout as the save begins. A layout chosen during the save is newer than this save and is not made the default by it (#552).
+    const layoutSelect = document.getElementById("profile-resume-layout");
+    const layoutSent = layoutSelect ? layoutSelect.value : null;
     const sendsLinks = !!linksField && !linksField.hidden;
     const linksSent = sendsLinks ? linkRowsSnapshot() : null;
     headerActionsInFlight += 1;
@@ -400,12 +403,11 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
       fillProfileBasicsForm(sent);
     }
     // the preferred resume layout rides along with the header form
-    const layoutSelect = document.getElementById("profile-resume-layout");
     let layoutNote = "";
-    if (result.ok && layoutSelect && typeof savePreferredLayout === "function" && layoutSelect.value !== preferredResumeLayout) {
-      const layoutResult = await savePreferredLayout(layoutSelect.value);
-      // The page may have been locked during the layout save: its reply is not shown, kept or reported (#550).
-      if (profilePageLocked()) return;
+    if (result.ok && layoutSelect && typeof savePreferredLayout === "function" && layoutSent !== preferredResumeLayout) {
+      const layoutResult = await savePreferredLayout(layoutSent, layoutSelect);
+      // The page may have been locked during the layout save: its reply is not shown, kept or reported (#550, #552).
+      if (profilePageLocked() || layoutResult.stale) return;
       if (!layoutResult.ok) layoutNote = " Layout: " + layoutResult.message;
     }
     // Read after every await, so text typed or links changed during the layout save are still reported as unsaved (#550).

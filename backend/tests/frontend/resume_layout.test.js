@@ -84,7 +84,8 @@ test("every dashboard layout menu starts on the saved choice and has a way to ch
   const login = read("login.js");
   assert.ok(login.indexOf("loadResumeLayoutPreference()") > -1 && login.indexOf("loadResumeLayoutPreference()") < login.indexOf("await loadResumeVersions()"));
   assert.match(read("js", "history.js"), /layout\.value = preferredResumeLayout/);
-  assert.match(read("js", "profileBasics.js"), /savePreferredLayout\(layoutSelect\.value\)/);
+  // the header save sends the layout chosen as it began, and names its menu so a menu changed during the save keeps its choice (#552)
+  assert.match(read("js", "profileBasics.js"), /savePreferredLayout\(layoutSent, layoutSelect\)/);
 });
 
 // ---- the choice is offered where people actually are (build screens and Resumes Built cards) ----
