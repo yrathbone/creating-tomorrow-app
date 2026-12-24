@@ -94,6 +94,8 @@
     var lang = (deps && deps.lang) || DEFAULT_LANG;
     var onState = (deps && deps.onState) || function () {};
     var onFinal = (deps && deps.onFinal) || function () {};
+    // deps.isPageCurrent() is false once the page is locked (account change, sign-out or deletion). Default: always current.
+    var isPageCurrent = (deps && deps.isPageCurrent) || function () { return true; };
     var session = null; // the live session, or null when not listening
     var ticket = 0;     // bumped by cancel() and dispose(); a pending start may run only while its ticket is current
     var disposed = false;
@@ -101,6 +103,17 @@
     function endSession(s) {
       s.live = false;
       if (session === s) session = null;
+    }
+
+    // (#571) A locked page starts nothing and shows nothing. A session still open when the page locks ends here, quietly: its
+    // transcript is dropped and the browser's session is aborted, with no status change.
+    function pageOpen() { return isPageCurrent() === true; }
+    function liveOnPage(s) {
+      if (!s.live) return false;
+      if (pageOpen()) return true;
+      endSession(s);
+      try { s.rec.abort(); } catch (e) { /* already ended */ }
+      return false;
     }
 
     function fail(s, message) {
@@ -111,7 +124,7 @@
 
     // start() returns true only if recognition actually started with processLocally === true.
     function start() {
-      if (disposed || session) return false;
+      if (disposed || session || !pageOpen()) return false;
       if (!SR) { onState("idle", "Speech input is not available in this browser. You can type your answer instead."); return false; }
       var candidate;
       try {
@@ -132,7 +145,7 @@
       var s = { live: true, rec: candidate };
       session = s;
       candidate.onresult = function (event) {
-        if (!s.live) return;
+        if (!liveOnPage(s)) return;
         var interim = "";
         for (var i = event.resultIndex; i < event.results.length; i++) {
           var result = event.results[i];
@@ -145,10 +158,11 @@
         if (interim) onState("listening", "Hearing: " + interim);
       };
       candidate.onerror = function (event) {
+        if (!liveOnPage(s)) return;
         fail(s, errorMessage(event && event.error));
       };
       candidate.onend = function () {
-        if (!s.live) return;
+        if (!liveOnPage(s)) return;
         endSession(s);
         onState("idle", "");
       };
@@ -170,13 +184,14 @@
 
     // cancel(): ends the current session at once and discards anything not yet appended. A pending start that was
     // taken before this call can no longer begin listening. The controller stays usable for a new click.
-    function cancel() {
+    // cancel({ quiet: true }) is used when the page locks: the same stop, with no status change on a locked page (#571).
+    function cancel(opts) {
       ticket += 1;
       var s = session;
       if (!s) return;
       endSession(s);
       try { s.rec.abort(); } catch (e) { /* already ended */ }
-      onState("idle", "Listening was cancelled.");
+      if (!(opts && opts.quiet)) onState("idle", "Listening was cancelled.");
     }
 
     // dispose(): cancel for good, for a card that has been removed from the page. start() refuses from then on.
@@ -192,7 +207,12 @@
     }
 
     function isCurrentStart(t) {
-      return !disposed && t === ticket;
+      return !disposed && t === ticket && pageOpen();
+    }
+
+    // Whether a click may begin at all: not for a removed card, and not on a locked page (no check, pack install or start).
+    function canBegin() {
+      return !disposed && pageOpen();
     }
 
     return {
@@ -202,6 +222,7 @@
       dispose: dispose,
       beginStart: beginStart,
       isCurrentStart: isCurrentStart,
+      canBegin: canBegin,
       isListening: function () { return session !== null; },
     };
   }
@@ -212,7 +233,7 @@
     var controllers = [];
     return {
       add: function (controller) { controllers.push(controller); return controller; },
-      cancelAll: function () { controllers.slice().forEach(function (c) { c.cancel(); }); },
+      cancelAll: function (opts) { controllers.slice().forEach(function (c) { c.cancel(opts); }); },
       disposeAll: function () { controllers.splice(0).forEach(function (c) { c.dispose(); }); },
     };
   }

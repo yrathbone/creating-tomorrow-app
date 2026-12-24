@@ -582,6 +582,11 @@ const resumeVoiceCards = window.VoiceAnswer
 function cancelResumeVoiceInput() { resumeVoiceCards.cancelAll(); }
 function disposeResumeVoiceInput() { resumeVoiceCards.disposeAll(); }
 
+// (#571) The page is locked: an account change, a sign-out or a deleted account. login.js sends this event at each lock. Listening stops at
+// once and quietly: no transcript is appended and no status is shown. The page check in each speech controller still holds if the event is missed.
+function resumeVoicePageOpen() { return typeof pageIsLocked !== "function" || !pageIsLocked(); }
+window.addEventListener("ct:page-locked", () => resumeVoiceCards.cancelAll({ quiet: true }));
+
 // Leaving the question step stops listening: manual entry hides the resume section, or the profile step is hidden.
 (function stopSpeechWhenLeavingStep() {
   const watched = ["resume-entry-section", "step-profile"]
@@ -640,6 +645,7 @@ function attachVoiceAnswer(card, textarea) {
     onFinal: (heard) => {
       textarea.value = VA.appendTranscript(textarea.value, heard);
     },
+    isPageCurrent: resumeVoicePageOpen,
   }));
 
   cancelBtn.addEventListener("click", () => controller.cancel());
@@ -647,6 +653,8 @@ function attachVoiceAnswer(card, textarea) {
   let awaitingPackApproval = false;
   micBtn.addEventListener("click", async () => {
     if (controller.isListening()) { controller.stop(); return; }
+    // (#571) A locked page takes no click: nothing is checked, installed or started.
+    if (!controller.canBegin()) return;
     // Each click takes a start ticket. Cancel, submit, replacement or leaving the step makes it stale, so an availability
     // answer that arrives late cannot start listening on a card the member has already left.
     const ticket = controller.beginStart();
@@ -655,6 +663,8 @@ function attachVoiceAnswer(card, textarea) {
       awaitingPackApproval = false;
       micBtn.disabled = true;
       const ok = await VA.installPack(SR, lang);
+      // (#571) A page locked while the pack installed gets no update at all. Otherwise the button is enabled again, as before.
+      if (!resumeVoicePageOpen()) return;
       micBtn.disabled = false;
       if (!controller.isCurrentStart(ticket)) return;
       micBtn.textContent = "Speak my answer";

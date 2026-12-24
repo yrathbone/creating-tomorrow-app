@@ -108,6 +108,7 @@ function isTransientAuthError(err) {
 function endSessionAndShowLogin(message, { keepStoredSignIn = false } = {}) {
   if (sessionEnding) return;
   sessionEnding = true;
+  announcePageLocked();
   if (!keepStoredSignIn) clearCognitoSessionKeys();
   currentAccessToken = null;
   try { window.sessionStorage.setItem(AUTH_NOTICE_KEY, message || SESSION_ENDED_MESSAGE); } catch (e) { /* no notice */ }
@@ -140,6 +141,10 @@ function isReplayableRead(options) {
 function pageIsLocked() {
   return accountLocked || sessionEnding;
 }
+// (#571) Tells the voice controls on this page (resumeReview.js) that the page is locked, so listening stops at once. The event carries no data.
+function announcePageLocked() {
+  try { window.dispatchEvent(new Event("ct:page-locked")); } catch (e) { /* no listener on this page */ }
+}
 // (#516) The session layer in auth.js refuses to start or land an SDK session call once the page is locked.
 setSessionCurrencyCheck(() => !pageIsLocked());
 
@@ -159,6 +164,7 @@ function currentPageOwner() {
 // newer sign-in. Nothing here is sent or shown from the old account.
 function failClosedOnAccountChange() {
   accountLocked = true;
+  announcePageLocked();
   currentAccessToken = null;
   // (#568) The requirement is stored before the reload, and the stored sign-in is kept only if it was. If the browser refuses to store it, the tab's
   // stored sign-in is cleared instead, so the reloaded page cannot restore the other account. The person then signs in again.
@@ -170,6 +176,7 @@ function failClosedOnAccountChange() {
 // also prevents a reload loop: a restored sign-in that cannot be read would otherwise fail closed again on every load.
 function failClosedUnreadableAccount() {
   accountLocked = true;
+  announcePageLocked();
   currentAccessToken = null;
   endSessionAndShowLogin(ACCOUNT_CHANGED_MESSAGE);
 }
@@ -178,6 +185,7 @@ function failClosedUnreadableAccount() {
 // from this page. No reload, so the confirmation stays on screen.
 function lockPageWithoutReload() {
   accountLocked = true;
+  announcePageLocked();
   currentAccessToken = null;
 }
 
@@ -1071,6 +1079,7 @@ document.getElementById("nav-signout").addEventListener("click", async (e) => {
   e.preventDefault();
   if (sessionEnding) return;
   sessionEnding = true;
+  announcePageLocked();
   e.currentTarget.setAttribute("aria-disabled", "true");
   try {
     await signOutCurrentUser();
