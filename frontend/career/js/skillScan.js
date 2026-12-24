@@ -282,43 +282,98 @@ function renderSkillScanReview() {
   });
 }
 
+// (#542) A save ends in one of three ways: confirmed; refused with nothing written; or unclear (no reply, a server error, or a reply
+// that says an earlier save with this id is already on record). One operation id belongs to one review. Saving the same review again
+// after an unclear outcome sends the same id, and the server returns the first result instead of saving again. A new review gets a new id.
+let pendingSkillScanSave = null;
+const SKILL_SCAN_REFUSED_STATUSES = [400, 401, 403, 404, 413, 422, 429];
+const SKILL_SCAN_UNCLEAR_MESSAGE = "We couldn’t confirm whether these skills were saved. Select Save again to check: it won’t add the same skills twice. If this keeps happening, reload this page and check your Skills list.";
+const SKILL_SCAN_CHANGED_MESSAGE = "Those skills may already have been saved. Reload this page and check your Skills list before saving again.";
+
+function newSkillScanOperationId() {
+  const uuid = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : null;
+  return "skill-scan-" + (uuid || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 14));
+}
+
+function forgetSkillScanSave(save) {
+  if (pendingSkillScanSave === save) pendingSkillScanSave = null;
+}
+
 document.getElementById("skill-scan-save-btn").addEventListener("click", async () => {
   const errorEl = document.getElementById("skill-scan-save-error");
   errorEl.hidden = true;
   const saveBtn = document.getElementById("skill-scan-save-btn");
+  const cancelBtn = document.getElementById("skill-scan-cancel-btn");
   saveBtn.disabled = true;
 
   // Every fact still in the list gets saved - "Remove" (above) is how a
   // candidate excludes one, not leaving a dropdown unset. Not being tied
   // to a specific role is a valid, intentional choice, not "skip this."
-  const toSave = skillScanState.discoveredFacts.filter((f) => (f.name || "").trim());
+  const review = skillScanState.discoveredFacts;
+  const toSave = review.filter((f) => (f.name || "").trim());
+  const stillOnScreen = () => skillScanState.discoveredFacts === review;
 
   try {
     if (toSave.length > 0) {
-      const res = await authedFetch("/api/career/skill-scan-save", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          confirmed_facts: toSave.map((f) => ({
-            name: f.name.trim(),
-            source_text: (f.bullet_text || "").trim(),
-            experience_id: f.experienceId || null,
-          })),
-          analysis_summary: skillScanState.analysisSummary,
-          categories: skillScanState.categories,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(formatErrorDetail(err.detail, "Couldn’t save those changes."));
+      if (!pendingSkillScanSave || pendingSkillScanSave.review !== review) {
+        pendingSkillScanSave = { review, operationId: newSkillScanOperationId() };
       }
+      const save = pendingSkillScanSave;
+      // Until the outcome is known the review stays as it is: leaving it could start a second save of the same skills.
+      cancelBtn.disabled = true;
+      let res;
+      try {
+        res = await authedFetch("/api/career/skill-scan-save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            confirmed_facts: toSave.map((f) => ({
+              name: f.name.trim(),
+              source_text: (f.bullet_text || "").trim(),
+              experience_id: f.experienceId || null,
+            })),
+            analysis_summary: skillScanState.analysisSummary,
+            categories: skillScanState.categories,
+            operation_id: save.operationId,
+          }),
+        });
+      } catch (err) {
+        // A request that never left the page changed nothing. Any other failure may still have reached the server.
+        if (err && err.notSent) {
+          forgetSkillScanSave(save);
+          cancelBtn.disabled = false;
+          throw new Error(`${err.message} Nothing was saved.`);
+        }
+        throw new Error(SKILL_SCAN_UNCLEAR_MESSAGE);
+      }
+      if (!res.ok) {
+        if (res.status === 409) throw new Error(SKILL_SCAN_CHANGED_MESSAGE);
+        if (SKILL_SCAN_REFUSED_STATUSES.includes(res.status)) {
+          // The server refused before writing anything, so the next Save is a new intent.
+          const err = await res.json().catch(() => ({}));
+          forgetSkillScanSave(save);
+          cancelBtn.disabled = false;
+          throw new Error(`${formatErrorDetail(err.detail, "Couldn’t save those changes.")} Nothing was saved.`);
+        }
+        throw new Error(SKILL_SCAN_UNCLEAR_MESSAGE);
+      }
+      forgetSkillScanSave(save);
+      cancelBtn.disabled = false;
     }
 
+    if (!stillOnScreen()) {
+      // (#542) A late answer for a review that is no longer on screen refreshes the lists but leaves the current scan alone.
+      await loadSkills();
+      if (typeof loadScanHistory === "function") loadScanHistory();
+      return;
+    }
     hideAllSkillScanStates();
     skillScanStart.hidden = false;
     await loadSkills();
     if (typeof loadScanHistory === "function") loadScanHistory();
   } catch (err) {
+    // (#542) A late failure for a review that is no longer on screen does not write into the current one.
+    if (!stillOnScreen()) return;
     errorEl.textContent = err.message || "Something went wrong saving.";
     errorEl.hidden = false;
   } finally {
