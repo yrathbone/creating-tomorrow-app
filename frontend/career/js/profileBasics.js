@@ -395,6 +395,9 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
     // The layout as the save begins. A layout chosen during the save is newer than this save and is not made the default by it (#552).
     const layoutSelect = document.getElementById("profile-resume-layout");
     const layoutSent = layoutSelect ? layoutSelect.value : null;
+    // Whether this Save asks for a layout change, read before any await (#560). A default another action saves while the header request is
+    // pending does not make a header-only Save a layout write: the untouched menu follows that default instead.
+    const layoutRequested = !!layoutSelect && typeof savePreferredLayout === "function" && layoutSent !== preferredResumeLayout;
     const sendsLinks = !!linksField && !linksField.hidden;
     const linksSent = sendsLinks ? linkRowsSnapshot() : null;
     headerActionsInFlight += 1;
@@ -416,7 +419,7 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
     }
     // the preferred resume layout rides along with the header form
     let layoutNote = "";
-    if (result.ok && layoutSelect && typeof savePreferredLayout === "function" && layoutSent !== preferredResumeLayout) {
+    if (result.ok && layoutRequested) {
       const layoutResult = await savePreferredLayout(layoutSent, layoutSelect);
       // The page may have been locked during the layout save: its reply is not shown, kept or reported (#550, #552).
       if (profilePageLocked() || layoutResult.stale) return;

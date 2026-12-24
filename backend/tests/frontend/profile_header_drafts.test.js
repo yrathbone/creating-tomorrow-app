@@ -847,3 +847,83 @@ test("after an overtaken layout reply, the person's next Save sends the layout a
   assert.deepStrictEqual(w.layoutSaves, ["modern", "modern"]);
   assert.strictEqual(w.requests.length, 3, "one load and one header save per Save press");
 });
+
+// ---- A header-only Save and a default another action saves during it (#560) ----
+// A Save asks for a layout only when its menu differs from the saved default at the moment the Save is pressed. A default that another
+// layout action saves while the header request is pending (for example "Make this my default" on a download menu) must not turn a
+// header-only Save into a layout write. An untouched menu follows that default, as applyPreferredLayout does on the page.
+function anotherActionSavesDefault(w, layout) {
+  w.sandbox.preferredResumeLayout = layout;
+  w.el("profile-resume-layout").value = layout; // the untouched menu follows the new default
+}
+
+test("a header-only Save does not send the old layout when another action saves a newer default during the header request (#560)", async () => {
+  const w = world();
+  await loadNow(w, replyOk(SAVED_ADA));
+  const save = w.submit(); // the menu holds the saved default (classic), so this Save asks for no layout change
+  anotherActionSavesDefault(w, "modern");
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await save;
+  assert.deepStrictEqual(w.layoutSaves, [], "no layout was asked for, so the newer default is not overwritten with the old one");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+  assert.strictEqual(w.el("profile-resume-layout").value, "modern", "the menu keeps the default another action saved");
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, false);
+  assert.strictEqual(w.requests.length, 2, "one load and one header save: nothing is sent again");
+});
+
+test("control: a header-only Save with the default unchanged sends no layout, says Saved and closes the editor (#560)", async () => {
+  const w = world();
+  await loadNow(w, replyOk(SAVED_ADA));
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await save;
+  assert.deepStrictEqual(w.layoutSaves, []);
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+});
+
+test("control: a layout asked for at submit is still sent when another action saves a different default during the header request (#560)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "traditional"; // the person asks for a layout change when Save is pressed
+  const save = w.submit();
+  w.sandbox.preferredResumeLayout = "modern"; // another action saves a default; the person's menu choice is not replaced
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  assert.deepStrictEqual(w.layoutSaves, ["traditional"], "the layout the person asked for is still sent");
+  w.sandbox.preferredResumeLayout = "traditional";
+  w.layoutReplies[0].resolve({ ok: true, layout: "traditional" });
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+  assert.strictEqual(w.el("profile-resume-layout").value, "traditional");
+});
+
+test("control: a menu choice made after another action saves the default during a header-only Save stays on the menu and the editor stays open (#560)", async () => {
+  const w = world();
+  await loadNow(w, replyOk(SAVED_ADA));
+  const save = w.submit();
+  anotherActionSavesDefault(w, "modern");
+  w.el("profile-resume-layout").choose("traditional"); // a newer menu choice, not yet saved
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await save;
+  assert.deepStrictEqual(w.layoutSaves, [], "the header-only Save sends no layout");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_LAYOUT_MSG);
+  assert.deepStrictEqual(w.editorOpenings, []);
+  assert.strictEqual(w.el("profile-resume-layout").value, "traditional", "the newer choice stays on the menu");
+});
+
+test("control: a page locked during a header-only Save shows nothing and sends no layout, even after another action saves a newer default (#560)", async () => {
+  const w = world();
+  await loadNow(w, replyOk(SAVED_ADA));
+  const save = w.submit();
+  anotherActionSavesDefault(w, "modern");
+  w.lock.locked = true;
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await save;
+  assert.deepStrictEqual(w.layoutSaves, []);
+  assert.strictEqual(w.el("profile-basics-msg").hidden, true, "nothing from the locked page is reported");
+  assert.deepStrictEqual(w.editorOpenings, []);
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, true, "Save stays off on a locked page");
+});
