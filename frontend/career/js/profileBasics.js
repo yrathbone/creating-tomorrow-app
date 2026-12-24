@@ -318,13 +318,29 @@ function readLinkRows() {
   return readAllLinkRows().filter((link) => link.url.trim());
 }
 
+// What a header save shows when its reply does not confirm it (#563). Nothing from the reply is applied, the typed text stays, and nothing is sent again.
+const HEADER_SAVE_NOT_CONFIRMED = "We couldn’t confirm that your header was saved. What you typed is still here. Press Save to try again.";
+
+// True only when the reply confirms the save that was sent (#563): a JSON object that stores the name and contact line as sent (null when the
+// person cleared one) and, when links were sent, returns the list it stored. A reply that is missing a field, has the wrong type, or stores
+// different text confirms nothing. When no links were sent, a reply may omit them, and the saved links then stay as they are.
+function profileSaveConfirmed(data, displayName, contactLine, linksSent) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  if (!("display_name" in data) || !("contact_line" in data)) return false;
+  if (data.display_name !== displayName || data.contact_line !== contactLine) return false;
+  if (linksSent) return Array.isArray(data.links);
+  return data.links === undefined || data.links === null || Array.isArray(data.links);
+}
+
 // Saves through PUT /api/career/profile (owner comes from the sign-in, never from this request).
-// links is omitted when it is null (the links are not offered yet). Resolves {ok: true} or {ok: false, message}.
+// links is omitted when it is null (the links are not offered yet). Resolves {ok: true}; {ok: false, message} for a definite failure;
+// {ok: false, unconfirmed: true, message} when the reply does not confirm the save (#563); or {ok: false, stale: true} for a page that has left.
 async function saveProfileBasics(displayName, contactLine, links) {
   const display_name = (displayName || "").trim() || null;
   const contact_line = (contactLine || "").trim() || null;
   const body = { display_name, contact_line };
-  if (Array.isArray(links)) body.links = links;
+  const linksSent = Array.isArray(links);
+  if (linksSent) body.links = links;
   try {
     const res = await authedFetch("/api/career/profile", {
       method: "PUT",
@@ -335,21 +351,24 @@ async function saveProfileBasics(displayName, contactLine, links) {
     if (!res.ok) {
       if (profilePageLocked()) return { ok: false, stale: true };
       const data = await res.json().catch(() => ({}));
-      return { ok: false, message: typeof data.detail === "string" ? data.detail : "Couldn’t save that right now." };
+      return { ok: false, message: data && typeof data.detail === "string" ? data.detail : "Couldn’t save that right now." };
     }
-    const data = await res.json();
+    // A reply that is not JSON, or that does not confirm this save, is uncertain (#563): nothing from it is applied or shown as saved.
+    const data = await res.json().catch(() => null);
     if (profilePageLocked()) return { ok: false, stale: true };
+    if (!profileSaveConfirmed(data, display_name, contact_line, linksSent)) return { ok: false, unconfirmed: true, message: HEADER_SAVE_NOT_CONFIRMED };
     // spread first: the headline and summary are saved on their own route and are kept as they are here
     profileBasics = {
       ...profileBasics,
-      display_name: data.display_name || null,
-      contact_line: data.contact_line || null,
+      display_name: data.display_name,
+      contact_line: data.contact_line,
       links: Array.isArray(data.links) ? data.links : profileBasics.links,
     };
     return { ok: true };
   } catch (err) {
     if (profilePageLocked()) return { ok: false, stale: true };
-    return { ok: false, message: (err && err.message) || "Couldn’t save that right now." };
+    // The request may have reached the server, so its outcome is not known here (#563).
+    return { ok: false, unconfirmed: true, message: HEADER_SAVE_NOT_CONFIRMED };
   }
 }
 

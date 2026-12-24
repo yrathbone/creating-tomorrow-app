@@ -674,7 +674,7 @@ test("a layout chosen during the header save is not made the default by that sav
   assert.strictEqual(w.el("profile-resume-layout").value, "other", "the newer choice stays on the menu");
 });
 
-test("a header save that fails in transit shows its error, keeps the typed text, saves no layout, and is not sent again", async () => {
+test("a header save that fails in transit says it is not confirmed (#563), keeps the typed text, saves no layout, and is not sent again", async () => {
   const w = world();
   await loadNow(w, replyOk(SAVED_ADA));
   w.el("profile-display-name").typeIn("Ada Lovelace");
@@ -682,7 +682,7 @@ test("a header save that fails in transit shows its error, keeps the typed text,
   const save = w.submit();
   w.replies[1].reject(new Error("The connection dropped."));
   await save;
-  assert.strictEqual(w.el("profile-basics-msg").textContent, "The connection dropped.");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "We couldn’t confirm that your header was saved. What you typed is still here. Press Save to try again.", "a save that gets no reply has an unknown outcome, so the raw error text is not shown");
   assert.strictEqual(w.el("profile-basics-msg").className, "hint error");
   assert.strictEqual(w.el("profile-display-name").value, "Ada Lovelace");
   assert.strictEqual(w.el("profile-basics-save-btn").disabled, false);
