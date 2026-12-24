@@ -294,7 +294,7 @@ test("history lists: Delete, Bring back and Make default return focus to a headi
   const scanDelete = src.slice(src.indexOf('"/api/career/scan-history/" + entry.id, { method: "DELETE" }'));
   assert.match(scanDelete.slice(0, 200), /await loadScanHistory\(\);\s*focusHistoryHeading\("panel-history-heading"\);/);
   assert.match(src, /restoreCurrentJobTarget\(\);\s*focusHistoryHeading\("panel-history-heading"\);/);
-  assert.match(src, /if \(result\.ok\) \{\s*focusHistoryHeading\("panel-resumes-heading"\);[^\n]*\n\s*\} else \{\s*syncDefault\(\);\s*layout\.focus\(\{ preventScroll: true \}\);/);
+  assert.match(src, /if \(superseded \|\| !focusIsLost\(\)\) return;\s*if \(result\.ok\) \{\s*focusHistoryHeading\("panel-resumes-heading"\);[^\n]*\n\s*\} else if \(live\) \{\s*live\.layout\.focus\(\{ preventScroll: true \}\);/);
   assert.match(src, /chip\.dataset\.filter = value;/);
   assert.match(src, /bar\.querySelector\('\[data-filter="' \+ value \+ '"\]'\)/);
 });
