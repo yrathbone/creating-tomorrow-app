@@ -194,7 +194,9 @@ async function submitSkillScanAnswers(forceFinish) {
 document.getElementById("skill-scan-questions-submit-btn").addEventListener("click", () => submitSkillScanAnswers(false));
 document.getElementById("skill-scan-questions-finish-btn").addEventListener("click", () => submitSkillScanAnswers(true));
 
-function renderSkillScanReview() {
+// (#546) focusIndex: after a removal, keyboard focus moves to the Remove button of the fact now in that place, or to the empty-state message.
+// A re-render never overwrites a member's edits; see the defaults below.
+function renderSkillScanReview(focusIndex) {
   const container = document.getElementById("skill-scan-facts-list");
   container.innerHTML = "";
   skillScanReviewControls = [];
@@ -204,8 +206,15 @@ function renderSkillScanReview() {
     p.className = "hint";
     p.textContent = "Nothing new was confirmed this time.";
     container.appendChild(p);
+    if (focusIndex !== undefined) {
+      p.tabIndex = -1;
+      if (typeof p.focus === "function") p.focus();
+    }
     return;
   }
+
+  const roleIds = new Set(allExperiences.map((exp) => String(exp.id)));
+  const removeButtons = [];
 
   skillScanState.discoveredFacts.forEach((fact, idx) => {
     const card = document.createElement("div");
@@ -223,8 +232,9 @@ function renderSkillScanReview() {
     removeBtn.addEventListener("click", () => {
       if (pendingSkillScanSave) return; // (#544) nothing is removed while the save of this review is unconfirmed
       skillScanState.discoveredFacts.splice(idx, 1);
-      renderSkillScanReview();
+      renderSkillScanReview(idx); // (#546) the other facts keep their edits; focus stays in the list
     });
+    removeButtons.push(removeBtn);
     header.appendChild(categorySpan);
     header.appendChild(removeBtn);
     card.appendChild(header);
@@ -233,8 +243,11 @@ function renderSkillScanReview() {
     // description - name is the skill itself (editable; the AI's
     // category is a reasonable starting label, not necessarily the final
     // one), source_text is the "how it was used" context.
-    fact.name = fact.category || "";
-    fact.include = true;
+    // (#546) Defaults are set only for a fact that has none yet. A member's edits, including a deliberately blank name or evidence and an
+    // explicit "not tied to a role", are kept on every render, and removing another fact never resets them.
+    if (fact.name === undefined) fact.name = fact.category || "";
+    if (fact.experienceId === undefined) fact.experienceId = null;
+    if (fact.include === undefined) fact.include = true;
 
     const nameLabel = document.createElement("label");
     nameLabel.className = "field";
@@ -279,15 +292,37 @@ function renderSkillScanReview() {
       option.textContent = roleLabel(exp);
       select.appendChild(option);
     });
-    fact.experienceId = null;
-    select.addEventListener("change", () => { fact.experienceId = select.value ? Number(select.value) : null; });
+    // (#546) Show the member's saved choice, even when that role is not in the list right now. It is never swapped for another role or dropped
+    // silently. It is sent as chosen, and the server's owner check decides: a refusal is shown, and the member chooses again.
+    let roleNotice = null;
+    if (fact.experienceId !== null && !roleIds.has(String(fact.experienceId))) {
+      const savedRole = document.createElement("option");
+      savedRole.value = String(fact.experienceId);
+      savedRole.textContent = "A role that isn’t listed right now";
+      select.appendChild(savedRole);
+      roleNotice = document.createElement("p");
+      roleNotice.className = "hint";
+      roleNotice.setAttribute("role", "status");
+      roleNotice.textContent = "This skill is tied to a role that isn’t listed right now. Choose another role, or choose “Not tied to one specific role,” before you save.";
+    }
+    select.value = fact.experienceId === null ? "" : String(fact.experienceId);
+    select.addEventListener("change", () => {
+      fact.experienceId = select.value ? Number(select.value) : null;
+      // (#546) The notice follows the current choice at once, without a re-render that would move focus away from the select.
+      if (roleNotice) roleNotice.hidden = fact.experienceId === null || roleIds.has(String(fact.experienceId));
+    });
     skillScanReviewControls.push(nameInput, textarea, select, removeBtn);
     selectLabel.appendChild(selectSpan);
     selectLabel.appendChild(select);
     card.appendChild(selectLabel);
+    if (roleNotice) card.appendChild(roleNotice);
 
     container.appendChild(card);
   });
+  if (focusIndex !== undefined && removeButtons.length > 0) {
+    const target = removeButtons[Math.min(focusIndex, removeButtons.length - 1)];
+    if (typeof target.focus === "function") target.focus();
+  }
   syncSkillScanLocks();
 }
 
