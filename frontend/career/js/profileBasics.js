@@ -321,15 +321,46 @@ function readLinkRows() {
 // What a header save shows when its reply does not confirm it (#563). Nothing from the reply is applied, the typed text stays, and nothing is sent again.
 const HEADER_SAVE_NOT_CONFIRMED = "We couldn’t confirm that your header was saved. What you typed is still here. Press Save to try again.";
 
-// True only when the reply confirms the save that was sent (#563): a JSON object that stores the name and contact line as sent (null when the
-// person cleared one) and, when links were sent, returns the list it stored. A reply that is missing a field, has the wrong type, or stores
-// different text confirms nothing. When no links were sent, a reply may omit them, and the saved links then stay as they are.
-function profileSaveConfirmed(data, displayName, contactLine, linksSent) {
+// The links the server stores for a save that sends them (#564). This follows clean_profile_links in backend/career/routes.py: each row is
+// trimmed, https:// is added when no http or https scheme is given, the kind is kept in lower case, a label is kept only for Other, a row
+// with no address is dropped, and of rows with the same address the first is kept. The fixture in
+// backend/tests/frontend/fixtures/profile_links_contract.json pins this function and the server to the same results.
+function storedLinkList(links) {
+  const out = [];
+  for (const item of links || []) {
+    const address = String((item && item.url) || "").trim();
+    if (!address) continue;
+    const kind = String((item && item.kind) || "").trim().toLowerCase();
+    const url = /^https?:\/\//i.test(address) ? address : "https://" + address;
+    if (out.some((existing) => existing.url === url)) continue;
+    out.push({ kind, label: kind === "other" ? String((item && item.label) || "").trim() : null, url });
+  }
+  return out;
+}
+
+// True when a link row has the shape the server returns: a known kind, a web address with no spaces, and a label that is null or text (#564).
+function isStoredLinkRow(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return false;
+  if (!PROFILE_LINK_KINDS.some(([value]) => value === row.kind)) return false;
+  if (typeof row.url !== "string" || !/^https?:\/\/\S+$/i.test(row.url)) return false;
+  return row.label === null || typeof row.label === "string";
+}
+
+// True when the reply returns exactly the expected list: the same rows, in the same order, with the same kind, label and address (#564).
+function sameStoredLinks(returned, expected) {
+  if (!Array.isArray(returned) || returned.length !== expected.length) return false;
+  return returned.every((row, i) => isStoredLinkRow(row) && row.kind === expected[i].kind && row.label === expected[i].label && row.url === expected[i].url);
+}
+
+// True only when the reply confirms the save that was sent (#563, #564): a JSON object that stores the name and contact line as sent (null when
+// the person cleared one). When links were sent, the reply must return exactly the list the server stores for them. When no links were sent,
+// a reply may omit them or return null, and the saved links then stay as they are; a list it does return must be well formed to be applied.
+function profileSaveConfirmed(data, displayName, contactLine, links) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
   if (!("display_name" in data) || !("contact_line" in data)) return false;
   if (data.display_name !== displayName || data.contact_line !== contactLine) return false;
-  if (linksSent) return Array.isArray(data.links);
-  return data.links === undefined || data.links === null || Array.isArray(data.links);
+  if (Array.isArray(links)) return sameStoredLinks(data.links, storedLinkList(links));
+  return data.links === undefined || data.links === null || (Array.isArray(data.links) && data.links.every(isStoredLinkRow));
 }
 
 // Saves through PUT /api/career/profile (owner comes from the sign-in, never from this request).
@@ -356,7 +387,7 @@ async function saveProfileBasics(displayName, contactLine, links) {
     // A reply that is not JSON, or that does not confirm this save, is uncertain (#563): nothing from it is applied or shown as saved.
     const data = await res.json().catch(() => null);
     if (profilePageLocked()) return { ok: false, stale: true };
-    if (!profileSaveConfirmed(data, display_name, contact_line, linksSent)) return { ok: false, unconfirmed: true, message: HEADER_SAVE_NOT_CONFIRMED };
+    if (!profileSaveConfirmed(data, display_name, contact_line, links)) return { ok: false, unconfirmed: true, message: HEADER_SAVE_NOT_CONFIRMED };
     // spread first: the headline and summary are saved on their own route and are kept as they are here
     profileBasics = {
       ...profileBasics,
@@ -436,10 +467,15 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
     // A reply for an account the page has left: nothing from it is shown, kept, or followed by the layout save. The page stays locked,
     // so Save stays off: a locked page is never reactivated (#550).
     if (result.stale || profilePageLocked()) return;
+    // The links as the form holds them when the reply lands (#564). Text typed or links changed during the save are newer than the save.
+    const linksAtReply = sendsLinks ? linkRowsSnapshot() : null;
+    let linksShown = null;
     if (result.ok) {
       // Links changed during the save keep the newer text. Links saved exactly as shown let the rows follow the saved list again.
-      if (sendsLinks && linkRowsSnapshot() === linksSent && !hasBlankLinkRow()) linksEdited = false;
+      if (sendsLinks && linksAtReply === linksSent && !hasBlankLinkRow()) linksEdited = false;
       fillProfileBasicsForm(sent);
+      // The rows as this save left them. A link the server stores differently, for example with https:// added, is redrawn here; that is not newer text (#564).
+      linksShown = sendsLinks ? linkRowsSnapshot() : null;
     }
     // the preferred resume layout rides along with the header form
     let layoutNote = "";
@@ -454,7 +490,7 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
       else if (normalizeResumeLayout(layoutResult.layout) !== normalizeResumeLayout(layoutSent)) layoutNote = " " + HEADER_LAYOUT_NOT_CONFIRMED;
     }
     // Read after every await, so text typed or links changed during the layout save are still reported as unsaved (#550).
-    const newerText = result.ok && (headerTextUnsaved() || (sendsLinks && linkRowsSnapshot() !== linksSent));
+    const newerText = result.ok && (headerTextUnsaved() || (sendsLinks && (linksAtReply !== linksSent || linkRowsSnapshot() !== linksShown)));
     // A layout chosen in the menu during the save, and not yet saved, is reported too; the editor stays open over it (#558).
     const newerLayout = result.ok && !!layoutSelect && layoutMenuHoldsUnsavedChoice(layoutSelect.value, layoutRequested ? layoutSent : null);
     btn.disabled = false;

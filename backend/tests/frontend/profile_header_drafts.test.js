@@ -213,6 +213,9 @@ async function loadNow(w, reply) {
 
 const SAVED_LINK = { kind: "linkedin", label: "", url: "https://linkedin.example.test/ada" };
 const SECOND_LINK = { kind: "website", label: "", url: "https://site.example.test" };
+// What a save reply carries for SAVED_LINK: clean_profile_links stores label null for a link that is not Other (#564). The load replies above
+// keep label "", which only the form uses; no save reply returns "".
+const STORED_SAVED_LINK = { ...SAVED_LINK, label: null };
 
 test("a delayed first load does not replace a name typed while it runs; an untouched field takes its saved value", async () => {
   const w = world();
@@ -443,7 +446,7 @@ test("a blank link row the person added survives a save, and the save sends only
   await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [SAVED_LINK] })));
   w.addLink();
   const save = w.submit();
-  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London", links: [SAVED_LINK] })));
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London", links: [STORED_SAVED_LINK] })));
   await save;
   assert.deepStrictEqual(JSON.parse(w.requests[1].opts.body).links, [SAVED_LINK]);
   assert.strictEqual(w.rows().length, 2, "the blank row is still there after the save");
@@ -455,7 +458,7 @@ test("links changed during a save keep the newer text, and the editor stays open
   await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [SAVED_LINK] })));
   const save = w.submit();
   w.rows()[0].querySelector(".profile-link-url").typeIn("https://newer.example.test");
-  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London", links: [SAVED_LINK] })));
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London", links: [STORED_SAVED_LINK] })));
   await save;
   assert.deepStrictEqual(w.rowValues(), [{ kind: "linkedin", label: "", url: "https://newer.example.test" }]);
   assert.match(w.el("profile-basics-msg").textContent, /Your newer text is still in the box/);
@@ -532,7 +535,7 @@ test("a link edited during the layout save keeps the newer text and the editor o
   await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [SAVED_LINK] })));
   w.el("profile-resume-layout").value = "list";
   const save = w.submit();
-  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London", links: [SAVED_LINK] })));
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London", links: [STORED_SAVED_LINK] })));
   await flush();
   w.rows()[0].querySelector(".profile-link-url").typeIn("https://newer.example.test");
   w.layoutReplies[0].resolve({ ok: true, layout: "list" });
@@ -1025,4 +1028,39 @@ test("real layout helper: a default saved during a header-only Save is written o
   assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_LAYOUT_MSG);
   assert.deepStrictEqual(w.editorOpenings, [], "the editor stays open over the unsaved choice");
   assert.strictEqual(w.el("profile-resume-layout").value, "classic");
+});
+
+// Links in a real Save (#564). The reply must store the links as the server stores them (clean_profile_links), or the save is not confirmed:
+// the typed rows and the editor stay, no layout save follows, and nothing is sent again.
+const HEADER_NOT_CONFIRMED = "We couldn’t confirm that your header was saved. What you typed is still here. Press Save to try again.";
+test("a save reply that stores different links from those sent does not confirm the save: the typed address stays, the editor stays open, and no layout save follows", async () => {
+  const w = world();
+  await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [SAVED_LINK] })));
+  w.rows()[0].querySelector(".profile-link-url").typeIn("github.com/ada");
+  w.el("profile-resume-layout").choose("modern");
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London", links: [STORED_SAVED_LINK] })));
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, HEADER_NOT_CONFIRMED);
+  assert.strictEqual(w.el("profile-basics-msg").className, "hint error");
+  assert.strictEqual(w.rowValues()[0].url, "github.com/ada", "the typed address is kept");
+  assert.deepStrictEqual(w.state().links, [SAVED_LINK], "the saved links are not replaced by the reply");
+  assert.deepStrictEqual(w.editorOpenings, []);
+  assert.deepStrictEqual(w.layoutSaves, [], "no layout save follows an unconfirmed header save");
+  assert.strictEqual(w.requests.filter((r) => r.url === "/api/career/profile").length, 2, "the load and one save; nothing is sent again");
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, false, "Save is back on");
+});
+
+test("a save reply that stores the link as the server normalizes it confirms the save, and the rows show the stored address", async () => {
+  const w = world();
+  await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [SAVED_LINK] })));
+  w.rows()[0].querySelector(".profile-link-url").typeIn("linkedin.example.test/ada");
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London", links: [{ kind: "linkedin", label: null, url: "https://linkedin.example.test/ada" }] })));
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.strictEqual(w.el("profile-basics-msg").className, "hint mc-saved");
+  assert.deepStrictEqual(w.state().links, [{ kind: "linkedin", label: null, url: "https://linkedin.example.test/ada" }]);
+  assert.strictEqual(w.rowValues()[0].url, "https://linkedin.example.test/ada");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
 });

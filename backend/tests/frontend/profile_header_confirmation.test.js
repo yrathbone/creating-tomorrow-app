@@ -404,3 +404,92 @@ test("when no links were sent, a reply that omits links still confirms the name 
   assert.deepStrictEqual(plain(await w.sandbox.saveProfileBasics("Ada Lovelace", "Paris", null)), { ok: true });
   assert.deepStrictEqual(w.state().links, [{ kind: "website", label: "", url: "https://site.example.test" }]);
 });
+
+// Link lists (#564). A save that sends links is confirmed only by the list the server stores for them: the same rows, in the same order, as
+// clean_profile_links stores them (fixtures/profile_links_contract.json). A reply that omits the links it was sent, returns null, or returns
+// a different list confirms nothing. These tests run the save function itself, with a synthetic reply.
+const OLD_LINK = { kind: "website", label: null, url: "https://old.example.test" };
+const LINK_SENT = [{ kind: "github", label: "", url: "https://github.com/ada" }];
+const STORED_GITHUB = { kind: "github", label: null, url: "https://github.com/ada" };
+const STORED_OTHER = { kind: "other", label: "Blog", url: "https://ada.dev" };
+
+// Each reply below is a 200 that does not confirm a save that sent LINK_SENT (name "Ada Lovelace", contact "Paris").
+const NOT_CONFIRMING_LINK_REPLIES = [
+  ["has a null row where a link was sent", [null]],
+  ["has a row that is a number", [42]],
+  ["has a row that is text", ["https://github.com/ada"]],
+  ["has a row with no address", [{ kind: "github", label: null }]],
+  ["stores a link kind the server does not know", [{ kind: "twitter", label: null, url: "https://github.com/ada" }]],
+  ["stores a link that is not a web address", [{ kind: "github", label: null, url: "javascript:alert(1)" }]],
+  ["stores a different address", [{ kind: "github", label: null, url: "https://github.com/grace" }]],
+  ["stores a different kind for the same address", [{ kind: "website", label: null, url: "https://github.com/ada" }]],
+  ["stores a label on a link that is not Other", [{ kind: "github", label: "Ada", url: "https://github.com/ada" }]],
+  ["stores an empty list for a link that was sent", []],
+  ["stores the same link twice", [STORED_GITHUB, STORED_GITHUB]],
+  ["stores the links as text", "https://github.com/ada"],
+  ["returns null for the links that were sent", null],
+  ["omits the links that were sent", undefined],
+];
+for (const [label, links] of NOT_CONFIRMING_LINK_REPLIES) {
+  test(`a save that sent a link is unconfirmed when the reply ${label}`, async () => {
+    const w = world();
+    await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [OLD_LINK] })));
+    const before = w.state();
+    const data = links === undefined ? { display_name: "Ada Lovelace", contact_line: "Paris" } : { display_name: "Ada Lovelace", contact_line: "Paris", links };
+    w.sandbox.authedFetch = async () => replyOk(data);
+    assert.deepStrictEqual(plain(await w.sandbox.saveProfileBasics("Ada Lovelace", "Paris", LINK_SENT)), { ok: false, unconfirmed: true, message: HEADER_SAVE_NOT_CONFIRMED });
+    assert.deepStrictEqual(w.state(), before, "the saved header and links are not changed");
+  });
+}
+
+test("a reply that stores a link as the server normalizes it confirms the save and shows the stored list", async () => {
+  const w = world();
+  await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [OLD_LINK] })));
+  w.sandbox.authedFetch = async () => replyOk({ display_name: "Ada Lovelace", contact_line: "Paris", links: [STORED_GITHUB] });
+  assert.deepStrictEqual(plain(await w.sandbox.saveProfileBasics("Ada Lovelace", "Paris", [{ kind: " GitHub ", label: "Ignored", url: " github.com/ada " }])), { ok: true });
+  assert.deepStrictEqual(w.state().links, [STORED_GITHUB]);
+});
+
+test("a duplicate the server removes, and a valid clear, both confirm the save", async () => {
+  const w = world();
+  await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [OLD_LINK] })));
+  w.sandbox.authedFetch = async () => replyOk({ display_name: "Ada Lovelace", contact_line: "Paris", links: [STORED_GITHUB] });
+  assert.deepStrictEqual(plain(await w.sandbox.saveProfileBasics("Ada Lovelace", "Paris", [LINK_SENT[0], { kind: "github", label: "", url: "github.com/ada" }])), { ok: true });
+  assert.deepStrictEqual(w.state().links, [STORED_GITHUB]);
+  w.sandbox.authedFetch = async () => replyOk({ display_name: "Ada Lovelace", contact_line: "Paris", links: [] });
+  assert.deepStrictEqual(plain(await w.sandbox.saveProfileBasics("Ada Lovelace", "Paris", [{ kind: "github", label: "", url: "  " }])), { ok: true });
+  assert.deepStrictEqual(w.state().links, []);
+});
+
+test("when no links were sent, a well-formed list the reply returns is applied as the saved links", async () => {
+  const w = world();
+  await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [OLD_LINK] })));
+  w.sandbox.authedFetch = async () => replyOk({ display_name: "Ada Lovelace", contact_line: "Paris", links: [STORED_OTHER] });
+  assert.deepStrictEqual(plain(await w.sandbox.saveProfileBasics("Ada Lovelace", "Paris", null)), { ok: true });
+  assert.deepStrictEqual(w.state().links, [STORED_OTHER]);
+});
+
+const MALFORMED_LINKS_WITHOUT_A_SEND = [
+  ["a null row", [null]],
+  ["a link kind the server does not know", [{ kind: "twitter", label: null, url: "https://x.example.test" }]],
+  ["a link that is not a web address", [{ kind: "website", label: null, url: "javascript:alert(1)" }]],
+  ["a label that is not text", [{ kind: "other", label: 5, url: "https://ada.dev" }]],
+];
+for (const [label, links] of MALFORMED_LINKS_WITHOUT_A_SEND) {
+  test(`when no links were sent, a reply whose links include ${label} confirms nothing and applies nothing`, async () => {
+    const w = world();
+    await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [OLD_LINK] })));
+    const before = w.state();
+    w.sandbox.authedFetch = async () => replyOk({ display_name: "Ada Lovelace", contact_line: "Paris", links });
+    assert.deepStrictEqual(plain(await w.sandbox.saveProfileBasics("Ada Lovelace", "Paris", null)), { ok: false, unconfirmed: true, message: HEADER_SAVE_NOT_CONFIRMED });
+    assert.deepStrictEqual(w.state(), before);
+  });
+}
+
+test("a page locked while a save that sent links is pending shows nothing, even when the reply is malformed", async () => {
+  const w = world();
+  await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [OLD_LINK] })));
+  w.sandbox.authedFetch = async () => { w.lock.locked = true; return replyOk({ display_name: "Ada Lovelace", contact_line: "Paris", links: [null] }); };
+  assert.deepStrictEqual(plain(await w.sandbox.saveProfileBasics("Ada Lovelace", "Paris", LINK_SENT)), { ok: false, stale: true });
+  assert.deepStrictEqual(w.state().links, [OLD_LINK]);
+});
