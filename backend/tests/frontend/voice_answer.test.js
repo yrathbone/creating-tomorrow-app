@@ -464,3 +464,41 @@ test("leaving the question step stops listening: hidden resume section or profil
   assert.match(rr, /attributeFilter: \["hidden"\]/);
   assert.match(rr, /window\.addEventListener\("pagehide", \(\) => cancelResumeVoiceInput\(\)\);/);
 });
+
+// Pilot voice hold (#567). Speech input is OFF by default. These tests keep it that way until a separate, approved change says otherwise.
+test("pilot voice hold: the gate is an explicit false and stays off even when the browser exposes the speech API", () => {
+  assert.match(source, /var PILOT_VOICE_INPUT_ENABLED = false;/, "the gate is an explicit false in the source");
+  const VA = load();
+  assert.strictEqual(VA.isVoiceInputEnabled(), false, "off by default");
+  // A browser that exposes a speech constructor does not turn the gate on: the gate reads only its own constant.
+  const sandbox = { SpeechRecognition: fakeSR() };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox);
+  assert.strictEqual(sandbox.VoiceAnswer.isVoiceInputEnabled(), false, "still off with a speech API present");
+});
+
+test("pilot voice hold: resumeReview.js checks the gate before it reads the speech API or builds any control", () => {
+  const rr = fs.readFileSync(path.join(ROOT, "frontend", "career", "js", "resumeReview.js"), "utf8");
+  const a = rr.indexOf("function attachVoiceAnswer(card, textarea) {");
+  const b = rr.indexOf("function collectResumeAnswers(", a);
+  assert.ok(a > 0 && b > a, "attachVoiceAnswer found");
+  const body = rr.slice(a, b);
+  const gate = body.indexOf("if (!VA || !VA.isVoiceInputEnabled()) return;");
+  const ctor = body.indexOf("VA.getRecognitionCtor(window)");
+  const control = body.indexOf('row.className = "voice-row";');
+  assert.ok(gate > 0, "gate present in attachVoiceAnswer");
+  assert.ok(gate < ctor, "gate runs before the speech API is read");
+  assert.ok(gate < control, "gate runs before the microphone control is built");
+  assert.doesNotMatch(body.slice(0, gate), /getRecognitionCtor|createElement/, "nothing before the gate touches the speech API or the DOM");
+});
+
+test("pilot voice hold: the written-only fallback starts nothing and reports that speech is unavailable", () => {
+  const VA = load();
+  const states = [];
+  const controller = VA.createVoiceInput({ SR: null, onState: (state, message) => states.push([state, message]) });
+  assert.strictEqual(controller.start(), false, "no listening without a speech API");
+  assert.strictEqual(controller.isListening(), false);
+  assert.strictEqual(states[0][0], "idle");
+  assert.match(states[0][1], /You can type your answer instead/, "the member is pointed to the typed answer");
+});

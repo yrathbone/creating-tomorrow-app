@@ -39,8 +39,9 @@ function stubElement(id) {
 }
 
 // One dashboard tab. sdk.user is the single account the tab's SDK holds right now (null = signed out).
-function world() {
-  const store = {};
+// (#567) world(previous) builds a reloaded page on the SAME tab: the same storage and the same SDK. A reload runs login.js again, as a browser does.
+function world(previous) {
+  const store = previous ? previous.store : {};
   const storage = {
     get length() { return Object.keys(store).length; },
     key: (i) => Object.keys(store)[i] || null,
@@ -50,7 +51,7 @@ function world() {
   };
   const w = {
     store, reloads: 0, pageshow: null, fetches: [], timers: [],
-    sdk: { user: null, getSessionError: null, onRefresh: (u) => ({ sub: u.sub, seq: u.seq + 1 }), holdSession: false, heldSessions: [], holdRefresh: false, heldRefreshes: [] },
+    sdk: previous ? previous.sdk : { user: null, getSessionError: null, onRefresh: (u) => ({ sub: u.sub, seq: u.seq + 1 }), holdSession: false, heldSessions: [], holdRefresh: false, heldRefreshes: [] },
     deleted: [],
     // Answers each scripted request. Default: 200 with an empty body.
     respond: async () => ({ status: 200, body: {} }),
@@ -124,7 +125,8 @@ function world() {
     " confirmPageOwner: typeof confirmPageOwner === 'function' ? confirmPageOwner : null," +
     " currentPageOwnerSub: typeof currentPageOwnerSub === 'function' ? currentPageOwnerSub : () => null," +
     " currentPageOwner: typeof currentPageOwner === 'function' ? currentPageOwner : () => null," +
-    " deleteCurrentCognitoUser: typeof deleteCurrentCognitoUser === 'function' ? deleteCurrentCognitoUser : null };";
+    " deleteCurrentCognitoUser: typeof deleteCurrentCognitoUser === 'function' ? deleteCurrentCognitoUser : null," +
+    " finishSignIn: typeof finishSignIn === 'function' ? finishSignIn : null };";
   vm.runInContext(preload.join("\n") + "\n" + read("login.js") + exportsLine, sandbox);
   w.api = sandbox.__api;
   w.noticeFor = () => storage.getItem(NOTICE_KEY);
@@ -510,4 +512,82 @@ test("owner switch during a body read: A's body is not handed back, and the page
   const sent = w.fetches.length;
   await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED);
   assert.strictEqual(w.fetches.length, sent, "nothing more is sent from this page");
+});
+
+// (#567) The page reloads after a fail-closed account change. The tab's stored sign-in is kept (#517), so the reloaded page must not bind to it
+// without a new sign-in: it shows the notice, and nothing is sent from it until the person signs in again on that page.
+test("#567 P1: the page reloaded after a cross-account refresh shows the notice and sends nothing, although the tab holds B", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  let first = true;
+  w.respond = async () => { if (first) { first = false; return { status: 401, body: {} }; } return { status: 200, body: {} }; };
+  w.sdk.onRefresh = () => ({ sub: B, seq: 1 });
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED);
+  assert.strictEqual(w.reloads, 1, "the page reloads to the sign-in form");
+  assert.strictEqual(w.sdk.user.sub, B, "the tab now holds B's sign-in");
+  const before = Object.keys(w.store).filter((k) => k !== NOTICE_KEY).sort().join("|");
+  const page = world(w);
+  await settle();
+  assert.strictEqual(page.fetches.length, 0, "the reloaded page sends nothing, as A or as B");
+  assert.strictEqual(page.el("step-login").hidden, false, "the sign-in form is shown");
+  assert.strictEqual(page.el("login-error").hidden, false);
+  assert.match(page.el("login-error").textContent, CHANGED, "with the notice");
+  assert.strictEqual(page.reloads, 0);
+  assert.strictEqual(Object.keys(page.store).filter((k) => k !== NOTICE_KEY).sort().join("|"), before, "no stored key is removed or written");
+  await assert.rejects(page.api.authedFetch("/api/career/me"), CHANGED);
+  assert.strictEqual(page.fetches.length, 0, "a request from the awaiting page is refused before anything is sent");
+});
+
+test("#567 back/forward on the awaiting page: the restored copy does not reload and does not bind to the tab's account", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  let first = true;
+  w.respond = async () => { if (first) { first = false; return { status: 401, body: {} }; } return { status: 200, body: {} }; };
+  w.sdk.onRefresh = () => ({ sub: B, seq: 1 });
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED);
+  w.store[LAST_AUTH_USER_KEY] = B; // the tab's sign-in pointer names B, as the SDK leaves it
+  const page = world(w);
+  await settle();
+  assert.strictEqual(page.reloads, 0);
+  await page.pageshow({ persisted: true });
+  await settle();
+  assert.strictEqual(page.reloads, 0, "a restored copy of the awaiting page is not reloaded into B's account");
+  assert.strictEqual(page.fetches.length, 0, "nothing is sent");
+  assert.strictEqual(page.el("step-login").hidden, false, "the sign-in form stays on screen");
+});
+
+test("#567 a deliberate sign-in on the awaiting page binds it to the account that signed in, and only that account", async () => {
+  const w = world();
+  w.sdk.user = { sub: A, seq: 1 };
+  let first = true;
+  w.respond = async () => { if (first) { first = false; return { status: 401, body: {} }; } return { status: 200, body: {} }; };
+  w.sdk.onRefresh = () => ({ sub: B, seq: 1 });
+  await assert.rejects(w.api.authedFetch("/api/career/me"), CHANGED);
+  w.store[LAST_AUTH_USER_KEY] = B;
+  const page = world(w);
+  await settle();
+  // The person signs in again on this page as A. The sign-in service and the tab's pointer now name A.
+  page.sdk.user = { sub: A, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = A;
+  await page.api.finishSignIn(jwt(A, 2));
+  const sentAs = page.fetches.map((f) => f.auth);
+  assert.ok(sentAs.length >= 1, "the signed-in page makes its first request");
+  assert.ok(sentAs.every((a) => a && a.includes(jwt(A, 2))), "every request carries A's token");
+  assert.ok(sentAs.every((a) => !a.includes(jwt(B, 1))), "no request carries B's token");
+  assert.strictEqual(page.api.currentPageOwnerSub(), A, "the page is bound to A after the sign-in");
+});
+
+test("#567 the awaiting state is set only by the account-changed notice, and cleared only by a sign-in on the page", () => {
+  const login = read("login.js");
+  const restoreAt = login.indexOf("async function restoreSession()");
+  const noticeAt = login.indexOf("if (notice === ACCOUNT_CHANGED_MESSAGE) {", restoreAt);
+  const storedAt = login.indexOf("if (!hasStoredSessionKeys()) {", restoreAt);
+  assert.ok(restoreAt > 0 && noticeAt > restoreAt, "the notice check is in restoreSession");
+  assert.ok(noticeAt < storedAt, "the notice check runs before the stored sign-in is used");
+  assert.match(login, /awaitingSignIn = true;\n\s*showLoginForm\(notice\);\n\s*return;/, "the notice path shows the sign-in form and returns");
+  const fetchAt = login.indexOf("async function authedFetch(");
+  assert.match(login.slice(fetchAt, fetchAt + 400), /pageIsLocked\(\) \|\| awaitingSignIn/, "authedFetch refuses while awaiting");
+  const finishAt = login.indexOf("async function finishSignIn(");
+  assert.match(login.slice(finishAt, finishAt + 200), /awaitingSignIn = false;/, "finishSignIn clears it before its request");
+  assert.match(login, /if \(awaitingSignIn\) return;/, "the back/forward handler does not bind an awaiting page");
 });

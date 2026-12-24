@@ -18,6 +18,15 @@
 
   var DEFAULT_LANG = "en-US";
 
+  // Pilot voice hold (#567, founder hold recorded on the queue issue #280). Speech input is OFF for the pilot. With this gate off, resumeReview.js
+  // adds no microphone control, and the browser speech API is never read, constructed or asked for availability. Typed answers are the only path.
+  // Turning it on is a separate, founder-approved change with its own tests. This file never downloads a pack, starts a provider or records audio.
+  var PILOT_VOICE_INPUT_ENABLED = false;
+
+  function isVoiceInputEnabled() {
+    return PILOT_VOICE_INPUT_ENABLED === true;
+  }
+
   // Only the unprefixed constructor is used. Prefixed webkit support is not used because it has no proven on-device mode here.
   function getRecognitionCtor(win) {
     var SR = win && win.SpeechRecognition;
@@ -218,6 +227,7 @@
 
   var api = {
     DEFAULT_LANG: DEFAULT_LANG,
+    isVoiceInputEnabled: isVoiceInputEnabled,
     getRecognitionCtor: getRecognitionCtor,
     checkOnDevice: checkOnDevice,
     installPack: installPack,

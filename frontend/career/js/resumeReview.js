@@ -602,7 +602,9 @@ window.addEventListener("pagehide", () => cancelResumeVoiceInput());
 // See js/voiceAnswer.js for the rules and sources. No audio is recorded or stored.
 function attachVoiceAnswer(card, textarea) {
   const VA = window.VoiceAnswer;
-  const SR = VA && VA.getRecognitionCtor(window);
+  // Pilot voice hold (#567): with the module's explicit gate off, no control is added and the browser speech API is not read at all.
+  if (!VA || !VA.isVoiceInputEnabled()) return; // typed answer only
+  const SR = VA.getRecognitionCtor(window);
   if (!SR) return; // typed answer only
 
   const lang = document.documentElement.lang || VA.DEFAULT_LANG;

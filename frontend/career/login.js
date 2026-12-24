@@ -92,6 +92,9 @@ let pageOwnerUsername = null;
 // explicit sign-out, or a session that cannot be restored or refreshed) is the other exit. Once either is set, nothing more is sent, and no response,
 // retry or body is handed back, even if the sign-in service later reports the same account again. Only a reload leaves this state.
 let accountLocked = false;
+// (#567) A page that was closed because the sign-in changed reloads to the sign-in form with that notice. It does not restore whichever account the
+// tab holds (the stored sign-in is kept, #517). Nothing is sent or shown from it until the person signs in again on this page (finishSignIn).
+let awaitingSignIn = false;
 const ACCOUNT_CHANGED_MESSAGE = "For your privacy, this page was closed because the sign-in changed. Please sign in again.";
 // (#513) After a 401 only a read is sent again. A save or delete is never replayed automatically, so the person is told nothing changed and can send it again.
 const NOT_CHANGED_AFTER_SIGN_IN_MESSAGE = "Your sign-in had expired, so nothing was changed. Please try again.";
@@ -189,10 +192,11 @@ function notSentError(message) {
 }
 
 async function authedFetch(path, options = {}) {
-  if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
+  // (#567) A page waiting for a new sign-in sends nothing: the tab's stored sign-in is not bound to this page by any caller.
+  if (pageIsLocked() || awaitingSignIn) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
   const send = (token) => {
     // Checked again just before anything leaves the page: a lock during a token wait means nothing is sent.
-    if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
+    if (pageIsLocked() || awaitingSignIn) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
     const headers = Object.assign({}, options.headers, { Authorization: "Bearer " + token });
     const init = Object.assign({}, options, { headers });
     delete init.lockPageOnSuccess; // a page option (#514), not a fetch option
@@ -1045,6 +1049,14 @@ async function restoreSession() {
     window.sessionStorage.removeItem(AUTH_NOTICE_KEY);
   } catch (e) { /* no notice */ }
 
+  if (notice === ACCOUNT_CHANGED_MESSAGE) {
+    // (#567) The sign-in changed on the previous page. Show the sign-in form with the notice and do not restore the tab's stored sign-in here:
+    // restoring it would bind this page to the other account without the notice. The stored keys are left exactly as they are.
+    awaitingSignIn = true;
+    showLoginForm(notice);
+    return;
+  }
+
   if (!hasStoredSessionKeys()) {
     showLoginForm(notice);
     return;
@@ -1087,6 +1099,7 @@ window.addEventListener("pageshow", (e) => {
     window.location.reload();
     return;
   }
+  if (awaitingSignIn) return; // (#567) the sign-in form is what this copy shows; nothing is bound until a new sign-in
   setRestoredCopyHidden(true);
   confirmPageOwner().then(
     () => setRestoredCopyHidden(false),
@@ -1101,6 +1114,7 @@ function setRestoredCopyHidden(hidden) {
 
 // Everything that happens once there is a valid access token (a normal sign-in, or the first sign-in of an invited person).
 async function finishSignIn(accessToken) {
+  awaitingSignIn = false; // (#567) a deliberate sign-in on this page: it may now bind to the account that just signed in
   currentAccessToken = accessToken;
   document.getElementById("step-newpassword").hidden = true;
 
