@@ -927,3 +927,102 @@ test("control: a page locked during a header-only Save shows nothing and sends n
   assert.deepStrictEqual(w.editorOpenings, []);
   assert.strictEqual(w.el("profile-basics-save-btn").disabled, true, "Save stays off on a locked page");
 });
+
+// ---- A header-only Save that ends on the original layout after a newer default (#561) ----
+// The Save began on the saved default (classic), so it asks for no layout change. Another action saves a newer default, the untouched menu
+// follows it, and the person selects the original layout again. That choice is not saved, and this Save never asked for it, so the status
+// says it is unsaved and the editor stays open. Nothing is written automatically.
+
+test("a header-only Save keeps an original layout re-selected after another action saved a newer default unsaved, and the editor stays open (#561)", async () => {
+  const w = world();
+  await loadNow(w, replyOk(SAVED_ADA));
+  const save = w.submit(); // the menu holds the saved default (classic), so this Save asks for no layout change
+  anotherActionSavesDefault(w, "modern"); // another action saves a newer default; the untouched menu follows it
+  w.el("profile-resume-layout").choose("classic"); // the person selects the original layout again; it is not saved
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await save;
+  assert.deepStrictEqual(w.layoutSaves, [], "this Save asked for no layout, so nothing is written");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_LAYOUT_MSG, "classic is not the saved default, so the status says it is unsaved");
+  assert.deepStrictEqual(w.editorOpenings, [], "the editor stays open over the unsaved choice");
+  assert.strictEqual(w.el("profile-resume-layout").value, "classic", "the person's choice stays on the menu for their next Save");
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, false);
+  assert.strictEqual(w.requests.length, 2, "one load and one header save: nothing is sent again");
+});
+
+test("control: a header-only Save whose menu matches the default another action saved says Saved and closes the editor (#561)", async () => {
+  const w = world();
+  await loadNow(w, replyOk(SAVED_ADA));
+  const save = w.submit();
+  anotherActionSavesDefault(w, "modern");
+  w.el("profile-resume-layout").choose("modern"); // the menu matches the saved default, so nothing is unsaved
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await save;
+  assert.deepStrictEqual(w.layoutSaves, []);
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+});
+
+test("control: a layout asked for at submit that is confirmed stays excluded, even after a newer default and a re-selected original (#561)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "traditional"; // the Save asks for traditional when Save is pressed
+  const save = w.submit();
+  anotherActionSavesDefault(w, "modern");
+  w.el("profile-resume-layout").choose("traditional"); // the requested layout is back on the menu
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.sandbox.preferredResumeLayout = "traditional"; // the requested layout is confirmed
+  w.layoutReplies[0].resolve({ ok: true, layout: "traditional" });
+  await save;
+  assert.deepStrictEqual(w.layoutSaves, ["traditional"]);
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+});
+
+// Real layout helper integration (#561): the page's own resumeLayout.js runs in the same context as profileBasics.js. The default that another
+// action saves then goes through the real savePreferredLayout (its request, its reply and its state), and the header Save reads that same default.
+// The untouched menu's follow is simulated, since the synthetic document does not match the page's attribute selectors.
+function realLayoutWorld() {
+  const doc = makeDocument();
+  const requests = [];
+  const replies = [];
+  const lock = { locked: false };
+  const editorOpenings = [];
+  const sandbox = {
+    authedFetch: (url, opts) => {
+      requests.push({ url, opts });
+      const reply = deferred();
+      replies.push(reply);
+      return reply.promise;
+    },
+    document: doc,
+    pageIsLocked: () => lock.locked,
+    setProfileEditorOpen: (open) => { editorOpenings.push(open); },
+    renderProfileStatus: () => {},
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(layoutSource, sandbox);
+  vm.runInContext(source, sandbox);
+  const el = (id) => doc.getElementById(id);
+  return { sandbox, doc, el, requests, replies, editorOpenings, submit: () => Promise.all(el("profile-basics-form").dispatch("submit")) };
+}
+
+test("real layout helper: a default saved during a header-only Save is written once by its own action, and the re-selected original stays unsaved (#561)", async () => {
+  const w = realLayoutWorld();
+  await loadNow(w, replyOk(SAVED_ADA));
+  const save = w.submit(); // the menu holds the saved default (classic), so this Save asks for no layout change
+  const otherAction = vm.runInContext('savePreferredLayout("modern", null)', w.sandbox); // "Make this my default" on another menu
+  w.el("profile-resume-layout").value = "modern"; // the untouched menu follows the new default
+  w.el("profile-resume-layout").choose("classic"); // the person selects the original layout again
+  w.replies[2].resolve(replyOk({ layout: "modern" }));
+  await otherAction;
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await save;
+  const layoutWrites = w.requests.filter((r) => r.url === "/api/career/resume-layout");
+  assert.strictEqual(layoutWrites.length, 1, "only the other action wrote a layout; the header Save wrote none");
+  assert.strictEqual(JSON.parse(layoutWrites[0].opts.body).layout, "modern");
+  assert.strictEqual(vm.runInContext("preferredResumeLayout", w.sandbox), "modern", "the real savePreferredLayout set the new default");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_LAYOUT_MSG);
+  assert.deepStrictEqual(w.editorOpenings, [], "the editor stays open over the unsaved choice");
+  assert.strictEqual(w.el("profile-resume-layout").value, "classic");
+});

@@ -361,10 +361,13 @@ const NEWER_HEADER_TEXT_NOT_SAVED = " Your newer text is still in the box and is
 const HEADER_LAYOUT_NOT_CONFIRMED = "Layout: not confirmed. A newer default was saved first, so the layout you chose here is not saved. Check Preferred Resume Layout, then press Save to send it again.";
 const NEWER_LAYOUT_NOT_SAVED = " Your newer layout choice is still in Preferred Resume Layout and is not saved yet.";
 
-// True when the layout menu holds a choice that is neither the layout this save sent nor the saved default: a newer choice that is not saved (#558).
-function layoutMenuHoldsUnsavedChoice(menuValue, sent) {
+// True when the layout menu holds a choice that is neither the saved default nor a layout this save asked for (#558). `requested` is that layout,
+// or null when the save asked for no layout change. A menu that shows a layout the save never asked for is unsaved even when it is the layout
+// the save began with (#561).
+function layoutMenuHoldsUnsavedChoice(menuValue, requested) {
   const shown = normalizeResumeLayout(menuValue);
-  return shown !== normalizeResumeLayout(sent) && shown !== normalizeResumeLayout(preferredResumeLayout);
+  if (requested !== null && shown === normalizeResumeLayout(requested)) return false;
+  return shown !== normalizeResumeLayout(preferredResumeLayout);
 }
 
 if (typeof document !== "undefined" && document.getElementById("profile-basics-form")) {
@@ -430,7 +433,7 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
     // Read after every await, so text typed or links changed during the layout save are still reported as unsaved (#550).
     const newerText = result.ok && (headerTextUnsaved() || (sendsLinks && linkRowsSnapshot() !== linksSent));
     // A layout chosen in the menu during the save, and not yet saved, is reported too; the editor stays open over it (#558).
-    const newerLayout = result.ok && !!layoutSelect && layoutMenuHoldsUnsavedChoice(layoutSelect.value, layoutSent);
+    const newerLayout = result.ok && !!layoutSelect && layoutMenuHoldsUnsavedChoice(layoutSelect.value, layoutRequested ? layoutSent : null);
     btn.disabled = false;
     msg.textContent = (result.ok ? "Saved." : result.message) + layoutNote + (newerText ? NEWER_HEADER_TEXT_NOT_SAVED : "") + (newerLayout ? NEWER_LAYOUT_NOT_SAVED : "");
     msg.className = result.ok ? "hint mc-saved" : "hint error";
