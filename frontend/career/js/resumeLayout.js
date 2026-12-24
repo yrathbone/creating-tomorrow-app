@@ -33,6 +33,11 @@ function layoutSavedMessage(layout) {
   return "Saved. Your resumes will start on " + RESUME_LAYOUT_NAMES[normalizeResumeLayout(layout)] + " from now on.";
 }
 
+// A save whose reply arrives after a newer default was applied confirms nothing about the layout asked for, so it is never reported as saved (#556).
+function layoutUnconfirmedMessage() {
+  return "A newer default was saved first, so this save is not confirmed. Check the menu, then press Make default to save it.";
+}
+
 // Every menu marked data-resume-layout shows the saved choice, except a menu the person has changed: that choice stays (#552).
 function applyPreferredLayout() {
   if (typeof document === "undefined" || layoutPageLocked()) return;
@@ -160,13 +165,16 @@ if (typeof document !== "undefined") {
       if (!select || btn.disabled || layoutPageLocked()) return;
       const hadFocus = document.activeElement === btn; // a button that is disabled while saving loses keyboard focus; give it back afterwards
       btn.disabled = true;
+      const wanted = normalizeResumeLayout(select.value); // the layout this tap asked for, read before the save starts
       const result = await savePreferredLayout(select.value, select);
       // A locked page keeps this button off and shows, focuses and reports nothing (#552).
       if (result.stale) return;
       btn.disabled = false;
       if (hadFocus && typeof btn.focus === "function") btn.focus({ preventScroll: true });
       if (msg) {
-        msg.textContent = result.ok ? layoutSavedMessage(result.layout) : result.message;
+        // A reply overtaken by a newer default is not reported as saved for the layout asked for (#556).
+        const unconfirmed = result.ok && result.layout !== wanted;
+        msg.textContent = !result.ok ? result.message : unconfirmed ? layoutUnconfirmedMessage() : layoutSavedMessage(result.layout);
         msg.hidden = false;
       }
     });

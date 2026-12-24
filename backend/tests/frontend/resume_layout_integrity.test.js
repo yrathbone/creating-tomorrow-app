@@ -340,3 +340,23 @@ test("a save with no menu (the Resumes Built default) still saves, applies and r
   assert.strictEqual(w.pref(), "modern");
   assert.strictEqual(w.job.value, "modern");
 });
+
+// ---- #556: a build-screen Make default reply overtaken by a newer default is not reported as saved ----
+
+test("#556 a build-screen Make default reply overtaken by a newer default is not reported as saved for the layout asked for", async () => {
+  const w = world();
+  w.job.choose("modern");
+  const clicked = w.jobBtn.click();
+  assert.strictEqual(w.requests.length, 1);
+  const newer = w.sandbox.savePreferredLayout("traditional", w.header);
+  w.requests[1].respond(200, { layout: "traditional" });
+  await newer;
+  w.requests[0].respond(200, { layout: "modern" }); // the older Modern save answers last
+  await Promise.all(clicked);
+  assert.strictEqual(w.pref(), "traditional");
+  assert.strictEqual(w.msg.hidden, false);
+  assert.strictEqual(w.msg.textContent, "A newer default was saved first, so this save is not confirmed. Check the menu, then press Make default to save it.");
+  assert.strictEqual(w.jobBtn.disabled, false);
+  assert.strictEqual(w.jobBtn.focusCalls, 0, "focus was moved to the button by a reply that confirmed nothing");
+  assert.strictEqual(w.job.value, "modern", "the person's own menu choice was overwritten");
+});

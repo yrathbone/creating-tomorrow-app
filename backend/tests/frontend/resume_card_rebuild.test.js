@@ -426,3 +426,179 @@ test("control: Download again uses the card's own menu choice and sends no save"
   w.requests[0].respond(503, { detail: "Not ready." });
   await Promise.all(clicked);
 });
+
+// ---- #556: a save reply overtaken by a newer default confirms nothing; focus stays on the card a person is using ----
+
+const UNCONFIRMED = "A newer default was saved first, so this save is not confirmed. Check the menu, then press Make default to save it.";
+
+// A button on one card, found by the text it shows (Download again, Delete, Make default, ...).
+function cardButton(w, name, label) {
+  const c = card(w, name);
+  if (!c) return null;
+  const buttons = [];
+  walk(c.layout.parent, (node) => { if (node.tagName === "button") buttons.push(node); });
+  return buttons.find((b) => b._text === label) || null;
+}
+
+test("#556 a save overtaken by a newer default is not reported as saved, keeps its menu choice, and is not replayed", async () => {
+  const w = world();
+  w.setPage(ENTRIES);
+  card(w, NAME_A).layout.choose("modern");
+  card(w, NAME_B).layout.choose("traditional");
+  const a = card(w, NAME_A).makeDefault.tap();
+  const b = card(w, NAME_B).makeDefault.tap();
+  assert.strictEqual(w.puts().length, 2);
+  w.puts()[1].respond(200, { layout: "traditional" }); // the newer save answers first
+  await Promise.all(b);
+  w.puts()[0].respond(200, { layout: "modern" }); // the older save answers after it
+  await Promise.all(a);
+  assert.strictEqual(w.pref(), "traditional");
+  assert.strictEqual(w.status.textContent, UNCONFIRMED, "an overtaken save was reported as a confirmation");
+  assert.strictEqual(card(w, NAME_A).layout.value, "modern");
+  assert.strictEqual(card(w, NAME_A).makeDefault.textContent, "Make default");
+  assert.strictEqual(card(w, NAME_A).makeDefault.disabled, false);
+  w.rebuild();
+  assert.strictEqual(card(w, NAME_A).layout.value, "modern", "the unsaved choice changed silently on a rebuild");
+  assert.strictEqual(card(w, NAME_B).layout.value, "traditional");
+  assert.strictEqual(w.puts().length, 2, "a save was sent again without a tap");
+  // only the person's own tap saves it again
+  const again = card(w, NAME_A).makeDefault.tap();
+  assert.strictEqual(w.puts().length, 3);
+  assert.deepStrictEqual(JSON.parse(w.puts()[2].body), { layout: "modern" });
+  w.puts()[2].respond(200, { layout: "modern" });
+  await Promise.all(again);
+  assert.strictEqual(w.pref(), "modern");
+  assert.strictEqual(w.status.textContent, "Saved. Your resumes will start on Modern from now on.");
+});
+
+test("#556 a failed save answered after a newer default keeps the card's choice, says why, and does not take focus the person is on", async () => {
+  const w = world();
+  w.setPage(ENTRIES);
+  card(w, NAME_A).layout.choose("modern");
+  card(w, NAME_B).layout.choose("traditional");
+  const a = card(w, NAME_A).makeDefault.tap();
+  const b = card(w, NAME_B).makeDefault.tap();
+  w.puts()[1].respond(200, { layout: "traditional" });
+  await Promise.all(b);
+  w.puts()[0].respond(503, { detail: "Couldn’t save that right now." });
+  await Promise.all(a);
+  assert.strictEqual(w.pref(), "traditional");
+  assert.strictEqual(w.status.textContent, "Couldn’t save that right now.");
+  assert.strictEqual(card(w, NAME_A).layout.value, "modern");
+  assert.strictEqual(card(w, NAME_A).makeDefault.disabled, false);
+  // the newer save's reply had already put focus on the panel heading, and that focus is not lost, so the failed reply leaves it there
+  assert.strictEqual(w.doc.activeElement, w.heading);
+});
+
+test("#556 a failed save answered before the newer default's reply returns focus to that card's menu, and the newer reply does not take it", async () => {
+  const w = world();
+  w.setPage(ENTRIES);
+  card(w, NAME_A).layout.choose("modern");
+  card(w, NAME_B).layout.choose("traditional");
+  const a = card(w, NAME_A).makeDefault.tap();
+  const b = card(w, NAME_B).makeDefault.tap();
+  w.puts()[0].respond(503, { detail: "Couldn’t save that right now." });
+  await Promise.all(a);
+  assert.strictEqual(w.doc.activeElement, card(w, NAME_A).layout, "a failed save did not return focus to its card");
+  w.puts()[1].respond(200, { layout: "traditional" });
+  await Promise.all(b);
+  assert.strictEqual(w.pref(), "traditional");
+  assert.strictEqual(w.doc.activeElement, card(w, NAME_A).layout, "the newer default's reply took focus from the card the person is using");
+  assert.strictEqual(card(w, NAME_A).layout.value, "modern");
+});
+
+test("#556 a confirmed save does not replace a newer choice made on the same card while it ran", async () => {
+  const w = world();
+  w.setPage(ENTRIES);
+  card(w, NAME_A).layout.choose("modern");
+  const a = card(w, NAME_A).makeDefault.tap();
+  card(w, NAME_A).layout.choose("classic"); // a newer explicit choice on the same card
+  w.puts()[0].respond(200, { layout: "modern" });
+  await Promise.all(a);
+  assert.strictEqual(w.pref(), "modern");
+  assert.strictEqual(w.status.textContent, "Saved. Your resumes will start on Modern from now on.");
+  assert.strictEqual(card(w, NAME_A).layout.value, "classic");
+  assert.strictEqual(card(w, NAME_A).makeDefault.textContent, "Make default");
+  assert.strictEqual(card(w, NAME_A).makeDefault.disabled, false);
+});
+
+test("#556 a save reply does not move focus away from an unrelated control the person is using", async () => {
+  const w = world();
+  w.setPage(ENTRIES);
+  const other = staticElement(w.doc, "scan-filter-chip", "button");
+  card(w, NAME_A).layout.choose("modern");
+  const a = card(w, NAME_A).makeDefault.tap();
+  other.focus();
+  w.puts()[0].respond(200, { layout: "modern" });
+  await Promise.all(a);
+  assert.strictEqual(w.doc.activeElement, other, "focus was moved from the control the person is using");
+  assert.strictEqual(w.status.textContent, "Saved. Your resumes will start on Modern from now on.");
+});
+
+test("#556 keyboard focus on another card's Download again survives a save on this card, and repeated rebuilds keep it", async () => {
+  const w = world();
+  w.setPage(ENTRIES);
+  card(w, NAME_A).layout.choose("modern");
+  const a = card(w, NAME_A).makeDefault.tap();
+  cardButton(w, NAME_B, "Download again").focus();
+  w.puts()[0].respond(200, { layout: "modern" });
+  await Promise.all(a);
+  assert.strictEqual(w.doc.activeElement, cardButton(w, NAME_B, "Download again"), "focus on Resume B's Download again was lost");
+  assert.notStrictEqual(w.doc.activeElement, w.heading, "focus was taken to the heading");
+  assert.strictEqual(w.status.textContent, "Saved. Your resumes will start on Modern from now on.");
+  w.rebuild();
+  w.rebuild();
+  assert.strictEqual(w.doc.activeElement, cardButton(w, NAME_B, "Download again"));
+});
+
+test("#556 keyboard focus on another card's Delete survives a save on this card", async () => {
+  const w = world();
+  w.setPage(ENTRIES);
+  card(w, NAME_A).layout.choose("modern");
+  const a = card(w, NAME_A).makeDefault.tap();
+  cardButton(w, NAME_B, "Delete").focus();
+  w.puts()[0].respond(200, { layout: "modern" });
+  await Promise.all(a);
+  assert.strictEqual(w.doc.activeElement, cardButton(w, NAME_B, "Delete"), "focus on Resume B's Delete was lost");
+});
+
+test("#556 when the focused card control has gone (the card was removed), a successful save puts focus on the panel heading", async () => {
+  const w = world();
+  w.setPage(ENTRIES);
+  card(w, NAME_A).layout.choose("modern");
+  const a = card(w, NAME_A).makeDefault.tap();
+  cardButton(w, NAME_B, "Download again").focus();
+  w.setPage([ENTRIES[0]]); // Resume B is no longer on the page
+  assert.strictEqual(w.doc.activeElement, w.doc.body);
+  w.puts()[0].respond(200, { layout: "modern" });
+  await Promise.all(a);
+  assert.strictEqual(w.doc.activeElement, w.heading);
+  assert.strictEqual(w.status.textContent, "Saved. Your resumes will start on Modern from now on.");
+});
+
+test("#556 a failed save for a card that was paged away reports the failure and puts focus on the panel heading", async () => {
+  const w = world();
+  w.setPage(ENTRIES);
+  card(w, NAME_A).layout.choose("modern");
+  const a = card(w, NAME_A).makeDefault.tap();
+  w.setPage([ENTRIES[1]]); // Resume A is no longer on the page
+  w.puts()[0].respond(503, { detail: "Couldn’t save that right now." });
+  await Promise.all(a);
+  assert.strictEqual(w.status.textContent, "Couldn’t save that right now.");
+  assert.strictEqual(w.doc.activeElement, w.heading);
+});
+
+test("#556 on a locked page, a rebuild does not put focus back on a card control", async () => {
+  const w = world();
+  w.setPage(ENTRIES);
+  card(w, NAME_A).layout.choose("modern");
+  const a = card(w, NAME_A).makeDefault.tap();
+  cardButton(w, NAME_B, "Download again").focus();
+  w.state.locked = true;
+  w.puts()[0].respond(200, { layout: "modern" });
+  await Promise.all(a);
+  assert.strictEqual(w.status.hidden, true);
+  assert.notStrictEqual(w.doc.activeElement, w.heading);
+  w.rebuild();
+  assert.notStrictEqual(w.doc.activeElement, cardButton(w, NAME_B, "Download again"), "focus was put back on a page that is locked");
+});
