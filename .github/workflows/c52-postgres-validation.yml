@@ -1,9 +1,11 @@
 # C-52 / #518 review-branch validation (review only; not part of the main Tests workflow, and not a release gate).
 # Adapted from the historical PR #75 workflow (.github/workflows/pr75-postgres-validation.yml, last changed in commit 41dc1f9),
-# as the #518 assignment asks. It runs the full front-end and back-end suites, then the five PostgreSQL modules against a throwaway
+# as the #518 assignment asks. It runs the full front-end and back-end suites, then the eight PostgreSQL modules against a throwaway
 # PostgreSQL 18 container: TLS on, reachable only from localhost, synthetic data only. The container is created inside this job and
 # removed at the end. No repository secret, no Render, staging or production host, no deployment, no schedule, no paid service.
-# The job fails unless the five modules run exactly 30 tests with none skipped (25 before #534; #534 adds five interview-token tests).
+# The job fails unless the whole back-end suite reports no skipped test, and the eight PostgreSQL modules run exactly 60 tests with none skipped.
+# 60 = 30 in the five modules gated before #572 (25 before #534; #534 adds five interview-token tests), plus 21 revision tests in two modules
+# that were outside the gate (16 trigger, 5 default), plus 9 profile-save atomicity tests added by #572.
 name: C-52 PostgreSQL validation (review branch)
 
 on:
@@ -72,18 +74,24 @@ jobs:
             echo "CT_TEST_POSTGRES_URL=postgresql+psycopg://ct_test:${PW}@localhost:5432/ct_c52_test?sslmode=require"
           } >> "$GITHUB_ENV"
 
-      - name: Back-end tests (whole suite; the PostgreSQL modules run against PostgreSQL 18)
+      - name: Back-end tests (whole suite, zero skips; the PostgreSQL modules run against PostgreSQL 18)
         working-directory: backend
-        run: python -m unittest discover -s tests -t .
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -t . 2>&1 | tee "$RUNNER_TEMP/backend-whole.txt"
+          if grep -qE "\(skipped=[0-9]+" "$RUNNER_TEMP/backend-whole.txt"; then echo "The whole back-end suite reported a skipped test"; exit 1; fi
+          grep -qx "OK" "$RUNNER_TEMP/backend-whole.txt" || { echo "The whole back-end suite did not finish OK"; exit 1; }
 
-      - name: The five PostgreSQL modules must run 30 tests with none skipped
+      - name: The eight PostgreSQL modules must run 60 tests with none skipped
         working-directory: backend
         run: |
           set -o pipefail
           python -m unittest -v tests.test_postgres_migration tests.test_postgres_interview_discard_and_start \
             tests.test_postgres_delete_guard tests.test_postgres_concurrency tests.test_interview_deletion_postgres \
+            tests.test_postgres_revision_default tests.test_postgres_revision_trigger \
+            tests.test_postgres_profile_save_atomicity \
             2>&1 | tee "$RUNNER_TEMP/pg-modules.txt"
-          grep -qx "Ran 30 tests in .*" "$RUNNER_TEMP/pg-modules.txt" || { echo "Expected exactly 30 tests to run"; exit 1; }
+          grep -qx "Ran 60 tests in .*" "$RUNNER_TEMP/pg-modules.txt" || { echo "Expected exactly 60 tests to run"; exit 1; }
           grep -qx "OK" "$RUNNER_TEMP/pg-modules.txt" || { echo "The PostgreSQL modules did not finish OK"; exit 1; }
           if grep -q "skipped" "$RUNNER_TEMP/pg-modules.txt"; then echo "A PostgreSQL module was skipped"; exit 1; fi
 

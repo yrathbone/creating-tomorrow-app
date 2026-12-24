@@ -2735,6 +2735,7 @@ def clean_profile_links(items: list[LinkIn]) -> list[dict]:
 
 
 LINKS_RETRY = "We couldn’t load your saved links right now. Please try again in a moment."
+PROFILE_SAVE_RETRY = "We couldn’t save your name, contact line and links right now. Please try again in a moment."
 
 
 def _saved_links(db: Session, profile: CareerProfile) -> list[dict] | None:
@@ -2801,20 +2802,34 @@ async def update_profile(
     links = clean_profile_links(req.links) if req.links is not None else None
 
     profile = get_career_profile_or_404(db, current_user)
-    with schema_upgrade_guard(db, "Profile details"):
-        profile.display_name = display_name
-        profile.contact_line = contact_line
-        db.commit()
-        db.refresh(profile)
-        out = _profile_basics(profile)
-    if links is not None:
-        with schema_upgrade_guard(db, "Profile links", migration="0013"):
-            profile.profile_links = links
+    if links is None:
+        # Name and contact line only: the saved links are not written, so they stay as they are.
+        with schema_upgrade_guard(db, "Profile details"):
+            profile.display_name = display_name
+            profile.contact_line = contact_line
             db.commit()
             db.refresh(profile)
-        out["links"] = links
-    else:
+            out = _profile_basics(profile)
         out["links"] = _saved_links(db, profile)
+        return out
+    # The name, contact line and links are one save (#572): one transaction, so all three are saved together or none is.
+    # Two commits here would leave a new name and contact line saved beside the old links whenever the links write failed.
+    profile.display_name = display_name
+    profile.contact_line = contact_line
+    profile.profile_links = links
+    try:
+        db.commit()
+    except (OperationalError, ProgrammingError) as e:
+        if _is_missing_schema(e):
+            db.rollback()
+            raise HTTPException(
+                status_code=503,
+                detail="Profile details and links are not available yet: the database upgrade has not been applied.",
+            ) from e
+        raise _unknown_state(db, e, PROFILE_SAVE_RETRY) from e
+    db.refresh(profile)
+    out = _profile_basics(profile)
+    out["links"] = links
     return out
 
 
