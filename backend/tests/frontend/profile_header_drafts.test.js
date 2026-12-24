@@ -1,5 +1,6 @@
-// Resume-header draft protection (#548). In the My Career "Your resume header" form, the name, the city, phone and email, and the
-// link rows keep what the person typed through delayed, repeated and failed loads, a save in flight, and a closed account.
+// Resume-header draft protection (#548) and the save completion across the layout save (#550). In the My Career "Your resume header"
+// form, the name, the city, phone and email, and the link rows keep what the person typed through delayed, repeated and failed loads,
+// a save in flight, and a closed account. A Save that also saves the layout keeps the newer text and an honest status through that await.
 // Runs the real frontend/career/js/profileBasics.js in a bare VM with a small synthetic DOM, a stub authedFetch whose replies the
 // test resolves or rejects by hand, and stand-ins for the editor, the status strip and the layout save. Synthetic data only; no
 // browser and no network.  Run:  node --test backend/tests/frontend
@@ -150,12 +151,13 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function world() {
+function world(opts = {}) {
   const doc = makeDocument();
   const requests = [];
   const replies = [];
   const lock = { locked: false }; // stands in for login.js pageIsLocked()
   const layoutSaves = [];
+  const layoutReplies = []; // with opts.deferLayout, each layout save waits for the test to answer it (#550)
   const editorOpenings = [];
   const sandbox = {
     authedFetch: (url, opts) => {
@@ -167,7 +169,13 @@ function world() {
     document: doc,
     pageIsLocked: () => lock.locked,
     preferredResumeLayout: "classic",
-    savePreferredLayout: async (layout) => { layoutSaves.push(layout); return { ok: true, layout }; },
+    savePreferredLayout: (layout) => {
+      layoutSaves.push(layout);
+      if (!opts.deferLayout) return Promise.resolve({ ok: true, layout });
+      const reply = deferred();
+      layoutReplies.push(reply);
+      return reply.promise;
+    },
     setProfileEditorOpen: (open) => { editorOpenings.push(open); },
     renderProfileStatus: () => {},
   };
@@ -176,7 +184,7 @@ function world() {
   const el = (id) => doc.getElementById(id);
   const rows = () => doc.querySelectorAll("#profile-links-list .profile-link-row");
   return {
-    sandbox, doc, el, rows, requests, replies, lock, layoutSaves, editorOpenings,
+    sandbox, doc, el, rows, requests, replies, lock, layoutSaves, layoutReplies, editorOpenings,
     state: () => JSON.parse(JSON.stringify(vm.runInContext("profileBasics", sandbox))),
     rowValues: () => rows().map((r) => ({
       kind: r.querySelector(".profile-link-kind").value,
@@ -398,6 +406,7 @@ test("a save reply for a closed account changes nothing, shows nothing, and does
   assert.strictEqual(w.el("profile-basics-msg").hidden, true);
   assert.deepStrictEqual(w.layoutSaves, []);
   assert.deepStrictEqual(w.editorOpenings, []);
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, true, "Save stays off on a locked page (#550)");
 });
 
 test("a re-render while a header save runs does not change the form", async () => {
@@ -487,4 +496,192 @@ test("focus stays in the field being typed when a load or a save reply lands, an
   assert.strictEqual(w.doc.activeElement, w.el("profile-display-name"));
   const row = w.addLink();
   assert.strictEqual(w.doc.activeElement, row.querySelector(".profile-link-url"));
+});
+
+// ---- Save completion across the layout save (#550) ----
+// A Save that also saves the preferred layout awaits two requests. With deferLayout the test holds the layout save open, so typing, a
+// load, a lock or a reply can land inside that await. flush() lets the submit handler reach the layout save before the test answers it.
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const NEWER_SAVED_MSG = "Saved. Your newer text is still in the box and is not saved yet.";
+const SAVED_ADA = profile({ display_name: "Ada", contact_line: "London" });
+
+test("text typed in the name during the layout save is kept, reported as unsaved, and keeps the editor open", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "list";
+  const save = w.submit(); // the header request is replies[1]
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  assert.strictEqual(w.layoutSaves.length, 1, "the layout save is running");
+  w.el("profile-display-name").typeIn("Ada Lovelace"); // typed while the layout save runs
+  w.layoutReplies[0].resolve({ ok: true, layout: "list" });
+  await save;
+  assert.strictEqual(w.el("profile-display-name").value, "Ada Lovelace");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_SAVED_MSG);
+  assert.deepStrictEqual(w.editorOpenings, [], "the editor is not closed over unsaved text");
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, false);
+});
+
+test("a link edited during the layout save keeps the newer text and the editor open", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(profile({ display_name: "Ada", contact_line: "London", links: [SAVED_LINK] })));
+  w.el("profile-resume-layout").value = "list";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London", links: [SAVED_LINK] })));
+  await flush();
+  w.rows()[0].querySelector(".profile-link-url").typeIn("https://newer.example.test");
+  w.layoutReplies[0].resolve({ ok: true, layout: "list" });
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_SAVED_MSG);
+  assert.deepStrictEqual(w.rowValues(), [{ kind: "linkedin", label: "", url: "https://newer.example.test" }]);
+  assert.deepStrictEqual(w.editorOpenings, []);
+});
+
+test("a name cleared during the layout save is a deliberate edit, not a saved blank", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "list";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.el("profile-display-name").typeIn("");
+  w.layoutReplies[0].resolve({ ok: true, layout: "list" });
+  await save;
+  assert.strictEqual(w.el("profile-display-name").value, "");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_SAVED_MSG);
+  assert.deepStrictEqual(w.editorOpenings, []);
+});
+
+test("text typed back to the saved value during the layout save is no longer unsaved, and the editor closes", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-display-name").typeIn("Ada Lovelace");
+  w.el("profile-resume-layout").value = "list";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada Lovelace", contact_line: "London" })));
+  await flush();
+  w.el("profile-display-name").typeIn("Ada Lovelace X");
+  w.el("profile-display-name").typeIn("Ada Lovelace");
+  w.layoutReplies[0].resolve({ ok: true, layout: "list" });
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+});
+
+test("a load that lands during the layout save keeps the typed name, and that text is still reported as unsaved", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "list";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  const load = w.sandbox.loadProfileBasics(); // replies[2], answered while the layout save still runs
+  w.el("profile-display-name").typeIn("Ada Typed");
+  w.replies[2].resolve(replyOk(profile({ display_name: "Ada Saved", contact_line: "London" })));
+  await load;
+  w.layoutReplies[0].resolve({ ok: true, layout: "list" });
+  await save;
+  assert.strictEqual(w.el("profile-display-name").value, "Ada Typed");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_SAVED_MSG);
+  assert.deepStrictEqual(w.editorOpenings, []);
+});
+
+test("the page locked for another account during the layout save shows nothing, closes nothing, and keeps Save off", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-display-name").typeIn("Ada Lovelace");
+  w.el("profile-resume-layout").value = "list";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada Lovelace", contact_line: "London" })));
+  await flush();
+  w.lock.locked = true;
+  w.layoutReplies[0].resolve({ ok: true, layout: "list" });
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").hidden, true, "nothing from the old account is reported");
+  assert.deepStrictEqual(w.editorOpenings, []);
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, true, "Save stays off on a locked page");
+});
+
+test("a refused layout save is reported beside the saved header, and the editor stays open so the message is seen", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-display-name").typeIn("Ada Lovelace");
+  w.el("profile-resume-layout").value = "list";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada Lovelace", contact_line: "London" })));
+  await flush();
+  w.layoutReplies[0].resolve({ ok: false, message: "Couldn’t save that right now." });
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved. Layout: Couldn’t save that right now.");
+  assert.strictEqual(w.el("profile-basics-msg").className, "hint mc-saved");
+  assert.deepStrictEqual(w.editorOpenings, [], "the editor stays open over the layout message");
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, false);
+  assert.strictEqual(w.el("profile-display-name").value, "Ada Lovelace");
+});
+
+test("after a refused layout save, a second Save sends the header and the layout once more, then settles", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-display-name").typeIn("Ada Lovelace");
+  w.el("profile-resume-layout").value = "list";
+  const first = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada Lovelace", contact_line: "London" })));
+  await flush();
+  w.layoutReplies[0].resolve({ ok: false, message: "Couldn’t save that right now." });
+  await first;
+  const again = w.submit();
+  w.replies[2].resolve(replyOk(profile({ display_name: "Ada Lovelace", contact_line: "London" })));
+  await flush();
+  w.layoutReplies[1].resolve({ ok: true, layout: "list" });
+  await again;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+  assert.strictEqual(w.requests.length, 3, "one load and one header save per Save tap, nothing replayed");
+  assert.deepStrictEqual(w.layoutSaves, ["list", "list"]);
+});
+
+test("normal control: a save with a layout change and nothing typed says Saved and closes the editor", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "list";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.layoutReplies[0].resolve({ ok: true, layout: "list" });
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, false);
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+  assert.deepStrictEqual(w.layoutSaves, ["list"]);
+});
+
+test("a header save that fails in transit shows its error, keeps the typed text, saves no layout, and is not sent again", async () => {
+  const w = world();
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-display-name").typeIn("Ada Lovelace");
+  w.el("profile-resume-layout").value = "list";
+  const save = w.submit();
+  w.replies[1].reject(new Error("The connection dropped."));
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "The connection dropped.");
+  assert.strictEqual(w.el("profile-basics-msg").className, "hint error");
+  assert.strictEqual(w.el("profile-display-name").value, "Ada Lovelace");
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, false);
+  assert.deepStrictEqual(w.layoutSaves, [], "no layout save after an unknown header outcome");
+  assert.strictEqual(w.requests.length, 2, "nothing is sent again automatically");
+  assert.strictEqual(w.state().display_name, "Ada", "the saved name is not changed by a reply that never came");
+});
+
+test("repeated taps on Save while a save runs send one request, not two", async () => {
+  const w = world();
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-display-name").typeIn("Ada Lovelace");
+  const first = w.submit();
+  const second = w.submit(); // a repeated tap while Save is off
+  const reply = replyOk(profile({ display_name: "Ada Lovelace", contact_line: "London" }));
+  w.replies[1].resolve(reply);
+  if (w.replies[2]) w.replies[2].resolve(reply); // only reached if a repeated tap sent a second save
+  await Promise.all([first, second]);
+  assert.strictEqual(w.requests.length, 2, "one load and one save: a repeated tap sends nothing");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
 });
