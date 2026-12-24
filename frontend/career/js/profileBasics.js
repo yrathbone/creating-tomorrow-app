@@ -161,6 +161,22 @@ function fillProfileBasicsForm(shown) {
   return name || city || phone || email;
 }
 
+// True when a resume-header input holds text other than its saved value. Typing made after a save's reply is still unsaved (#550).
+function headerTextUnsaved() {
+  if (typeof document === "undefined") return false;
+  const parts = splitContactLine(profileBasics.contact_line);
+  const saved = {
+    "profile-display-name": profileBasics.display_name || "",
+    "profile-city": parts.city,
+    "profile-phone": parts.phone,
+    "profile-email": parts.email,
+  };
+  return Object.keys(saved).some((id) => {
+    const input = document.getElementById(id);
+    return !!input && input.value !== saved[id];
+  });
+}
+
 // Shows the saved values in the My Career card's own form. Called after a load, after the editor opens, and after a save.
 function renderProfileBasicsForm() {
   fillProfileBasicsForm();
@@ -357,6 +373,8 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
     e.preventDefault();
     const btn = document.getElementById("profile-basics-save-btn");
     const msg = document.getElementById("profile-basics-msg");
+    // A save already running, or a page locked for another account, sends nothing more: a repeated tap never replays the save (#550).
+    if (btn.disabled) return;
     btn.disabled = true;
     msg.hidden = true;
     const linksField = document.getElementById("profile-links-field");
@@ -373,36 +391,34 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
       headerActionsInFlight -= 1;
       headerEpoch += 1;
     }
-    // A reply for an account the page has left: nothing from it is shown, kept, or followed by the layout save.
-    if (result.stale) {
-      btn.disabled = false;
-      return;
-    }
-    let newerText = false;
+    // A reply for an account the page has left: nothing from it is shown, kept, or followed by the layout save. The page stays locked,
+    // so Save stays off: a locked page is never reactivated (#550).
+    if (result.stale || profilePageLocked()) return;
     if (result.ok) {
-      if (sendsLinks) {
-        if (linkRowsSnapshot() !== linksSent) newerText = true; // links changed during the save: the rows keep the newer text
-        else if (!hasBlankLinkRow()) linksEdited = false; // saved as shown: the rows follow the saved list again
-      }
-      const fieldsKept = fillProfileBasicsForm(sent);
-      newerText = fieldsKept || newerText;
+      // Links changed during the save keep the newer text. Links saved exactly as shown let the rows follow the saved list again.
+      if (sendsLinks && linkRowsSnapshot() === linksSent && !hasBlankLinkRow()) linksEdited = false;
+      fillProfileBasicsForm(sent);
     }
     // the preferred resume layout rides along with the header form
     const layoutSelect = document.getElementById("profile-resume-layout");
     let layoutNote = "";
     if (result.ok && layoutSelect && typeof savePreferredLayout === "function" && layoutSelect.value !== preferredResumeLayout) {
       const layoutResult = await savePreferredLayout(layoutSelect.value);
+      // The page may have been locked during the layout save: its reply is not shown, kept or reported (#550).
+      if (profilePageLocked()) return;
       if (!layoutResult.ok) layoutNote = " Layout: " + layoutResult.message;
     }
+    // Read after every await, so text typed or links changed during the layout save are still reported as unsaved (#550).
+    const newerText = result.ok && (headerTextUnsaved() || (sendsLinks && linkRowsSnapshot() !== linksSent));
     btn.disabled = false;
-    msg.textContent = (result.ok ? "Saved." : result.message) + layoutNote + (result.ok && newerText ? NEWER_HEADER_TEXT_NOT_SAVED : "");
+    msg.textContent = (result.ok ? "Saved." : result.message) + layoutNote + (newerText ? NEWER_HEADER_TEXT_NOT_SAVED : "");
     msg.className = result.ok ? "hint mc-saved" : "hint error";
     msg.hidden = false;
     if (result.ok) {
       renderProfileBasicsForm();
       if (typeof renderProfileStatus === "function") renderProfileStatus(); // the strip shows the saved links and contact
-      // The editor closes only when nothing typed is still unsaved, so newer text is never hidden behind a closed editor.
-      if (!newerText && typeof setProfileEditorOpen === "function") setProfileEditorOpen(false); // the strip above shows the saved values
+      // The editor closes only when nothing typed is unsaved and the layout save did not fail, so neither is hidden behind it (#550).
+      if (!newerText && !layoutNote && typeof setProfileEditorOpen === "function") setProfileEditorOpen(false); // the strip above shows the saved values
     }
   });
 }
