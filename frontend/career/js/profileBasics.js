@@ -28,10 +28,22 @@ let appliedLoadSeq = 0;
 let summaryActionsInFlight = 0;
 let summaryEpoch = 0;
 
+// Resume-header typing and load order (#548). headerEdited[key] is true from the first input event in that field until its text
+// matches what is saved. A load fills only a field the person has not typed in, so a deliberate blank edit is kept as well.
+const headerEdited = { name: false, city: false, phone: false, email: false };
+// linksEdited is true from the first change to the link rows (typing, a kind change, Add or Remove) until those rows are saved as shown.
+let linksEdited = false;
+// headerActionsInFlight counts header saves still running. headerEpoch changes when one starts or finishes. A load that began before that
+// point does not apply the saved name, contact line or links, so an older reply never reverts a newer save.
+let headerActionsInFlight = 0;
+let headerEpoch = 0;
+
 async function loadProfileBasics() {
   const seq = ++loadSeq;
   const epoch = summaryEpoch;
+  const headerEpochAtStart = headerEpoch;
   let applySummary = false;
+  let applyHeader = false;
   try {
     const res = await authedFetch("/api/career/profile");
     if (!res.ok) return; // e.g. the database upgrade is not applied yet: forms simply stay empty
@@ -41,15 +53,18 @@ async function loadProfileBasics() {
     appliedLoadSeq = seq;
     // The headline and summary apply only when no save or clear is running and none has finished since this load began.
     applySummary = summaryActionsInFlight === 0 && epoch === summaryEpoch;
+    // The name, contact line and links follow the same rule (#548).
+    applyHeader = headerActionsInFlight === 0 && headerEpochAtStart === headerEpoch;
     profileBasics = {
-      display_name: data.display_name || null,
-      contact_line: data.contact_line || null,
-      links: Array.isArray(data.links) ? data.links : null, // null: links need migration 0013
+      display_name: applyHeader ? (data.display_name || null) : profileBasics.display_name,
+      contact_line: applyHeader ? (data.contact_line || null) : profileBasics.contact_line,
+      links: applyHeader ? (Array.isArray(data.links) ? data.links : null) : profileBasics.links, // null: links need migration 0013
       headline: applySummary ? (data.headline || null) : profileBasics.headline,
       summary: applySummary ? (data.summary || null) : profileBasics.summary,
     };
   } catch (err) {
-    // Prefill is a convenience: never block or break the dashboard over it.
+    // Prefill is a convenience: never block or break the dashboard over it. A page closed for another account shows nothing from it.
+    if (profilePageLocked()) return;
   }
   renderProfileBasicsForm();
   if (applySummary) renderProfileSummaryForm();
@@ -113,21 +128,42 @@ function prefillResumeHeader(nameInput, contactInput) {
   if (contactInput && !contactInput.value.trim() && contactText) contactInput.value = contactText;
 }
 
-// Shows the saved values in the My Career card's own form.
-function renderProfileBasicsForm() {
-  if (typeof document === "undefined") return;
-  const name = document.getElementById("profile-display-name");
-  if (name) name.value = profileBasics.display_name || "";
+// Fills one resume-header input from what is saved (#548). With `shown` undefined (a load or a re-render) the input takes the saved value
+// unless the person has typed in it. With `shown`, the text the save sent, it takes the saved value only while it still holds that text,
+// so newer typing is kept. A kept field is left untouched (the caret stays put). Returns true when kept text still differs from what is saved.
+function fillHeaderInput(input, key, saved, shown) {
+  if (!input) return false;
+  const keep = shown !== undefined ? input.value !== shown : headerEdited[key];
+  if (keep) {
+    headerEdited[key] = input.value !== saved;
+    return input.value !== saved;
+  }
+  if (input.value !== saved) input.value = saved;
+  headerEdited[key] = false;
+  return false;
+}
+
+// Shows the saved values in the My Career card's own form and never replaces what the person has typed (#548). While a header save is
+// running the form holds still: the save's reply settles it in the submit handler. Returns true when typed text is still unsaved.
+function fillProfileBasicsForm(shown) {
+  if (typeof document === "undefined") return false;
+  if (shown === undefined && headerActionsInFlight > 0) return false;
+  const shownOf = (key) => (shown === undefined ? undefined : shown[key]);
   const parts = splitContactLine(profileBasics.contact_line);
-  const city = document.getElementById("profile-city");
-  const phone = document.getElementById("profile-phone");
-  const email = document.getElementById("profile-email");
-  if (city) city.value = parts.city;
-  if (phone) phone.value = parts.phone;
-  if (email) email.value = parts.email;
+  const name = fillHeaderInput(document.getElementById("profile-display-name"), "name", profileBasics.display_name || "", shownOf("name"));
+  const city = fillHeaderInput(document.getElementById("profile-city"), "city", parts.city, shownOf("city"));
+  const phone = fillHeaderInput(document.getElementById("profile-phone"), "phone", parts.phone, shownOf("phone"));
+  const email = fillHeaderInput(document.getElementById("profile-email"), "email", parts.email, shownOf("email"));
+  // The links follow the saved list until the person changes a row. A list the server did not send (null) is not read as empty.
   const field = document.getElementById("profile-links-field");
-  if (field) field.hidden = profileBasics.links === null;
-  renderLinkRows(profileBasics.links || []);
+  if (field && !linksEdited) field.hidden = profileBasics.links === null;
+  if (!linksEdited && profileBasics.links !== null) renderLinkRows(profileBasics.links);
+  return name || city || phone || email;
+}
+
+// Shows the saved values in the My Career card's own form. Called after a load, after the editor opens, and after a save.
+function renderProfileBasicsForm() {
+  fillProfileBasicsForm();
 }
 
 function renderLinkRows(links) {
@@ -178,6 +214,7 @@ function addLinkRow(link) {
   remove.className = "btn-danger profile-link-remove";
   remove.textContent = "Remove";
   remove.addEventListener("click", () => {
+    markLinksEdited();
     parkLinkControls();
     row.remove();
     updateAddLinkButton();
@@ -237,15 +274,32 @@ function placeLinkControls() {
   if (add && actions) actions.prepend(add);
 }
 
-// The links as the form holds them now. A row with no address is left out.
-function readLinkRows() {
+// Any change to a link row is the person's edit, so a load no longer rebuilds the rows over it (#548).
+function markLinksEdited() {
+  linksEdited = true;
+}
+
+// Every row as the form holds it, including a row with no address yet (an intentional blank the person has not filled in).
+function readAllLinkRows() {
   return Array.from(document.querySelectorAll("#profile-links-list .profile-link-row"))
     .map((row) => ({
       kind: row.querySelector(".profile-link-kind").value,
       label: row.querySelector(".profile-link-label").value,
       url: row.querySelector(".profile-link-url").value,
-    }))
-    .filter((link) => link.url.trim());
+    }));
+}
+
+function linkRowsSnapshot() {
+  return JSON.stringify(readAllLinkRows());
+}
+
+function hasBlankLinkRow() {
+  return readAllLinkRows().some((link) => !link.url.trim());
+}
+
+// The links as the form holds them now, for the save. A row with no address is left out.
+function readLinkRows() {
+  return readAllLinkRows().filter((link) => link.url.trim());
 }
 
 // Saves through PUT /api/career/profile (owner comes from the sign-in, never from this request).
@@ -261,11 +315,14 @@ async function saveProfileBasics(displayName, contactLine, links) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+    // A reply for an account the page has left is not shown, kept or reported as this one's result (#548).
     if (!res.ok) {
+      if (profilePageLocked()) return { ok: false, stale: true };
       const data = await res.json().catch(() => ({}));
       return { ok: false, message: typeof data.detail === "string" ? data.detail : "Couldn’t save that right now." };
     }
     const data = await res.json();
+    if (profilePageLocked()) return { ok: false, stale: true };
     // spread first: the headline and summary are saved on their own route and are kept as they are here
     profileBasics = {
       ...profileBasics,
@@ -275,11 +332,27 @@ async function saveProfileBasics(displayName, contactLine, links) {
     };
     return { ok: true };
   } catch (err) {
+    if (profilePageLocked()) return { ok: false, stale: true };
     return { ok: false, message: (err && err.message) || "Couldn’t save that right now." };
   }
 }
 
+// Typing in a header input marks it as the person's, so a load or a re-render never replaces it (#548). Any change in a link row counts too.
+const NEWER_HEADER_TEXT_NOT_SAVED = " Your newer text is still in the box and is not saved yet.";
 if (typeof document !== "undefined" && document.getElementById("profile-basics-form")) {
+  const nameInput = document.getElementById("profile-display-name");
+  const cityInput = document.getElementById("profile-city");
+  const phoneInput = document.getElementById("profile-phone");
+  const emailInput = document.getElementById("profile-email");
+  nameInput.addEventListener("input", () => { headerEdited.name = true; });
+  cityInput.addEventListener("input", () => { headerEdited.city = true; });
+  phoneInput.addEventListener("input", () => { headerEdited.phone = true; });
+  emailInput.addEventListener("input", () => { headerEdited.email = true; });
+  const linksList = document.getElementById("profile-links-list");
+  if (linksList) {
+    linksList.addEventListener("input", markLinksEdited);
+    linksList.addEventListener("change", markLinksEdited);
+  }
   document.getElementById("profile-basics-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = document.getElementById("profile-basics-save-btn");
@@ -287,15 +360,33 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
     btn.disabled = true;
     msg.hidden = true;
     const linksField = document.getElementById("profile-links-field");
-    const result = await saveProfileBasics(
-      document.getElementById("profile-display-name").value,
-      joinContactLine(
-        document.getElementById("profile-city").value,
-        document.getElementById("profile-phone").value,
-        document.getElementById("profile-email").value
-      ),
-      linksField && !linksField.hidden ? readLinkRows() : null
-    );
+    // What the form holds as the save begins. Text typed after this point is newer than the reply and is kept when the reply lands.
+    const sent = { name: nameInput.value, city: cityInput.value, phone: phoneInput.value, email: emailInput.value };
+    const sendsLinks = !!linksField && !linksField.hidden;
+    const linksSent = sendsLinks ? linkRowsSnapshot() : null;
+    headerActionsInFlight += 1;
+    headerEpoch += 1;
+    let result;
+    try {
+      result = await saveProfileBasics(sent.name, joinContactLine(sent.city, sent.phone, sent.email), sendsLinks ? readLinkRows() : null);
+    } finally {
+      headerActionsInFlight -= 1;
+      headerEpoch += 1;
+    }
+    // A reply for an account the page has left: nothing from it is shown, kept, or followed by the layout save.
+    if (result.stale) {
+      btn.disabled = false;
+      return;
+    }
+    let newerText = false;
+    if (result.ok) {
+      if (sendsLinks) {
+        if (linkRowsSnapshot() !== linksSent) newerText = true; // links changed during the save: the rows keep the newer text
+        else if (!hasBlankLinkRow()) linksEdited = false; // saved as shown: the rows follow the saved list again
+      }
+      const fieldsKept = fillProfileBasicsForm(sent);
+      newerText = fieldsKept || newerText;
+    }
     // the preferred resume layout rides along with the header form
     const layoutSelect = document.getElementById("profile-resume-layout");
     let layoutNote = "";
@@ -304,13 +395,14 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
       if (!layoutResult.ok) layoutNote = " Layout: " + layoutResult.message;
     }
     btn.disabled = false;
-    msg.textContent = (result.ok ? "Saved." : result.message) + layoutNote;
+    msg.textContent = (result.ok ? "Saved." : result.message) + layoutNote + (result.ok && newerText ? NEWER_HEADER_TEXT_NOT_SAVED : "");
     msg.className = result.ok ? "hint mc-saved" : "hint error";
     msg.hidden = false;
     if (result.ok) {
       renderProfileBasicsForm();
       if (typeof renderProfileStatus === "function") renderProfileStatus(); // the strip shows the saved links and contact
-      if (typeof setProfileEditorOpen === "function") setProfileEditorOpen(false); // the strip above shows the saved values
+      // The editor closes only when nothing typed is still unsaved, so newer text is never hidden behind a closed editor.
+      if (!newerText && typeof setProfileEditorOpen === "function") setProfileEditorOpen(false); // the strip above shows the saved values
     }
   });
 }
@@ -417,6 +509,7 @@ if (typeof document !== "undefined" && document.getElementById("profile-summary-
 
 if (typeof document !== "undefined" && document.getElementById("profile-link-add-btn")) {
   document.getElementById("profile-link-add-btn").addEventListener("click", () => {
+    markLinksEdited();
     const row = addLinkRow(null);
     if (row) row.querySelector(".profile-link-url").focus();
   });
