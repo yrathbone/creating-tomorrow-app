@@ -871,7 +871,13 @@ async def suggest_skill_tidy(
     long. Nothing changes until the candidate approves each one in the page,
     which saves through the normal PUT /skills/{id}."""
     profile = get_career_profile_or_404(db, current_user)
-    entries = db.query(Skill).filter_by(career_profile_id=profile.id).order_by(Skill.created_at.desc()).all()
+    # A skill tied to a role that still needs confirmation is held back before any candidate is built, so its name and sentence
+    # never reach the AI. A failed check is refused here with a retry-safe 503, before any provider call.
+    flagged = _flagged_role_ids(db, profile)
+    entries = [
+        s for s in db.query(Skill).filter_by(career_profile_id=profile.id).order_by(Skill.created_at.desc()).all()
+        if s.experience_id not in flagged
+    ]
     candidates = tidy_candidates([_skill_to_dict(s) for s in entries])
     if not candidates:
         return {"suggestions": []}
