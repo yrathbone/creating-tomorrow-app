@@ -359,6 +359,8 @@ const NEWER_HEADER_TEXT_NOT_SAVED = " Your newer text is still in the box and is
 // The header save sends its layout with the name and contact details (#558). The layout is confirmed only when the server's reply names the
 // layout that was asked for. A reply overtaken by a newer default says so, and the editor stays open. Nothing is sent again automatically.
 const HEADER_LAYOUT_NOT_CONFIRMED = "Layout: not confirmed. A newer default was saved first, so the layout you chose here is not saved. Check Preferred Resume Layout, then press Save to send it again.";
+// A reply that names no layout confirms nothing either (#562). The default, the menu's choice and the editor stay as they were.
+const HEADER_LAYOUT_REPLY_NOT_CONFIRMED = "Layout: not confirmed. The reply from the server did not name a layout, so the layout you chose here is not confirmed as saved. Check Preferred Resume Layout, then press Save to send it again.";
 const NEWER_LAYOUT_NOT_SAVED = " Your newer layout choice is still in Preferred Resume Layout and is not saved yet.";
 
 // True when the layout menu holds a choice that is neither the saved default nor a layout this save asked for (#558). `requested` is that layout,
@@ -426,7 +428,9 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
       const layoutResult = await savePreferredLayout(layoutSent, layoutSelect);
       // The page may have been locked during the layout save: its reply is not shown, kept or reported (#550, #552).
       if (profilePageLocked() || layoutResult.stale) return;
-      if (!layoutResult.ok) layoutNote = " Layout: " + layoutResult.message;
+      // A reply that names no layout is not confirmed, and the editor stays open (#562). A failed save reports its own message.
+      if (layoutResult.unconfirmed) layoutNote = " " + HEADER_LAYOUT_REPLY_NOT_CONFIRMED;
+      else if (!layoutResult.ok) layoutNote = " Layout: " + layoutResult.message;
       // A reply that names another layout was overtaken by a newer default. It confirms nothing about the layout asked for (#558).
       else if (normalizeResumeLayout(layoutResult.layout) !== normalizeResumeLayout(layoutSent)) layoutNote = " " + HEADER_LAYOUT_NOT_CONFIRMED;
     }

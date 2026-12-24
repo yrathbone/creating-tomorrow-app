@@ -38,6 +38,14 @@ function layoutUnconfirmedMessage() {
   return "A newer default was saved first, so this save is not confirmed. Check the menu, then press Make default to save it.";
 }
 
+// The layout a reply names, or null when it names none of the three (#562). Only a named layout confirms anything: a reply without one is never read as Classic.
+function layoutReplyValue(value) {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(RESUME_LAYOUT_NAMES, value) ? value : null;
+}
+
+// A save whose reply names no layout confirms nothing either. The saved default, the menu's choice and the editor stay as they were (#562).
+const LAYOUT_REPLY_NOT_CONFIRMED = "The reply from the server did not name a layout, so this layout is not confirmed as saved. Your saved default is unchanged. Check the menu, then press Make default to try again.";
+
 // Every menu marked data-resume-layout shows the saved choice, except a menu the person has changed: that choice stays (#552).
 function applyPreferredLayout() {
   if (typeof document === "undefined" || layoutPageLocked()) return;
@@ -97,7 +105,8 @@ async function loadResumeLayoutPreference() {
     const res = await authedFetch("/api/career/resume-layout");
     if (res.ok) {
       const data = await res.json();
-      loaded = normalizeResumeLayout(data.layout);
+      // A reply that names no layout leaves the confirmed default as it is (#562).
+      loaded = layoutReplyValue(data && data.layout);
     }
   } catch (err) {
     // A convenience only: stay on the current choice and never block the dashboard.
@@ -129,12 +138,16 @@ async function savePreferredLayout(layout, menu) {
       if (layoutPageLocked()) return { ok: false, stale: true };
       return { ok: false, message: typeof body.detail === "string" ? body.detail : "Couldn’t save that right now." };
     }
-    const data = await res.json();
+    const data = await res.json().catch(() => null); // a reply that is not JSON names no layout either (#562)
     if (layoutPageLocked()) return { ok: false, stale: true };
+    // Only a layout the reply names confirms anything. A reply that names none (for example {}) is not read as Classic: the saved default,
+    // the menu's choice and the editor stay as they were, and nothing is sent again (#562).
+    const named = layoutReplyValue(data && data.layout);
+    if (named === null) return { ok: false, unconfirmed: true, message: LAYOUT_REPLY_NOT_CONFIRMED };
     // An older save whose reply arrives after a newer save was applied does not replace the newer choice.
     if (seq < layoutAppliedSaveSeq) return { ok: true, layout: preferredResumeLayout };
     layoutAppliedSaveSeq = seq;
-    preferredResumeLayout = normalizeResumeLayout(data.layout);
+    preferredResumeLayout = named;
     if (menu && menu.value === wanted) layoutChosenMenus.delete(menu);
     applyPreferredLayout();
     return { ok: true, layout: preferredResumeLayout };
