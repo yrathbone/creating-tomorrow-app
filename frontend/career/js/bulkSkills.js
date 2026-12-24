@@ -4,7 +4,9 @@
 // "Save these skills", and rows that fail stay in the list so they can be saved again
 // without re-saving the ones that worked.
 // A save whose reply was lost may still have been saved (#574). Its name is held as "not confirmed": it is not sent again until the saved
-// list, read from the server, shows whether it was saved. A read that fails confirms nothing, so the name stays held.
+// list, read from the server, shows it. A read that fails, or a list that does not show it yet, confirms nothing, so the name stays held (#576).
+// A server error or timeout (5xx or 408) may also come after the save was committed, so it is held the same way and the batch stops (#576).
+// This route has no verified answer that is returned before any write, so no 5xx is read as a refusal here (the layout route differs; see resumeLayout.js).
 // Relies on authedFetch()/formatErrorDetail()/loadSkills() and the global allSkills from login.js.
 //
 // The helpers at the top are pure (no DOM) so the tests can load them in a bare VM.
@@ -33,7 +35,7 @@ const BULK_STATUS_TEXT = {
   ready: "Ready to save.",
   existing: "Already in your skills. It will not be saved again.",
   repeat: "Listed earlier in this batch. It will not be saved again.",
-  unconfirmed: "We couldn’t confirm whether this skill was saved. It is not sent again until your saved skills can be checked. Press Save to check.",
+  unconfirmed: "We couldn’t confirm whether this skill was saved. It is not sent again while your saved skills do not show it. Press Save to check.",
   empty: "Empty. Add a name, or remove this row.",
   too_long_words: "Keep a skill to 4 words or fewer.",
   too_long_chars: "Too long. Keep a skill under 300 characters.",
@@ -250,18 +252,17 @@ function prepareBulkRows(text) {
   }
 
   // Settles held saves against a list the server answered with (#574). A name the list holds was saved: its row leaves the list, or it is counted
-  // when no row for it is on screen. A name the list does not hold was not saved, so it may be saved again. Without a list nothing is settled.
-  // Returns how many held saves were confirmed with no row on screen.
+  // when no row for it is on screen. A name the list does not hold is NOT proven to have failed: the original request may still be waiting to be
+  // committed on the server, so it stays held (#576). Without a list nothing is settled. Returns how many held saves were confirmed with no row on screen.
   function settleUnconfirmed(listRead, savedIds) {
     if (!listRead) return 0;
     const onList = new Set(existingNames().map(bulkKey));
     let confirmedOffScreen = 0;
     for (const key of [...unconfirmedKeys]) {
-      if (onList.has(key)) {
-        const onScreen = rows.filter((r) => r.key === key);
-        if (onScreen.length) onScreen.forEach((r) => savedIds.add(r.id));
-        else confirmedOffScreen += 1;
-      }
+      if (!onList.has(key)) continue;
+      const onScreen = rows.filter((r) => r.key === key);
+      if (onScreen.length) onScreen.forEach((r) => savedIds.add(r.id));
+      else confirmedOffScreen += 1;
       unconfirmedKeys.delete(key);
     }
     return confirmedOffScreen;
@@ -335,6 +336,13 @@ function prepareBulkRows(text) {
           stopMessage = "Your sign-in has ended. Sign in again, then save these skills again.";
           break;
         }
+        if (!res.ok && (res.status === 408 || res.status >= 500)) {
+          // A server error or timeout may come after the row was committed, so it is not a refusal. The name is held until the list shows it,
+          // and the batch stops here: nothing after an uncertain save is sent in this press (#576).
+          lost.set(row.id, row.key);
+          stopMessage = "The server did not confirm this save, so it may or may not have been saved. Nothing after it was sent.";
+          break;
+        }
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
           failures.set(row.id, typeof formatErrorDetail === "function"
@@ -379,7 +387,7 @@ function prepareBulkRows(text) {
     const pieces = [];
     if (saved) pieces.push("Saved " + saved + (saved === 1 ? " skill" : " skills") + ".");
     if (failed) pieces.push(failed + (failed === 1 ? " skill" : " skills") + " could not be saved. Fix or try again.");
-    if (stillHeld) pieces.push(stillHeld + (stillHeld === 1 ? " skill" : " skills") + " not confirmed as saved. Press Save to check your saved skills before saving again.");
+    if (stillHeld) pieces.push(stillHeld + (stillHeld === 1 ? " skill" : " skills") + " not confirmed as saved. It stays held until your saved skills show it. Press Save to check again.");
     if (stopMessage) pieces.push(stopMessage);
     setResult(pieces.join(" ") || "Nothing was saved.");
   });

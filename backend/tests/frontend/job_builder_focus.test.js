@@ -331,7 +331,8 @@ test("Make this my default gives the button its focus back after saving, and onl
   assert.strictEqual(await press(), 1);
   const src = read("js", "resumeLayout.js");
   assert.match(src, /const hadFocus = document\.activeElement === btn;/); // only when the button had focus before it was disabled
-  assert.match(src, /if \(hadFocus && typeof btn\.focus === "function"\) btn\.focus\(\{ preventScroll: true \}\);/);
+  // (#576) A late answer (one that arrives after the tap said "not confirmed yet") does not move focus: the focus line also checks !late.
+  assert.match(src, /if \(!late && hadFocus && typeof btn\.focus === "function"\) btn\.focus\(\{ preventScroll: true \}\);/);
 });
 
 test("the Continue button says Continue comparison; the job is named for screen readers and on hover", () => {

@@ -296,7 +296,9 @@ test("#532: a partial failure keeps the failed row with its message, unlocks the
   await pasteAndCheck(byId, "SQL\nExcel\nWriting");
   const save = fire(byId["bulk-skill-save-btn"], "click");
   await answer(requests, 0, SAVED);
-  await answer(requests, 1, { ok: false, status: 500, json: async () => ({ detail: "Synthetic server error." }) });
+  // (#576) A 500 may come after the row was committed, so it is held rather than refused; see bulk_skills_held.test.js. This test keeps a
+  // definite refusal (422), which the server answers before any save happens.
+  await answer(requests, 1, { ok: false, status: 422, json: async () => ({ detail: "Synthetic server error." }) });
   await answer(requests, 2, SAVED);
   await save;
 

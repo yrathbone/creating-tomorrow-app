@@ -288,7 +288,7 @@ test("a save that fails keeps the confirmed choice and the person's menu choice,
   assert.strictEqual(w.msg.hidden, false);
 });
 
-test("a save whose request fails on the network reports the failure and keeps the choices", async () => {
+test("a save whose request fails on the network reports that it is not confirmed and keeps the choices (#576)", async () => {
   const w = world();
   w.job.choose("modern");
   const clicked = w.jobBtn.click();
@@ -296,7 +296,9 @@ test("a save whose request fails on the network reports the failure and keeps th
   await Promise.all(clicked);
   assert.strictEqual(w.pref(), "classic");
   assert.strictEqual(w.job.value, "modern");
-  assert.strictEqual(w.msg.textContent, "network down");
+  // (#576) The network error is no longer shown as the answer: the request may have been committed, so the page says it is not confirmed.
+  assert.match(w.msg.textContent, /couldn’t confirm/i);
+  assert.doesNotMatch(w.msg.textContent, /network down/, "the lost reply is not reported as a plain failure");
   assert.strictEqual(w.jobBtn.disabled, false);
 });
 

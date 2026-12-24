@@ -117,34 +117,89 @@ async function loadResumeLayoutPreference() {
   applyPreferredLayout();
 }
 
-// Saves the confirmed choice. Resolves { ok: true, layout }, { ok: false, message }, or { ok: false, stale: true } when the page was closed for
-// another account: a stale reply is not shown, kept, focused or reported. A save is sent once and is never replayed (#552).
+// Saves the confirmed choice. Resolves { ok: true, layout }, { ok: false, message }, { ok: false, unresolved: true, message }, or { ok: false, stale: true }
+// when the page was closed for another account: a stale reply is not shown, kept, focused or reported. A save is sent once and is never replayed (#552).
 // `menu` is the menu the choice came from: once it is saved, that menu follows the default again unless it was changed since the tap.
-// Saves are sent one at a time, in the order they were asked for (#574). Each waits for the save before it to finish, so the server commits them
-// in the order their replies are applied, whichever menu or the profile editor asked. A save that fails never blocks the next one.
+// `onLate`, when given, receives the answer to a save whose tap already reported "not confirmed yet" (#576).
+// Saves are sent one at a time, in the order they were asked for (#574). A save waits for the one before it, for at most LAYOUT_WAIT_MS (#576).
+// A save whose outcome is not known (a lost reply, a server error, or no answer in time) holds every later default save until a definite answer
+// arrives for it. A timer or a read of the saved default never releases a held save (#576). A save that is refused (for example 409) does not hold.
+const LAYOUT_WAIT_MS = 20000;
+const LAYOUT_LOST_REPLY_MESSAGE = "We couldn’t confirm whether this default was saved, because the reply was lost. Later default changes wait for the server’s answer. Reload the page to check the saved default.";
+const LAYOUT_NO_ANSWER_MESSAGE = "The server has not confirmed this default yet, so it is not confirmed as saved. Reload the page to check the saved default.";
+const LAYOUT_SERVER_ERROR_MESSAGE = "The server did not confirm this default, so it may or may not have been saved. Reload the page to check the saved default before changing it again.";
+const LAYOUT_HELD_MESSAGE = "An earlier default change is not confirmed yet, so this change was not sent. Your saved default is not changed by this attempt. Reload the page to check the saved default.";
 let layoutWriteChain = Promise.resolve();
+// True from the moment a default save is sent until the server gives a definite answer to it. While it is true, no other default save is sent (#576).
+let layoutOutcomeUnknown = false;
 
-async function savePreferredLayout(layout, menu) {
+// Settles to { answered: true, value } when `promise` settles within `ms`, or { answered: false } when the time runs out first. The timer releases
+// nothing by itself: a caller that gets { answered: false } reports "not confirmed" and holds what follows.
+function layoutAnswerWithin(promise, ms) {
+  return new Promise((resolve) => {
+    const handle = typeof setTimeout === "function" ? setTimeout(() => resolve({ answered: false }), ms) : null;
+    const done = (value) => {
+      if (handle !== null && typeof clearTimeout === "function") clearTimeout(handle);
+      resolve(value);
+    };
+    promise.then((value) => done({ answered: true, value }), () => done({ answered: false }));
+  });
+}
+
+async function savePreferredLayout(layout, menu, onLate) {
   const wanted = normalizeResumeLayout(layout);
   if (layoutPageLocked()) return { ok: false, stale: true };
-  // Counted from the tap, so a load that lands while this save waits its turn is still dropped (#574). With no save pending, the request is
-  // sent at once, as before; otherwise it waits for the chain.
+  // Counted from the tap, so a load that lands while this save waits its turn is still dropped (#574). With no save pending, nothing waits: the
+  // request is sent at once, as before.
   const idle = layoutSavesInFlight === 0;
   layoutSavesInFlight += 1;
   layoutEpoch += 1;
-  const run = idle ? sendPreferredLayoutSave(wanted, menu) : layoutWriteChain.then(() => sendPreferredLayoutSave(wanted, menu));
-  layoutWriteChain = run.catch(() => {});
+  const previous = layoutWriteChain;
+  let endTurn = () => {};
+  layoutWriteChain = new Promise((resolve) => { endTurn = resolve; });
   try {
-    return await run;
+    if (!idle) {
+      // An earlier save is still pending. The wait is bounded: past it, this save is not sent, and the page says so (#576).
+      const earlier = await layoutAnswerWithin(previous, LAYOUT_WAIT_MS);
+      if (layoutPageLocked()) return { ok: false, stale: true };
+      if (!earlier.answered) return { ok: false, unresolved: true, message: LAYOUT_HELD_MESSAGE };
+    }
+    if (layoutPageLocked()) return { ok: false, stale: true };
+    // Nothing is sent while an earlier save's outcome is not known: its late reply could land after this save and overwrite it (#576).
+    if (layoutOutcomeUnknown) return { ok: false, unresolved: true, message: LAYOUT_HELD_MESSAGE };
+    return await sendPreferredLayoutSaveWithinBound(wanted, menu, onLate);
   } finally {
     layoutSavesInFlight -= 1;
     layoutEpoch += 1;
+    endTurn();
   }
+}
+
+// Sends one save and waits for its answer for at most LAYOUT_WAIT_MS. Past that, this tap reports "not confirmed yet". The save stays unresolved
+// (layoutOutcomeUnknown stays true): its answer, if one ever comes, is still applied and is reported to `onLate`, and only that answer releases
+// the saves held behind it (#576).
+async function sendPreferredLayoutSaveWithinBound(wanted, menu, onLate) {
+  const request = sendPreferredLayoutSave(wanted, menu);
+  const answer = await layoutAnswerWithin(request, LAYOUT_WAIT_MS);
+  if (answer.answered) return answer.value;
+  request.then((late) => {
+    if (late && !late.stale && typeof onLate === "function" && !layoutPageLocked()) onLate(late);
+  }, () => {});
+  return { ok: false, unresolved: true, message: LAYOUT_NO_ANSWER_MESSAGE };
+}
+
+// Whether a server answer leaves the outcome of a save unknown (#576). A 500, 502, 504 or 408 may come after the save was committed. A 503 is
+// answered before any write (the schema check rolls back and refuses, see the server's schema_upgrade_guard), and any other 4xx is a refusal:
+// in both cases nothing was saved, so the next save is not held.
+function layoutAnswerIsUncertain(status) {
+  return status === 408 || (status >= 500 && status !== 503);
 }
 
 async function sendPreferredLayoutSave(wanted, menu) {
   if (layoutPageLocked()) return { ok: false, stale: true };
   const seq = ++layoutSaveSeq;
+  // From the send until a definite answer, this save's outcome is not known, so later default saves are held (#576).
+  layoutOutcomeUnknown = true;
   try {
     const res = await authedFetch("/api/career/resume-layout", {
       method: "PUT",
@@ -155,8 +210,15 @@ async function sendPreferredLayoutSave(wanted, menu) {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       if (layoutPageLocked()) return { ok: false, stale: true };
+      // A server error or timeout may come after the save was committed, so its outcome stays unknown and the saved default is read back (#576).
+      if (layoutAnswerIsUncertain(res.status)) {
+        readBackLayoutAfterLostReply(seq).catch(() => {});
+        return { ok: false, unresolved: true, message: LAYOUT_SERVER_ERROR_MESSAGE };
+      }
+      layoutOutcomeUnknown = false; // a refusal: the server answered and saved nothing
       return { ok: false, message: typeof body.detail === "string" ? body.detail : "Couldn’t save that right now." };
     }
+    layoutOutcomeUnknown = false; // the server answered, so the outcome is known
     const data = await res.json().catch(() => null); // a reply that is not JSON names no layout either (#562)
     if (layoutPageLocked()) return { ok: false, stale: true };
     // Only a layout the reply names confirms anything. A reply that names none (for example {}) is not read as Classic: the saved default,
@@ -172,11 +234,15 @@ async function sendPreferredLayoutSave(wanted, menu) {
     return { ok: true, layout: preferredResumeLayout };
   } catch (err) {
     if (layoutPageLocked()) return { ok: false, stale: true };
-    // A request that never left the page saved nothing, so nothing is read back (#574).
-    if (err && err.notSent) return { ok: false, message: (err && err.message) || "Couldn’t save that right now." };
-    // The reply was lost, so the save may have been committed. The saved default is read back in the background (#574); this tap keeps its message.
+    // A request that never left the page saved nothing, so nothing is read back and nothing is held (#574).
+    if (err && err.notSent) {
+      layoutOutcomeUnknown = false;
+      return { ok: false, message: (err && err.message) || "Couldn’t save that right now." };
+    }
+    // The reply was lost, so the save may have been committed. The saved default is read back in the background (#574). Its outcome is not
+    // known, so later default saves are held until the server answers. The read does not release them (#576).
     readBackLayoutAfterLostReply(seq).catch(() => {});
-    return { ok: false, message: (err && err.message) || "Couldn’t save that right now." };
+    return { ok: false, unresolved: true, message: LAYOUT_LOST_REPLY_MESSAGE };
   }
 }
 
@@ -215,17 +281,21 @@ if (typeof document !== "undefined") {
       const hadFocus = document.activeElement === btn; // a button that is disabled while saving loses keyboard focus; give it back afterwards
       btn.disabled = true;
       const wanted = normalizeResumeLayout(select.value); // the layout this tap asked for, read before the save starts
-      const result = await savePreferredLayout(select.value, select);
-      // A locked page keeps this button off and shows, focuses and reports nothing (#552).
-      if (result.stale) return;
-      btn.disabled = false;
-      if (hadFocus && typeof btn.focus === "function") btn.focus({ preventScroll: true });
-      if (msg) {
-        // A reply overtaken by a newer default is not reported as saved for the layout asked for (#556).
-        const unconfirmed = result.ok && result.layout !== wanted;
-        msg.textContent = !result.ok ? result.message : unconfirmed ? layoutUnconfirmedMessage() : layoutSavedMessage(result.layout);
-        msg.hidden = false;
-      }
+      // Shows an answer: this tap's own, or (#576) a reply that lands after the tap said "not confirmed yet". A late answer moves no focus,
+      // because the person may be on another control by then.
+      const show = (result, late) => {
+        // A locked page keeps this button off and shows, focuses and reports nothing (#552).
+        if (result.stale) return;
+        btn.disabled = false;
+        if (!late && hadFocus && typeof btn.focus === "function") btn.focus({ preventScroll: true });
+        if (msg) {
+          // A reply overtaken by a newer default is not reported as saved for the layout asked for (#556).
+          const unconfirmed = result.ok && result.layout !== wanted;
+          msg.textContent = !result.ok ? result.message : unconfirmed ? layoutUnconfirmedMessage() : layoutSavedMessage(result.layout);
+          msg.hidden = false;
+        }
+      };
+      show(await savePreferredLayout(select.value, select, (late) => show(late, true)), false);
     });
   });
 }

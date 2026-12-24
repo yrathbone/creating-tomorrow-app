@@ -48,7 +48,12 @@ test("a Make default whose reply was lost reads the saved default back and appli
   const w = layoutWorld();
   const save = w.sandbox.savePreferredLayout("modern", null);
   w.state.requests[0].fail(new Error("Failed to fetch"));
-  assert.deepStrictEqual(plain(await save), { ok: false, message: "Failed to fetch" }, "the tap keeps its own message");
+  // (#576) Old assumption replaced: a lost reply was reported as the network error, which reads as a failure. The save may have been committed,
+  // so the tap now says it is not confirmed, and later default saves are held (see uncertain_layout_saves.test.js).
+  const result = plain(await save);
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.unresolved, true, "a lost reply is not confirmed, not a plain failure");
+  assert.match(result.message, /couldn’t confirm/i);
   await settle();
   assert.strictEqual(getsOf(w).length, 1, "one read of the saved default after the lost reply");
   assert.strictEqual(putsOf(w).length, 1, "the save itself is not sent again");
@@ -57,22 +62,24 @@ test("a Make default whose reply was lost reads the saved default back and appli
   assert.strictEqual(w.pref(), "traditional", "the page shows the saved default, not the one whose reply was lost");
 });
 
-test("a read-back after a lost reply that lands while another save is pending is not applied", async () => {
+// (#576) Replaces the old test, which asserted that the next save was sent right after a lost reply. That is the ordering defect: the lost Modern
+// save may still commit after a Traditional save, so the next save is held until the server answers for the lost one.
+test("(#576) a read-back after a lost reply does not release the next default save, which is held and not sent", async () => {
   const w = layoutWorld();
   const lost = w.sandbox.savePreferredLayout("modern", null);
   const next = w.sandbox.savePreferredLayout("traditional", null);
   w.state.requests[0].fail(new Error("Failed to fetch"));
   await lost;
+  const held = plain(await next);
   await settle();
   const get = getsOf(w)[0];
   assert.ok(get, "the read-back was sent");
-  assert.strictEqual(putsOf(w).length, 2, "the next save is sent after the lost one, as before");
-  get.respond(200, { layout: "modern" }); // a stale read while the next save is still pending
+  assert.strictEqual(putsOf(w).length, 1, "the next save is not sent while the lost one may still commit");
+  assert.strictEqual(held.unresolved, true, "the next save reports that it was held");
+  get.respond(200, { layout: "modern" }); // the read shows the server's saved default: it is applied, and it releases nothing
   await settle();
-  assert.strictEqual(w.pref(), "classic", "a read that lands while a save is pending does not decide the default");
-  putsOf(w)[1].respond(200, { layout: "traditional" });
-  assert.deepStrictEqual(plain(await next), { ok: true, layout: "traditional" });
-  assert.strictEqual(w.pref(), "traditional");
+  assert.strictEqual(w.pref(), "modern", "the read-back shows what the server holds");
+  assert.strictEqual(putsOf(w).length, 1, "reading the default sends nothing");
 });
 
 test("a save that never left the page (not sent) reads nothing back", async () => {
