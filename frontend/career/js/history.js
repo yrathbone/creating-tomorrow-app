@@ -476,13 +476,17 @@ const resumeCardSaves = new Map();
 // The live layout menu and Make default button of each card on the page, refilled by every rebuild. A reply works through these, not through the controls it was tapped on (#554).
 const resumeCardControls = new Map();
 
-// The card control that has keyboard focus, as { id, part }, or null. A rebuild removes it, so it is put back afterwards (#554).
+// Every control a resume card holds that can take keyboard focus. A rebuild removes the focused one, so it is put back afterwards (#554, #556).
+const RESUME_CARD_PARTS = ["layout", "makeDefault", "download", "remove"];
+
+// The card control that has keyboard focus, as { id, part }, or null. Any control of a card counts, not only its menu and Make default (#556).
 function focusedCardControl() {
   const active = document.activeElement;
   if (!active) return null;
   for (const [id, live] of resumeCardControls) {
-    if (live.layout === active) return { id, part: "layout" };
-    if (live.makeDefault === active) return { id, part: "makeDefault" };
+    for (const part of RESUME_CARD_PARTS) {
+      if (live[part] === active) return { id, part };
+    }
   }
   return null;
 }
@@ -545,7 +549,7 @@ function renderResumeCards() {
       if (resumeCardSaves.has(entry.id) || makeDefault.disabled) return;
       const chosen = layout.value;
       const current = resumeCardLayoutChoices.get(entry.id);
-      const token = { rev: current ? current.rev : 0 }; // which choice on this card this save is for
+      const token = { rev: current ? current.rev : 0, layout: normalizeResumeLayout(chosen) }; // which choice on this card this save is for, and the layout it asks for
       resumeCardSaves.set(entry.id, token);
       syncDefault();
       let result;
@@ -557,25 +561,32 @@ function renderResumeCards() {
       if (resumeCardSaves.get(entry.id) === token) resumeCardSaves.delete(entry.id);
       // A locked page shows, focuses and reports nothing from this reply, and its button stays off (#552).
       if (result.stale) return;
+      // A reply that a newer default overtook confirms nothing about the layout this card asked for: it is not reported as saved,
+      // and the card keeps its choice on the menu, so the menu and the default never disagree silently (#556).
+      const unconfirmed = result.ok && result.layout !== token.layout;
       // A newer choice on this card, made since the tap, is neither replaced nor erased by this reply (#554).
       const latest = resumeCardLayoutChoices.get(entry.id);
       const superseded = (latest ? latest.rev : 0) !== token.rev;
       const overtaken = superseded && latest && latest.layout !== result.layout;
-      if (result.ok && !overtaken) resumeCardLayoutChoices.delete(entry.id); // saved as the default: the card follows the default again
+      if (result.ok && !overtaken && !unconfirmed) resumeCardLayoutChoices.delete(entry.id); // saved as the default: the card follows the default again
       // the card's live controls: this card may have been drawn again while the save ran (#554)
       const live = resumeCardControls.get(entry.id);
       if (live) live.sync();
       const status = document.getElementById("resume-layout-status");
       if (status) {
-        status.textContent = result.ok ? layoutSavedMessage(result.layout) : result.message;
+        status.textContent = !result.ok ? result.message : unconfirmed ? layoutUnconfirmedMessage() : layoutSavedMessage(result.layout);
         status.hidden = false;
       }
       // Focus moves only when it would otherwise be lost, and never for a reply that a newer choice on this card has overtaken (#554).
       if (superseded || !focusIsLost()) return;
-      if (result.ok) {
+      if (result.ok && !unconfirmed) {
         focusHistoryHeading("panel-resumes-heading"); // saving rebuilds every resume card, so this button and menu no longer exist
       } else if (live) {
-        live.layout.focus({ preventScroll: true }); // nothing was rebuilt: stay on this card
+        // a failed or unconfirmed save stays on this card: its Make default button if that can take focus again, else its menu (#556)
+        const target = unconfirmed && !live.makeDefault.disabled ? live.makeDefault : live.layout;
+        target.focus({ preventScroll: true });
+      } else {
+        focusHistoryHeading("panel-resumes-heading"); // the card has gone (paged away or removed), so the panel heading takes focus (#556)
       }
     });
     // the button says so when the menu already shows the saved default; while this card's save runs it reads Saving... and stays off (#554)
@@ -593,7 +604,27 @@ function renderResumeCards() {
       resumeCardLayoutChoices.set(entry.id, { layout: layout.value, rev: ++resumeChoiceSeq });
       syncDefault();
     });
-    resumeCardControls.set(entry.id, { layout, makeDefault, sync: syncDefault });
+    // Download again and Delete are held here too, so keyboard focus on either one survives a rebuild (#556).
+    const download = visualButton("Download again", "btn-secondary vcard-btn", () => downloadResumeVersion(entry, (entry.resume_data || {}).name, layout.value, info.role));
+    const remove = visualButton("Delete", "entry-remove-btn", async (event) => {
+      const card = event.currentTarget.closest(".vcard");
+      const refuse = (text) => showResumeCardError(card, text);
+      try {
+        const res = await authedFetch("/api/career/resume-versions/" + entry.id, { method: "DELETE" });
+        if (!res.ok) {
+          // the server refused (for example an approved or recorded resume): keep the card and say why, on the card itself
+          const body = await res.json().catch(() => ({}));
+          refuse(formatErrorDetail(body.detail, "Couldn’t delete that resume. Please try again."));
+          return;
+        }
+      } catch (err) {
+        refuse("Couldn’t delete that resume. Please try again.");
+        return;
+      }
+      await loadResumeVersions(resumeOffset); // stay on this page; loadResumeVersions steps back if it is now empty
+      focusHistoryHeading("panel-resumes-heading");
+    });
+    resumeCardControls.set(entry.id, { layout, makeDefault, download, remove, sync: syncDefault });
     syncDefault();
     grid.appendChild(buildVisualCard({
       kind: "resume",
@@ -603,33 +634,13 @@ function renderResumeCards() {
       lines: [info.subtitle],
       extra: [layout],
       footerText: "Built " + shortDate(entry.created_at),
-      actions: [
-        visualButton("Download again", "btn-secondary vcard-btn", () => downloadResumeVersion(entry, (entry.resume_data || {}).name, layout.value, info.role)),
-        makeDefault,
-        visualButton("Delete", "entry-remove-btn", async (event) => {
-          const card = event.currentTarget.closest(".vcard");
-          const refuse = (text) => showResumeCardError(card, text);
-          try {
-            const res = await authedFetch("/api/career/resume-versions/" + entry.id, { method: "DELETE" });
-            if (!res.ok) {
-              // the server refused (for example an approved or recorded resume): keep the card and say why, on the card itself
-              const body = await res.json().catch(() => ({}));
-              refuse(formatErrorDetail(body.detail, "Couldn’t delete that resume. Please try again."));
-              return;
-            }
-          } catch (err) {
-            refuse("Couldn’t delete that resume. Please try again.");
-            return;
-          }
-          await loadResumeVersions(resumeOffset); // stay on this page; loadResumeVersions steps back if it is now empty
-          focusHistoryHeading("panel-resumes-heading");
-        }),
-      ],
+      actions: [download, makeDefault, remove],
     }));
   }
   container.appendChild(grid);
   if (resumeVersionTotal > RESUME_PAGE_SIZE) container.appendChild(resumePager());
-  // keyboard focus goes back to the same card's control, if that control is drawn again and can take focus (#554)
-  const again = focused ? resumeCardControls.get(focused.id) : null;
-  if (again && !again[focused.part].disabled) again[focused.part].focus({ preventScroll: true });
+  // keyboard focus goes back to the same card's control, if that control is drawn again and can take focus (#554, #556). A locked page takes no focus.
+  const locked = typeof layoutPageLocked === "function" && layoutPageLocked();
+  const again = focused && !locked ? resumeCardControls.get(focused.id) : null;
+  if (again && again[focused.part] && !again[focused.part].disabled) again[focused.part].focus({ preventScroll: true });
 }
