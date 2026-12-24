@@ -17,45 +17,69 @@ function profilePageLocked() {
   return typeof pageIsLocked === "function" && pageIsLocked();
 }
 
+// Headline and summary typing and load order (#540). summaryEdited[key] is true from the first input event in that field until its text
+// matches what is saved. A load fills only a field the person has not typed in, so a deliberate empty edit is kept as well. A script's own
+// write sets the value without firing the input event, so it never counts as typing.
+const summaryEdited = { headline: false, summary: false };
+// loadSeq numbers each load. appliedLoadSeq is the newest load whose reply has been applied; an older reply that lands later is dropped.
+// summaryActionsInFlight counts headline and summary saves or clears still running. summaryEpoch changes when one starts or finishes.
+let loadSeq = 0;
+let appliedLoadSeq = 0;
+let summaryActionsInFlight = 0;
+let summaryEpoch = 0;
+
 async function loadProfileBasics() {
+  const seq = ++loadSeq;
+  const epoch = summaryEpoch;
+  let applySummary = false;
   try {
     const res = await authedFetch("/api/career/profile");
     if (!res.ok) return; // e.g. the database upgrade is not applied yet: forms simply stay empty
     const data = await res.json();
     if (profilePageLocked()) return;
+    if (seq < appliedLoadSeq) return; // a newer load has already been applied; this older reply must not replace it
+    appliedLoadSeq = seq;
+    // The headline and summary apply only when no save or clear is running and none has finished since this load began.
+    applySummary = summaryActionsInFlight === 0 && epoch === summaryEpoch;
     profileBasics = {
       display_name: data.display_name || null,
       contact_line: data.contact_line || null,
       links: Array.isArray(data.links) ? data.links : null, // null: links need migration 0013
-      headline: data.headline || null,
-      summary: data.summary || null,
+      headline: applySummary ? (data.headline || null) : profileBasics.headline,
+      summary: applySummary ? (data.summary || null) : profileBasics.summary,
     };
   } catch (err) {
     // Prefill is a convenience: never block or break the dashboard over it.
   }
   renderProfileBasicsForm();
-  renderProfileSummaryForm();
+  if (applySummary) renderProfileSummaryForm();
   if (typeof renderProfileStatus === "function") renderProfileStatus();
 }
 
-// Fills the headline and summary fields from what is saved. Called on load (no `shown`: both fields are filled) and after a headline
-// and summary save or clear (`shown` is what the fields held when that action began). A field the person has changed since then keeps
-// their newer text, so a reply that arrives late never replaces typing. Returns true when such text is still showing unsaved.
+// Fills the headline and summary fields from what is saved. Called after a load (no `shown`) and after a headline and summary save or
+// clear (`shown` is what the fields held when that action began). A field the person has typed in keeps their text, so a reply that
+// arrives late never replaces typing. Returns true when such text is still showing unsaved.
 function renderProfileSummaryForm(shown) {
   if (typeof document === "undefined") return false;
   const headline = document.getElementById("profile-headline");
   const summary = document.getElementById("profile-summary");
-  const keptHeadline = fillSummaryField(headline, profileBasics.headline || "", shown && shown.headline);
-  const keptSummary = fillSummaryField(summary, profileBasics.summary || "", shown && shown.summary);
+  const keptHeadline = fillSummaryField(headline, "headline", profileBasics.headline || "", shown && shown.headline);
+  const keptSummary = fillSummaryField(summary, "summary", profileBasics.summary || "", shown && shown.summary);
   return keptHeadline || keptSummary;
 }
 
-// `shown` undefined: the field takes the saved value. Otherwise a field that no longer holds `shown` keeps the person's text, and the
-// field is left untouched (so the caret stays put). Returns true only when that kept text differs from what is saved.
-function fillSummaryField(input, saved, shown) {
+// `shown` undefined (a load): the field takes the saved value unless the person has typed in it. Otherwise a field that no longer holds
+// `shown` keeps the person's text. A kept field is left untouched (so the caret stays put). Returns true only when that kept text differs
+// from what is saved.
+function fillSummaryField(input, key, saved, shown) {
   if (!input) return false;
-  if (shown !== undefined && input.value !== shown) return input.value !== saved;
+  const keep = shown !== undefined ? input.value !== shown : summaryEdited[key];
+  if (keep) {
+    summaryEdited[key] = input.value !== saved;
+    return input.value !== saved;
+  }
   if (input.value !== saved) input.value = saved;
+  summaryEdited[key] = false;
   return false;
 }
 
@@ -336,11 +360,19 @@ if (typeof document !== "undefined" && document.getElementById("profile-summary-
     if (confirmFirst && !window.confirm(confirmFirst)) return;
     // What the fields hold as the action begins. Text typed after this point is newer than the reply and is kept when the reply lands.
     const shown = { headline: headlineInput.value, summary: summaryInput.value };
+    summaryActionsInFlight += 1;
+    summaryEpoch += 1;
     saveBtn.disabled = true;
     clearBtn.disabled = true;
     button.textContent = busyText;
     msg.hidden = true;
-    const result = await action();
+    let result;
+    try {
+      result = await action();
+    } finally {
+      summaryActionsInFlight -= 1;
+      summaryEpoch += 1;
+    }
     saveBtn.disabled = false;
     clearBtn.disabled = false;
     button.textContent = doneText.label;
@@ -354,6 +386,9 @@ if (typeof document !== "undefined" && document.getElementById("profile-summary-
     }
   }
 
+  // Typing marks the field as the person's, so a load never replaces it (#540).
+  headlineInput.addEventListener("input", () => { summaryEdited.headline = true; });
+  summaryInput.addEventListener("input", () => { summaryEdited.summary = true; });
   const SAVE_LABEL = "Save headline and summary";
   const CLEAR_LABEL = "Clear headline and summary";
   const NEWER_TEXT_NOT_SAVED = " Your newer text is still in the box and is not saved yet.";
