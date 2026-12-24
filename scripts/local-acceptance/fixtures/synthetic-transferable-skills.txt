@@ -1,0 +1,7 @@
+SYNTHETIC TEST DATA ONLY. Invented member statements for the acceptance checks. Not a real person's record.
+
+Member A (fictional): cashier at a corner shop for five years. Counted the drawer at close, trained two new cashiers,
+covered the Saturday opening shift when the lead was out, and answered customer questions about returns.
+
+Member B (fictional): volunteer front-desk greeter at a community food pantry for two years. Checked households in on
+a paper sign-in sheet, answered the phone during distributions, and kept a simple inventory count each week.

@@ -58,6 +58,8 @@ function world({ failing = [], keywordTerms = [{ term: "SQL" }], covered = {}, s
     loadScanHistory: async () => {}, loadResumeVersions: async () => {}, loadSkills: async () => {}, revealCareerProfileSections() {},
     allScanHistory: [],
     formatErrorDetail: (detail, fallback) => (typeof detail === "string" && detail ? detail : fallback),
+    // login.js binds the page to its signed-in account before the build that loads suggestions; the suggestions are shown only for that account (#509).
+    currentPageOwnerSub: () => "fictional-owner",
     authedFetch: async (url, init) => {
       log.fetches.push(url);
       if (init && init.body) log.bodies[url] = init.body;
@@ -292,7 +294,8 @@ test("history lists: Delete, Bring back and Make default return focus to a headi
   const scanDelete = src.slice(src.indexOf('"/api/career/scan-history/" + entry.id, { method: "DELETE" }'));
   assert.match(scanDelete.slice(0, 200), /await loadScanHistory\(\);\s*focusHistoryHeading\("panel-history-heading"\);/);
   assert.match(src, /restoreCurrentJobTarget\(\);\s*focusHistoryHeading\("panel-history-heading"\);/);
-  assert.match(src, /if \(result\.ok\) \{\s*focusHistoryHeading\("panel-resumes-heading"\);[^\n]*\n\s*\} else \{\s*syncDefault\(\);\s*layout\.focus\(\{ preventScroll: true \}\);/);
+  // #556: a reply that a newer default overtook is not a confirmed success, so it stays on the card's own control (Make default if it can take focus, else the menu)
+  assert.match(src, /if \(superseded \|\| !focusIsLost\(\)\) return;\s*if \(result\.ok && !unconfirmed\) \{\s*focusHistoryHeading\("panel-resumes-heading"\);[^\n]*\n\s*\} else if \(live\) \{[^}]*const target = unconfirmed && !live\.makeDefault\.disabled \? live\.makeDefault : live\.layout;\s*target\.focus\(\{ preventScroll: true \}\);/);
   assert.match(src, /chip\.dataset\.filter = value;/);
   assert.match(src, /bar\.querySelector\('\[data-filter="' \+ value \+ '"\]'\)/);
 });

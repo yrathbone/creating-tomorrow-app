@@ -5,6 +5,7 @@ import unittest
 from docx import Document
 
 from profile_copy import build_profile_copy_bytes, pretty_date
+from tests.test_ownership import OwnershipTestCase
 
 SAMPLE = {
     "exported_at": "2026-10-09T01:19:44.808945+00:00",
@@ -110,6 +111,135 @@ class NoRestorePromise(unittest.TestCase):
     def test_the_closing_line_names_the_data_backup_without_promising_a_restore_or_a_complete_copy(self):
         paragraphs, cells = text_of(build_profile_copy_bytes(SAMPLE, "Yovana Rathbone", "Chicago, IL | 555-0100 | me@example.com"))
         text = "\n".join(paragraphs + cells)
-        self.assertIn("the data backup (.json)", text)
+        self.assertIn("Export data (.json)", text)
         for banned in ("restored", "restore", "moved", "complete copy", "full data backup", "import"):
             self.assertNotIn(banned, text.lower(), banned)
+
+
+# -- #415 P2: the readable copy shows the headline and summary, volunteer service and military service as saved ----------------
+
+SERVICES = dict(
+    SAMPLE,
+    professional_profile={"headline": "Treasury operations lead", "summary": "Runs payment controls for regional banks.\nLeads cross-team reviews."},
+    volunteer_services=[{
+        "organization": "Riverside Food Pantry", "role": "Shift volunteer", "start_date": "06/22", "end_date": "09/23",
+        "duties": "Packed food boxes.\nCoordinated 40 weekly shifts.", "achievements": "Trained 12 new volunteers.",
+        "transferable_skills": [{"skill": "Scheduling", "evidence": "Coordinated 40 weekly shifts."}], "include_in_linkedin": True,
+    }],
+    military_services=[{
+        "organization": "Example Signal Company", "role": "Communications specialist", "start_date": "06/15", "end_date": "06/19",
+        "duties": "Maintained radio networks.", "achievements": "", "transferable_skills": [], "include_in_linkedin": False,
+    }],
+)
+
+
+class ServiceSectionsAndHeadline(unittest.TestCase):
+    def setUp(self):
+        self.paragraphs, _ = text_of(build_profile_copy_bytes(SERVICES, "Yovana Rathbone", None))
+        self.text = "\n".join(self.paragraphs)
+
+    def test_the_saved_headline_and_summary_come_before_work_experience(self):
+        self.assertIn("PROFESSIONAL HEADLINE AND SUMMARY", self.paragraphs)
+        self.assertIn("Treasury operations lead", self.paragraphs)
+        self.assertIn("Runs payment controls for regional banks.", self.paragraphs)
+        self.assertIn("Leads cross-team reviews.", self.paragraphs)
+        self.assertLess(self.paragraphs.index("PROFESSIONAL HEADLINE AND SUMMARY"), self.paragraphs.index("WORK EXPERIENCE"))
+
+    def test_a_volunteer_record_is_shown_as_unpaid_service_with_its_linkedin_choice(self):
+        self.assertIn("VOLUNTEER SERVICE", self.paragraphs)
+        self.assertIn("Shift volunteer at Riverside Food Pantry", self.paragraphs)
+        self.assertIn("06/22 to 09/23 · unpaid", self.paragraphs)
+        self.assertIn("Included in the LinkedIn draft as volunteer service.", self.paragraphs)
+        self.assertIn("Packed food boxes.", self.paragraphs)
+        self.assertIn("Achievement: Trained 12 new volunteers.", self.paragraphs)
+        self.assertIn("Transferable skill: Scheduling (evidence: \u201cCoordinated 40 weekly shifts.\u201d)", self.paragraphs)
+
+    def test_a_military_record_has_its_own_heading_and_is_not_labelled_unpaid(self):
+        self.assertIn("MILITARY SERVICE", self.paragraphs)
+        self.assertIn("Communications specialist at Example Signal Company", self.paragraphs)
+        self.assertIn("06/15 to 06/19", self.paragraphs)  # exact paragraph: no "unpaid" added to military service
+        self.assertIn("Not in the LinkedIn draft.", self.paragraphs)
+        self.assertIn("Maintained radio networks.", self.paragraphs)
+
+    def test_the_new_wording_keeps_the_no_restore_promise_rule(self):
+        for banned in ("restored", "restore", "moved", "complete copy", "full data backup", "import"):
+            self.assertNotIn(banned, self.text.lower(), banned)
+
+    def test_the_optional_sections_are_left_out_when_nothing_is_saved(self):
+        paragraphs, _ = text_of(build_profile_copy_bytes(SAMPLE, "Yovana Rathbone", None))
+        for heading in ("VOLUNTEER SERVICE", "MILITARY SERVICE", "PROFESSIONAL HEADLINE AND SUMMARY"):
+            self.assertNotIn(heading, paragraphs)
+
+    def test_an_unavailable_service_table_is_stated_not_hidden(self):
+        note = "Volunteer service records could not be included: the database upgrade has not been applied."
+        paragraphs, _ = text_of(build_profile_copy_bytes(dict(SAMPLE, volunteer_services_unavailable=note)))
+        self.assertIn("VOLUNTEER SERVICE", paragraphs)
+        self.assertIn(note, paragraphs)
+
+
+class ReadableCopyRoute(OwnershipTestCase):
+    """GET /export/readable serves the saved records in the Word file, and only the caller's own."""
+
+    def test_saved_records_and_the_headline_reach_the_word_download(self):
+        self.onboard(self.a)
+        self.assertEqual(self.call("PUT", "/profile/summary", self.a,
+                                   json={"headline": "Treasury operations lead", "summary": "Runs payment controls."}).status_code, 200)
+        self.assertEqual(self.call("POST", "/volunteer-services", self.a, json={
+            "organization": "Riverside Food Pantry", "role": "Shift volunteer", "duties": "Packed food boxes.", "include_in_linkedin": True}).status_code, 200)
+        self.assertEqual(self.call("POST", "/military-services", self.a, json={
+            "organization": "Example Signal Company", "role": "Communications specialist"}).status_code, 200)
+        res = self.call("GET", "/export/readable", self.a)
+        self.assertEqual(res.status_code, 200, res.text)
+        paragraphs, _ = text_of(res.content)
+        self.assertIn("Treasury operations lead", paragraphs)
+        self.assertIn("Runs payment controls.", paragraphs)
+        self.assertIn("Shift volunteer at Riverside Food Pantry", paragraphs)
+        self.assertIn("Packed food boxes.", paragraphs)
+        self.assertIn("Included in the LinkedIn draft as volunteer service.", paragraphs)
+        self.assertIn("Communications specialist at Example Signal Company", paragraphs)
+
+    def test_another_members_service_records_are_not_in_this_members_download(self):
+        self.onboard(self.a)
+        self.onboard(self.b)
+        self.assertEqual(self.call("POST", "/volunteer-services", self.b, json={
+            "organization": "Other Charity", "role": "Board member", "duties": "Reviews budgets."}).status_code, 200)
+        res = self.call("GET", "/export/readable", self.a)
+        self.assertEqual(res.status_code, 200, res.text)
+        paragraphs, cells = text_of(res.content)
+        self.assertNotIn("VOLUNTEER SERVICE", paragraphs)
+        self.assertNotIn("Other Charity", "\n".join(paragraphs + cells))
+
+
+# -- #528 item 3: the saved headline and summary section, its unavailable note, and partly filled text (synthetic data only) ----
+
+class ProfessionalSectionCopy(unittest.TestCase):
+    NOTE = "The headline and summary could not be included: the database upgrade has not been applied."
+
+    def paragraphs_for(self, professional, unavailable=None):
+        data = dict(SAMPLE, professional_profile=professional)
+        if unavailable:
+            data["professional_profile_unavailable"] = unavailable
+        return text_of(build_profile_copy_bytes(data, "Yovana Rathbone", None))[0]
+
+    def test_a_summary_without_a_headline_adds_no_empty_line_and_keeps_each_line(self):
+        paragraphs = self.paragraphs_for({"headline": "", "summary": "Line one\n\n   Line   two  \n"})
+        at = paragraphs.index("PROFESSIONAL HEADLINE AND SUMMARY")
+        self.assertEqual(paragraphs[at + 1:at + 3], ["Line one", "Line two"])
+        self.assertNotIn("", paragraphs[at + 1:paragraphs.index("WORK EXPERIENCE")])
+
+    def test_a_headline_alone_is_shown_in_plain_words_with_no_summary_lines(self):
+        paragraphs = self.paragraphs_for({"headline": "  Data   analyst  ", "summary": None})
+        at = paragraphs.index("PROFESSIONAL HEADLINE AND SUMMARY")
+        self.assertEqual(paragraphs[at + 1], "Data analyst")
+        self.assertEqual(paragraphs[at + 2], "WORK EXPERIENCE")
+
+    def test_an_unavailable_note_is_stated_under_the_heading_once_and_no_text_is_invented(self):
+        paragraphs = self.paragraphs_for({"headline": None, "summary": None}, unavailable=self.NOTE)
+        at = paragraphs.index("PROFESSIONAL HEADLINE AND SUMMARY")
+        self.assertEqual(paragraphs[at + 1], self.NOTE)
+        self.assertLess(at, paragraphs.index("WORK EXPERIENCE"))
+        self.assertEqual(paragraphs.count(self.NOTE), 1)
+
+    def test_nothing_saved_and_no_note_leaves_the_section_out(self):
+        paragraphs = self.paragraphs_for({"headline": None, "summary": " \n "})
+        self.assertNotIn("PROFESSIONAL HEADLINE AND SUMMARY", paragraphs)

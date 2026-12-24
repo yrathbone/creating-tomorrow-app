@@ -11,6 +11,7 @@ Run from the backend folder:  py -3.12 -m unittest discover -s tests -t .
 """
 import time
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 from cryptography.hazmat.primitives import serialization
@@ -30,7 +31,7 @@ import auth.dependencies as deps
 from auth.dependencies import get_current_user
 from career.routes import router
 from db import Base, get_db_session
-from models import Application, CareerProfile, Certification, Education, Experience, ResumeVersion, ScanHistory, Skill, User
+from models import Application, CareerProfile, Certification, Education, Experience, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
 
 REGION, POOL, CLIENT = "us-test-1", "us-test-1_TESTPOOL", "test-app-client-id"
 ISSUER = f"https://cognito-idp.{REGION}.amazonaws.com/{POOL}"
@@ -152,12 +153,12 @@ class TokenVerification(OwnershipTestCase):
     def test_every_career_route_rejects_a_request_with_no_token(self):
         routes = [r for r in router.routes if isinstance(r, APIRoute)]
         # 43 routes through Phase 2A + 4 language routes + 2 profile routes (GET/PUT /profile) in Phase 2B = 49, + 2 resume-layout routes (GET/PUT /resume-layout, migration 0009) = 51
-        self.assertEqual(len(routes), 64, "a route was added or removed: update this guard on purpose")  # 63 = 62 + POST /linkedin-build (Build my LinkedIn), and 62 = 51 + POST /account/delete + GET /export/readable + POST skip/unskip on a scan + GET suggestions, POST suggestions/apply and /undo on a resume version + POST /resume-versions/{id}/downloaded + POST and DELETE an application interview + GET a saved scan's report + PUT an application interview (change its time)
+        self.assertEqual(len(routes), 73, "a route was added or removed: update this guard on purpose")  # 73 = 69 + GET, POST /military-services and PUT, DELETE /military-services/{military_id} (migration 0019). 69 = 65 + GET, POST /volunteer-services and PUT, DELETE /volunteer-services/{volunteer_id} (migration 0018). 65 = 64 + PUT /profile/summary (headline and summary, migration 0016). 64 = 63 + POST /linkedin-build (Build my LinkedIn), and 62 = 51 + POST /account/delete + GET /export/readable + POST skip/unskip on a scan + GET suggestions, POST suggestions/apply and /undo on a resume version + POST /resume-versions/{id}/downloaded + POST and DELETE an application interview + GET a saved scan's report + PUT an application interview (change its time)
         offenders = []
         for r in routes:
             method = sorted(r.methods - {"HEAD", "OPTIONS"})[0]
             path = r.path.replace("{experience_id}", "1").replace("{education_id}", "1").replace("{certification_id}", "1") \
-                .replace("{skill_id}", "1").replace("{scan_history_id}", "1").replace("{resume_version_id}", "1").replace("{application_id}", "1").replace("{language_id}", "1")
+                .replace("{skill_id}", "1").replace("{scan_history_id}", "1").replace("{resume_version_id}", "1").replace("{application_id}", "1").replace("{language_id}", "1").replace("{volunteer_id}", "1").replace("{military_id}", "1")
             res = self.client.request(method, "/api/career" + path, json={})
             if res.status_code != 401:
                 offenders.append((method, r.path, res.status_code))
@@ -169,7 +170,7 @@ class TokenVerification(OwnershipTestCase):
         for r in routes:
             method = sorted(r.methods - {"HEAD", "OPTIONS"})[0]
             path = r.path.replace("{experience_id}", "1").replace("{education_id}", "1").replace("{certification_id}", "1") \
-                .replace("{skill_id}", "1").replace("{scan_history_id}", "1").replace("{resume_version_id}", "1").replace("{application_id}", "1").replace("{language_id}", "1")
+                .replace("{skill_id}", "1").replace("{scan_history_id}", "1").replace("{resume_version_id}", "1").replace("{application_id}", "1").replace("{language_id}", "1").replace("{volunteer_id}", "1").replace("{military_id}", "1")
             res = self.client.request(method, "/api/career" + path, headers=bearer("not.a.token"), json={})
             if res.status_code != 401:
                 offenders.append((method, r.path, res.status_code))
@@ -382,8 +383,12 @@ class Isolation(OwnershipTestCase):
         # building a resume "for" A's scan is refused before any AI call
         res = self.call("POST", "/job-build-resume", self.b, json={"job_description": JOB_TEXT, "name": "B", "contact": "c", "scan_history_id": a["scan"]})
         self.assertEqual(res.status_code, 400, res.text)
-        # resume-save merging into A's role id must NOT touch A's role
-        res = self.call("POST", "/resume-save", self.b, json={"roles": [{"title": "Hijack", "organization": "Org", "bullets": ["added by B"], "existing_id": a["exp"]}]})
+        # resume-save merging into A's role id must NOT touch A's role (it needs B's own live interview draft first)
+        with self.Session() as s:
+            s.add(ResumeIngestionDraft(career_profile_id=self.profile_id_for(SUB_B), roles=[], history=[], updated_at=datetime.now(timezone.utc)))
+            s.commit()
+        token_b = self.call("GET", "/resume-draft", self.b).json()["state_token"]  # B's own page token, as its page would send
+        res = self.call("POST", "/resume-save", self.b, json={"roles": [{"title": "Hijack", "organization": "Org", "bullets": ["added by B"], "existing_id": a["exp"]}], "state_token": token_b})
         self.assertEqual(res.status_code, 200, res.text)
         with self.Session() as s:
             self.assertEqual(s.get(Experience, a["exp"]).description, "private-A")

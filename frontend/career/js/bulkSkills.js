@@ -1,0 +1,323 @@
+// "Add several skills at once": paste one skill per line, check the list, fix or remove
+// rows, then save with an explicit button. Each saved row goes through the normal
+// POST /api/career/skills, one at a time. Nothing is saved until the person presses
+// "Save these skills", and rows that fail stay in the list so they can be saved again
+// without re-saving the ones that worked.
+// Relies on authedFetch()/formatErrorDetail()/loadSkills() and the global allSkills from login.js.
+//
+// The helpers at the top are pure (no DOM) so the tests can load them in a bare VM.
+
+const BULK_MAX_ROWS = 25;        // names per paste; more than this is refused, not silently cut
+const BULK_MAX_WORDS = 4;        // matches the single "Skill (a short keyword, 1-4 words)" rule and quick add
+const BULK_MAX_CHARS = 300;      // matches the server's Short limit for a skill name
+
+// Trim the ends and collapse inner runs of spaces. Nothing else changes, so "C", "C++"
+// and "C#" stay three different names, and so do "Node.js" and "Node js".
+function tidyBulkName(raw) {
+  return String(raw == null ? "" : raw).replace(/\s+/g, " ").trim();
+}
+
+// Duplicate key: the tidied name, Unicode-normalized, case-insensitive. Punctuation is kept.
+function bulkKey(name) {
+  return tidyBulkName(name).normalize("NFC").toLowerCase();
+}
+
+// One skill per non-empty line. Commas are not separators, because "C, C++" is one name.
+function splitBulkLines(text) {
+  return String(text == null ? "" : text).split(/\r\n|\r|\n/).map(tidyBulkName).filter((line) => line.length > 0);
+}
+
+const BULK_STATUS_TEXT = {
+  ready: "Ready to save.",
+  existing: "Already in your skills. It will not be saved again.",
+  repeat: "Listed earlier in this batch. It will not be saved again.",
+  empty: "Empty. Add a name, or remove this row.",
+  too_long_words: "Keep a skill to 4 words or fewer.",
+  too_long_chars: "Too long. Keep a skill under 300 characters.",
+};
+
+// rows: [{ id, name, error? }]. existingNames: the names already saved on the profile.
+// Returns new objects with a status and key. Only the first of a repeated name can be "ready".
+function classifyBulkRows(rows, existingNames) {
+  const existing = new Set((existingNames || []).map(bulkKey));
+  const seen = new Set();
+  return (rows || []).map((row) => {
+    const name = tidyBulkName(row.name);
+    const key = bulkKey(name);
+    let status = "ready";
+    if (!name) status = "empty";
+    else if (name.split(" ").length > BULK_MAX_WORDS) status = "too_long_words";
+    else if (name.length > BULK_MAX_CHARS) status = "too_long_chars";
+    else if (existing.has(key)) status = "existing";
+    else if (seen.has(key)) status = "repeat";
+    if (status === "ready") seen.add(key);
+    return { id: row.id, name: row.name, error: row.error || null, status, key };
+  });
+}
+
+function countBulkRows(rows) {
+  const counts = { ready: 0, existing: 0, repeat: 0, needsFix: 0 };
+  for (const row of rows) {
+    if (row.status === "ready") counts.ready += 1;
+    else if (row.status === "existing") counts.existing += 1;
+    else if (row.status === "repeat") counts.repeat += 1;
+    else counts.needsFix += 1;
+  }
+  return counts;
+}
+
+function bulkStatusText(row) {
+  if (row.error) return row.error;
+  return BULK_STATUS_TEXT[row.status] || BULK_STATUS_TEXT.empty;
+}
+
+// The "Check these skills" step. Returns { rows } or { error }.
+function prepareBulkRows(text) {
+  const lines = splitBulkLines(text);
+  if (lines.length === 0) return { error: "Paste at least one skill name, one per line." };
+  if (lines.length > BULK_MAX_ROWS) {
+    return { error: "That is " + lines.length + " names. Check up to " + BULK_MAX_ROWS + " at a time. Paste the rest in a second batch." };
+  }
+  return { rows: lines.map((name, i) => ({ id: "bulk-" + (i + 1), name })) };
+}
+
+// Browser-only wiring below. Skipped when the page has no batch form (for example in tests).
+(function wireBulkSkills() {
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+  const section = document.getElementById("bulk-skill-section");
+  if (!section) return;
+
+  const pasteArea = document.getElementById("bulk-skill-paste-area");
+  const pasteText = document.getElementById("bulk-skill-text");
+  const pasteMsg = document.getElementById("bulk-skill-paste-msg");
+  const checkBtn = document.getElementById("bulk-skill-check-btn");
+  const preview = document.getElementById("bulk-skill-preview");
+  const previewHeading = document.getElementById("bulk-skill-preview-heading");
+  const summary = document.getElementById("bulk-skill-summary");
+  const rowList = document.getElementById("bulk-skill-rows");
+  const saveBtn = document.getElementById("bulk-skill-save-btn");
+  const startOverBtn = document.getElementById("bulk-skill-start-over-btn");
+  const resultMsg = document.getElementById("bulk-skill-result");
+
+  let rows = [];
+  let nextId = 1;
+  let busy = false;
+
+  function existingNames() {
+    return typeof allSkills !== "undefined" && Array.isArray(allSkills) ? allSkills.map((s) => s.name) : [];
+  }
+
+  function reclassify() {
+    rows = classifyBulkRows(rows, existingNames());
+  }
+
+  function setResult(text) {
+    resultMsg.textContent = text;
+    resultMsg.hidden = !text;
+  }
+
+  function renderSummary() {
+    const c = countBulkRows(rows);
+    const parts = [c.ready + (c.ready === 1 ? " skill" : " skills") + " ready to save"];
+    if (c.existing) parts.push(c.existing + " already in your skills");
+    if (c.repeat) parts.push(c.repeat + " repeated in this list");
+    if (c.needsFix) parts.push(c.needsFix + " need a fix");
+    summary.textContent = parts.join(". ") + ".";
+    saveBtn.disabled = busy || c.ready === 0;
+    saveBtn.textContent = c.ready === 1 ? "Save this skill" : "Save these skills";
+  }
+
+  // Rebuilds the list. Called on structural changes only (add, remove, save), so typing never loses focus.
+  function renderRows() {
+    rowList.textContent = "";
+    rows.forEach((row, index) => {
+      const li = document.createElement("li");
+      li.className = "bulk-skill-row";
+      li.dataset.rowId = row.id;
+
+      const label = document.createElement("label");
+      label.className = "field";
+      label.htmlFor = "bulk-skill-name-" + row.id;
+      const labelText = document.createElement("span");
+      labelText.textContent = "Skill " + (index + 1) + " name";
+      label.appendChild(labelText);
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.id = "bulk-skill-name-" + row.id;
+      input.maxLength = BULK_MAX_CHARS;
+      input.autocomplete = "off";
+      input.value = row.name;
+      // While a batch is being saved the rows are frozen: read-only, not removable, and no edit is taken (#532).
+      input.readOnly = busy;
+      input.setAttribute("aria-describedby", "bulk-skill-status-" + row.id);
+      input.addEventListener("input", () => {
+        if (busy) return;
+        const current = rows.find((r) => r.id === row.id);
+        if (!current) return;
+        current.name = input.value;
+        current.error = null;
+        reclassify();
+        refreshRowStatuses();
+        renderSummary();
+      });
+      label.appendChild(input);
+      li.appendChild(label);
+
+      const status = document.createElement("p");
+      status.className = "hint bulk-skill-status";
+      status.id = "bulk-skill-status-" + row.id;
+      status.textContent = bulkStatusText(row);
+      if (row.error || row.status === "empty" || row.status === "too_long_words" || row.status === "too_long_chars") {
+        status.classList.add("bulk-skill-status-problem");
+      }
+      li.appendChild(status);
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn-secondary bulk-skill-remove";
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", "Remove " + (tidyBulkName(row.name) || "this empty row"));
+      remove.disabled = busy;
+      remove.addEventListener("click", () => {
+        if (busy) return;
+        rows = rows.filter((r) => r.id !== row.id);
+        reclassify();
+        renderRows();
+        renderSummary();
+        setResult(rows.length ? "Row removed." : "Row removed. No skills are left to save.");
+      });
+      li.appendChild(remove);
+
+      rowList.appendChild(li);
+    });
+    rowList.setAttribute("aria-busy", String(busy));
+  }
+
+  function refreshRowStatuses() {
+    for (const row of rows) {
+      const el = document.getElementById("bulk-skill-status-" + row.id);
+      if (el) {
+        el.textContent = bulkStatusText(row);
+        el.classList.toggle("bulk-skill-status-problem", Boolean(row.error) || row.status === "empty" || row.status === "too_long_words" || row.status === "too_long_chars");
+      }
+    }
+  }
+
+  function showPreview() {
+    pasteArea.hidden = true;
+    preview.hidden = false;
+    renderRows();
+    renderSummary();
+    previewHeading.focus();
+  }
+
+  function resetToPaste() {
+    rows = [];
+    pasteText.value = "";
+    pasteMsg.hidden = true;
+    setResult("");
+    preview.hidden = true;
+    pasteArea.hidden = false;
+    pasteText.focus();
+  }
+
+  checkBtn.addEventListener("click", () => {
+    const parsed = prepareBulkRows(pasteText.value);
+    if (parsed.error) {
+      pasteMsg.textContent = parsed.error;
+      pasteMsg.hidden = false;
+      return;
+    }
+    pasteMsg.hidden = true;
+    nextId = 1;
+    rows = parsed.rows.map((r) => ({ id: "row-" + nextId++, name: r.name, error: null }));
+    reclassify();
+    setResult("");
+    showPreview();
+  });
+
+  startOverBtn.addEventListener("click", () => {
+    if (busy) return;
+    resetToPaste();
+  });
+
+  saveBtn.addEventListener("click", async () => {
+    if (busy) return;
+    const ready = rows.filter((r) => r.status === "ready");
+    if (ready.length === 0) {
+      setResult("Nothing new to save. Fix or remove the rows marked above.");
+      return;
+    }
+    // While the batch runs, the rows are frozen (#532): read-only, Remove disabled, and no edit or removal is taken. The batch then
+    // sends exactly the rows on screen. Results are matched by row id, and the finally block always unlocks the list, whatever happened.
+    busy = true;
+    startOverBtn.disabled = true;
+    renderRows();
+    renderSummary();
+    previewHeading.focus();
+    const savedIds = new Set();
+    const failures = new Map();
+    let stopMessage = "";
+    try {
+      for (let i = 0; i < ready.length; i += 1) {
+        const row = ready[i];
+        setResult("Saving " + (i + 1) + " of " + ready.length + "...");
+        let res;
+        try {
+          res = await authedFetch("/api/career/skills", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: tidyBulkName(row.name), source_text: null, experience_id: null }),
+          });
+        } catch (err) {
+          stopMessage = (err && err.message) || "Couldn’t save these skills. Try again.";
+          break;
+        }
+        if (res.status === 401) {
+          stopMessage = "Your sign-in has ended. Sign in again, then save these skills again.";
+          break;
+        }
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          failures.set(row.id, typeof formatErrorDetail === "function"
+            ? formatErrorDetail(body.detail, "Couldn’t save this skill.")
+            : "Couldn’t save this skill.");
+          continue;
+        }
+        savedIds.add(row.id);
+      }
+      if (typeof loadSkills === "function") {
+        try {
+          await loadSkills();
+        } catch (err) {
+          // The rows that saved are already gone from this list; the saved skills list refreshes on the next load.
+        }
+      }
+    } finally {
+      busy = false;
+      startOverBtn.disabled = false;
+    }
+
+    rows = rows.filter((r) => !savedIds.has(r.id));
+    rows.forEach((r) => { if (failures.has(r.id)) r.error = failures.get(r.id); });
+    reclassify();
+    const saved = savedIds.size;
+    renderRows();
+    renderSummary();
+
+    const failed = rows.filter((r) => r.error).length;
+    if (rows.length === 0) {
+      setResult(saved === 1 ? "Saved 1 skill." : "Saved " + saved + " skills.");
+      preview.hidden = true;
+      pasteArea.hidden = false;
+      pasteText.value = "";
+      return;
+    }
+    const pieces = [];
+    if (saved) pieces.push("Saved " + saved + (saved === 1 ? " skill" : " skills") + ".");
+    if (failed) pieces.push(failed + (failed === 1 ? " skill" : " skills") + " could not be saved. Fix or try again.");
+    if (stopMessage) pieces.push(stopMessage);
+    setResult(pieces.join(" ") || "Nothing was saved.");
+  });
+})();

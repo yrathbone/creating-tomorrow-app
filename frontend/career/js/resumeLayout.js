@@ -3,7 +3,24 @@
 // Relies on authedFetch()/formatErrorDetail() from login.js. If the server's upgrade has not been
 // applied yet, everything quietly stays on Classic and saving says so.
 
+// preferredResumeLayout is the confirmed Career Profile choice. A menu the person changes is their own choice until a save of that menu
+// makes it the default; a save or load that arrives later never replaces it (#552).
 let preferredResumeLayout = "classic";
+const layoutChosenMenus = new WeakSet();
+
+// Ordering for this page's replies (#552). Each save and each load takes a number. A save reply is applied only if no newer save was
+// applied before it; a load reply is dropped if a save began or finished after the load began. layoutEpoch moves when a save starts and when it ends.
+let layoutSaveSeq = 0;
+let layoutAppliedSaveSeq = 0;
+let layoutSavesInFlight = 0;
+let layoutLoadSeq = 0;
+let layoutAppliedLoadSeq = 0;
+let layoutEpoch = 0;
+
+// True once login.js has closed this page for an account or session change. Nothing that lands after that is shown, kept, focused or rendered (#552).
+function layoutPageLocked() {
+  return typeof pageIsLocked === "function" && pageIsLocked();
+}
 
 const RESUME_LAYOUT_NAMES = { classic: "Classic", modern: "Modern", traditional: "Traditional" };
 
@@ -16,11 +33,26 @@ function layoutSavedMessage(layout) {
   return "Saved. Your resumes will start on " + RESUME_LAYOUT_NAMES[normalizeResumeLayout(layout)] + " from now on.";
 }
 
-// Every menu marked data-resume-layout shows the saved choice.
+// A save whose reply arrives after a newer default was applied confirms nothing about the layout asked for, so it is never reported as saved (#556).
+function layoutUnconfirmedMessage() {
+  return "A newer default was saved first, so this save is not confirmed. Check the menu, then press Make default to save it.";
+}
+
+// The layout a reply names, or null when it names none of the three (#562). Only a named layout confirms anything: a reply without one is never read as Classic.
+function layoutReplyValue(value) {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(RESUME_LAYOUT_NAMES, value) ? value : null;
+}
+
+// A save whose reply names no layout confirms nothing either. The saved default, the menu's choice and the editor stay as they were (#562).
+const LAYOUT_REPLY_NOT_CONFIRMED = "The reply from the server did not name a layout, so this layout is not confirmed as saved. Your saved default is unchanged. Check the menu, then press Make default to try again.";
+
+// Every menu marked data-resume-layout shows the saved choice, except a menu the person has changed: that choice stays (#552).
 function applyPreferredLayout() {
-  if (typeof document === "undefined") return;
-  document.querySelectorAll("select[data-resume-layout]").forEach((sel) => { sel.value = preferredResumeLayout; });
-  setLayoutPreview(preferredResumeLayout);
+  if (typeof document === "undefined" || layoutPageLocked()) return;
+  document.querySelectorAll("select[data-resume-layout]").forEach((sel) => { if (!layoutChosenMenus.has(sel)) sel.value = preferredResumeLayout; });
+  // The preview follows the Your Resume Header menu, which may hold a choice that is not saved yet.
+  const header = document.getElementById("profile-resume-layout");
+  setLayoutPreview(header ? header.value : preferredResumeLayout);
   if (typeof renderResumeCards === "function" && typeof resumesLoaded !== "undefined" && resumesLoaded) renderResumeCards();
 }
 
@@ -55,38 +87,76 @@ if (typeof document !== "undefined") {
   }
 }
 
+// A menu the person changes is marked as their own choice. Saving that menu as the default clears the mark (see savePreferredLayout).
+if (typeof document !== "undefined") {
+  document.querySelectorAll("select[data-resume-layout]").forEach((sel) => {
+    if (typeof sel.addEventListener === "function") sel.addEventListener("change", () => layoutChosenMenus.add(sel));
+  });
+}
+
+// Loads the confirmed choice. Sends nothing from a locked page, and applies nothing from a reply that arrives after the page locked, after a newer
+// load was applied, or after a save began or finished (the save's answer is newer than this one) (#552).
 async function loadResumeLayoutPreference() {
+  if (layoutPageLocked()) return;
+  const seq = ++layoutLoadSeq;
+  const epochAtStart = layoutEpoch;
+  let loaded = null;
   try {
     const res = await authedFetch("/api/career/resume-layout");
     if (res.ok) {
       const data = await res.json();
-      preferredResumeLayout = normalizeResumeLayout(data.layout);
+      // A reply that names no layout leaves the confirmed default as it is (#562).
+      loaded = layoutReplyValue(data && data.layout);
     }
   } catch (err) {
-    // A convenience only: stay on Classic and never block the dashboard.
+    // A convenience only: stay on the current choice and never block the dashboard.
   }
+  if (layoutPageLocked() || seq < layoutAppliedLoadSeq || epochAtStart !== layoutEpoch || layoutSavesInFlight > 0) return;
+  layoutAppliedLoadSeq = seq;
+  if (loaded !== null) preferredResumeLayout = loaded;
   applyPreferredLayout();
 }
 
-// Resolves { ok: true, layout } or { ok: false, message }.
-async function savePreferredLayout(layout) {
+// Saves the confirmed choice. Resolves { ok: true, layout }, { ok: false, message }, or { ok: false, stale: true } when the page was closed for
+// another account: a stale reply is not shown, kept, focused or reported. A save is sent once and is never replayed (#552).
+// `menu` is the menu the choice came from: once it is saved, that menu follows the default again unless it was changed since the tap.
+async function savePreferredLayout(layout, menu) {
   const wanted = normalizeResumeLayout(layout);
+  if (layoutPageLocked()) return { ok: false, stale: true };
+  const seq = ++layoutSaveSeq;
+  layoutSavesInFlight += 1;
+  layoutEpoch += 1;
   try {
     const res = await authedFetch("/api/career/resume-layout", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ layout: wanted }),
     });
+    if (layoutPageLocked()) return { ok: false, stale: true };
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
+      if (layoutPageLocked()) return { ok: false, stale: true };
       return { ok: false, message: typeof body.detail === "string" ? body.detail : "Couldn’t save that right now." };
     }
-    const data = await res.json();
-    preferredResumeLayout = normalizeResumeLayout(data.layout);
+    const data = await res.json().catch(() => null); // a reply that is not JSON names no layout either (#562)
+    if (layoutPageLocked()) return { ok: false, stale: true };
+    // Only a layout the reply names confirms anything. A reply that names none (for example {}) is not read as Classic: the saved default,
+    // the menu's choice and the editor stay as they were, and nothing is sent again (#562).
+    const named = layoutReplyValue(data && data.layout);
+    if (named === null) return { ok: false, unconfirmed: true, message: LAYOUT_REPLY_NOT_CONFIRMED };
+    // An older save whose reply arrives after a newer save was applied does not replace the newer choice.
+    if (seq < layoutAppliedSaveSeq) return { ok: true, layout: preferredResumeLayout };
+    layoutAppliedSaveSeq = seq;
+    preferredResumeLayout = named;
+    if (menu && menu.value === wanted) layoutChosenMenus.delete(menu);
     applyPreferredLayout();
     return { ok: true, layout: preferredResumeLayout };
   } catch (err) {
+    if (layoutPageLocked()) return { ok: false, stale: true };
     return { ok: false, message: (err && err.message) || "Couldn’t save that right now." };
+  } finally {
+    layoutSavesInFlight -= 1;
+    layoutEpoch += 1;
   }
 }
 
@@ -104,14 +174,20 @@ if (typeof document !== "undefined") {
     btn.addEventListener("click", async () => {
       const select = document.getElementById(btn.dataset.layoutDefault);
       const msg = document.getElementById(btn.dataset.layoutMsg);
-      if (!select) return;
+      // A repeated tap while this save runs, or a tap on a locked page, sends nothing (#552).
+      if (!select || btn.disabled || layoutPageLocked()) return;
       const hadFocus = document.activeElement === btn; // a button that is disabled while saving loses keyboard focus; give it back afterwards
       btn.disabled = true;
-      const result = await savePreferredLayout(select.value);
+      const wanted = normalizeResumeLayout(select.value); // the layout this tap asked for, read before the save starts
+      const result = await savePreferredLayout(select.value, select);
+      // A locked page keeps this button off and shows, focuses and reports nothing (#552).
+      if (result.stale) return;
       btn.disabled = false;
       if (hadFocus && typeof btn.focus === "function") btn.focus({ preventScroll: true });
       if (msg) {
-        msg.textContent = result.ok ? layoutSavedMessage(result.layout) : result.message;
+        // A reply overtaken by a newer default is not reported as saved for the layout asked for (#556).
+        const unconfirmed = result.ok && result.layout !== wanted;
+        msg.textContent = !result.ok ? result.message : unconfirmed ? layoutUnconfirmedMessage() : layoutSavedMessage(result.layout);
         msg.hidden = false;
       }
     });

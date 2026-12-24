@@ -64,10 +64,10 @@ test("a wrong name is never sent as-is, and a failed save keeps the old choice a
   await world.sandbox.savePreferredLayout("<script>");
   assert.deepStrictEqual(JSON.parse(world.calls[0].opts.body), { layout: "classic" });
 
-  const failing = load(reply(503, { detail: "The preferred resume layout is not available yet: the database upgrade (migration 0009) has not been applied." }));
+  const failing = load(reply(503, { detail: "The preferred resume layout is not available yet: the database upgrade has not been applied." }));
   const result = await failing.sandbox.savePreferredLayout("modern");
   assert.strictEqual(result.ok, false);
-  assert.match(result.message, /migration 0009/);
+  assert.match(result.message, /database upgrade has not been applied/);
   assert.strictEqual(failing.preferred, "classic");
 });
 
@@ -84,7 +84,8 @@ test("every dashboard layout menu starts on the saved choice and has a way to ch
   const login = read("login.js");
   assert.ok(login.indexOf("loadResumeLayoutPreference()") > -1 && login.indexOf("loadResumeLayoutPreference()") < login.indexOf("await loadResumeVersions()"));
   assert.match(read("js", "history.js"), /layout\.value = preferredResumeLayout/);
-  assert.match(read("js", "profileBasics.js"), /savePreferredLayout\(layoutSelect\.value\)/);
+  // the header save sends the layout chosen as it began, and names its menu so a menu changed during the save keeps its choice (#552)
+  assert.match(read("js", "profileBasics.js"), /savePreferredLayout\(layoutSent, layoutSelect\)/);
 });
 
 // ---- the choice is offered where people actually are (build screens and Resumes Built cards) ----
@@ -127,7 +128,7 @@ test("the layout chosen on a build screen is the one the download screen starts 
 test("each Resumes Built card can set its menu's layout as the default, and shows when it already is", () => {
   const src = read("js", "history.js");
   assert.match(src, /visualButton\("Make default"/);
-  assert.match(src, /savePreferredLayout\(layout\.value\)/);
+  assert.match(src, /const chosen = layout\.value;[\s\S]*?savePreferredLayout\(chosen\)/);
   assert.match(src, /Your default/);
   assert.match(read("login.html"), /id="resume-layout-status"/);
 });

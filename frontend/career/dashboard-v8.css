@@ -515,3 +515,48 @@ body.chrome-v6.dashboard-v4 .scan-tracked { margin: 0; font-size: 0.86rem; font-
    squeezing their text onto several lines or pushing Delete off the card. */
 body.chrome-v6.dashboard-v4 #scan-history-list .vcard-actions { flex-wrap: wrap; justify-content: flex-start; }
 body.chrome-v6.dashboard-v4 #scan-history-list .vcard-actions button { white-space: nowrap; min-height: 40px; padding: 0.3rem 0.7rem; font-size: 0.86rem; }
+
+/* Add several skills at once (bulk skills, Career Profile 2/6). Layout only; colours come from the existing tokens above. */
+body.chrome-v6.dashboard-v4 .bulk-skill-section { margin-top: 1rem; }
+body.chrome-v6.dashboard-v4 .bulk-skill-section > summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; color: var(--v4-blue); text-decoration: underline; }
+body.chrome-v6.dashboard-v4 .bulk-skill-section > summary:focus-visible,
+body.chrome-v6.dashboard-v4 #bulk-skill-preview-heading:focus,
+body.chrome-v6.dashboard-v4 #bulk-skill-preview-heading:focus-visible { outline: 3px solid var(--v4-blue); outline-offset: 2px; }
+body.chrome-v6.dashboard-v4 #bulk-skill-text { width: 100%; box-sizing: border-box; min-height: 7rem; }
+body.chrome-v6.dashboard-v4 #bulk-skill-preview-heading { margin: 0.75rem 0 0.25rem; }
+body.chrome-v6.dashboard-v4 .bulk-skill-rows { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.75rem; }
+body.chrome-v6.dashboard-v4 .bulk-skill-row { border: 1px solid var(--v4-line); border-radius: 10px; padding: 0.75rem; display: grid; gap: 0.4rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 .bulk-skill-row .field { margin: 0; }
+body.chrome-v6.dashboard-v4 .bulk-skill-row input { width: 100%; min-height: 44px; box-sizing: border-box; }
+body.chrome-v6.dashboard-v4 .bulk-skill-status { margin: 0; overflow-wrap: anywhere; }
+body.chrome-v6.dashboard-v4 .bulk-skill-status-problem { color: var(--c6-crimson-deep); font-weight: 600; }
+body.chrome-v6.dashboard-v4 .bulk-skill-remove { justify-self: start; min-height: 44px; width: auto; }
+body.chrome-v6.dashboard-v4 .bulk-skill-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+body.chrome-v6.dashboard-v4 .bulk-skill-actions button { min-height: 44px; width: auto; max-width: 100%; }
+
+/* My Career Preferences (dashboard card and job comparison block). Phone width first; wraps at 200% zoom. */
+body.chrome-v6.dashboard-v4 .cp-intro { margin: 0.4rem 0 0.2rem; }
+body.chrome-v6.dashboard-v4 .cp-summary-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem 0.75rem; margin: 0.4rem 0; }
+body.chrome-v6.dashboard-v4 .cp-summary-list dt { font-weight: 600; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .cp-summary-list dd { margin: 0 0 0.35rem; overflow-wrap: anywhere; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 #career-prefs-form { margin-top: 0.6rem; }
+body.chrome-v6.dashboard-v4 .cp-group { border: 1px solid var(--v4-line); border-radius: 10px; padding: 0.75rem; margin: 0 0 0.9rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 .cp-group legend { font-weight: 700; padding: 0 0.3rem; color: var(--v4-ink); }
+body.chrome-v6.dashboard-v4 .cpref-row { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: flex-end; margin-bottom: 0.6rem; }
+body.chrome-v6.dashboard-v4 .cpref-row > .field { flex: 1 1 11rem; min-width: 0; }
+body.chrome-v6.dashboard-v4 .cpref-row > .cpref-level { flex: 0 1 10rem; }
+body.chrome-v6.dashboard-v4 .cpref-row select { width: 100%; max-width: 100%; min-height: 2.6rem; }
+body.chrome-v6.dashboard-v4 .cp-check { display: flex; align-items: center; gap: 0.4rem; min-height: 2.6rem; }
+body.chrome-v6.dashboard-v4 .cp-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+body.chrome-v6.dashboard-v4 .cp-actions button { min-height: 2.6rem; margin: 0; }
+body.chrome-v6.dashboard-v4 .cp-fit { margin: 1rem 0; }
+body.chrome-v6.dashboard-v4 .cp-conflicts { font-weight: 700; color: var(--v4-ink); border-left: 4px solid var(--v4-gold); padding: 0.4rem 0.6rem; }
+body.chrome-v6.dashboard-v4 .cp-fit-list { list-style: none; padding: 0; margin: 0.5rem 0; }
+body.chrome-v6.dashboard-v4 .cp-fit-row { border-top: 1px solid var(--v4-line); padding: 0.5rem 0; overflow-wrap: anywhere; }
+body.chrome-v6.dashboard-v4 .cp-fit-row p { margin: 0.2rem 0; }
+body.chrome-v6.dashboard-v4 .cp-fit-conflict strong { color: var(--v4-ink); text-decoration: underline; text-decoration-thickness: 2px; }
+@media (max-width: 420px) {
+  body.chrome-v6.dashboard-v4 .cp-group { padding: 0.6rem; }
+  body.chrome-v6.dashboard-v4 .cpref-row > .field, body.chrome-v6.dashboard-v4 .cpref-row > .cpref-level { flex-basis: 100%; }
+  body.chrome-v6.dashboard-v4 .cp-actions button { flex: 1 1 100%; }
+}
