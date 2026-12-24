@@ -753,10 +753,13 @@ async function loadCertifications() {
   updateDashboardSummary();
 }
 
+// Returns true only when the server answered with the saved list (#574). A failed or malformed reply leaves the list on screen and in allSkills
+// as they were, so a caller never reads a failed refresh as "no skills saved".
 async function loadSkills() {
   const res = await authedFetch("/api/career/skills");
-  allSkills = await res.json();
-  if (!Array.isArray(allSkills)) allSkills = [];
+  const list = res.ok ? await res.json().catch(() => null) : null;
+  if (!Array.isArray(list)) return false;
+  allSkills = list;
 
   const container = document.getElementById("skill-detail-list");
   container.textContent = "";
@@ -791,6 +794,7 @@ async function loadSkills() {
   }
   if (typeof syncSkillViewToggle === "function") syncSkillViewToggle();
   updateDashboardSummary();
+  return true;
 }
 
 // Career Snapshot tiles: one panel open at a time inside the snapshot card.

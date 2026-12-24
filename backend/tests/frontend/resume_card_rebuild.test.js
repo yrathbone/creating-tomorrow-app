@@ -359,16 +359,18 @@ test("a repeated tap while a save runs sends one request", async () => {
   assert.strictEqual(w.puts().length, 1);
 });
 
-test("a save on one card does not hold back another card's own default save", async () => {
+test("(#574) a second card's default save is sent after the first is answered, in the order it was tapped", async () => {
   const w = world();
   w.setPage(ENTRIES);
   card(w, NAME_A).layout.choose("modern");
   card(w, NAME_B).layout.choose("traditional");
   const a = card(w, NAME_A).makeDefault.tap();
   const b = card(w, NAME_B).makeDefault.tap();
-  assert.strictEqual(w.puts().length, 2);
+  assert.strictEqual(w.puts().length, 1, "the second save waits for the first to be answered (#574)");
   w.puts()[0].respond(200, { layout: "modern" });
   await Promise.all(a);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(w.puts().length, 2, "the second save is sent once the first is answered");
   w.puts()[1].respond(200, { layout: "traditional" });
   await Promise.all(b);
   assert.strictEqual(w.pref(), "traditional");
@@ -440,28 +442,30 @@ function cardButton(w, name, label) {
   return buttons.find((b) => b._text === label) || null;
 }
 
-test("#556 a save overtaken by a newer default is not reported as saved, keeps its menu choice, and is not replayed", async () => {
+test("(#556, #574) a save answered before a newer default is confirmed for its own layout, and the newer default is the one kept", async () => {
   const w = world();
   w.setPage(ENTRIES);
   card(w, NAME_A).layout.choose("modern");
   card(w, NAME_B).layout.choose("traditional");
   const a = card(w, NAME_A).makeDefault.tap();
   const b = card(w, NAME_B).makeDefault.tap();
-  assert.strictEqual(w.puts().length, 2);
-  w.puts()[1].respond(200, { layout: "traditional" }); // the newer save answers first
-  await Promise.all(b);
-  w.puts()[0].respond(200, { layout: "modern" }); // the older save answers after it
+  assert.strictEqual(w.puts().length, 1, "the newer save waits for the older one (#574)");
+  w.puts()[0].respond(200, { layout: "modern" }); // the older save is answered first
   await Promise.all(a);
+  await new Promise((resolve) => setImmediate(resolve));
+  w.puts()[1].respond(200, { layout: "traditional" }); // then the newer save
+  await Promise.all(b);
   assert.strictEqual(w.pref(), "traditional");
-  assert.strictEqual(w.status.textContent, UNCONFIRMED, "an overtaken save was reported as a confirmation");
-  assert.strictEqual(card(w, NAME_A).layout.value, "modern");
-  assert.strictEqual(card(w, NAME_A).makeDefault.textContent, "Make default");
-  assert.strictEqual(card(w, NAME_A).makeDefault.disabled, false);
+  assert.strictEqual(w.status.textContent, "Saved. Your resumes will start on Traditional from now on.", "the newer save is the one reported");
+  assert.strictEqual(card(w, NAME_A).layout.value, "traditional", "card A's own save was confirmed, so its menu follows the newer default");
+  assert.strictEqual(card(w, NAME_A).makeDefault.textContent, "✓ Your default", "its menu now shows the default, so the button says so");
+  assert.strictEqual(card(w, NAME_A).makeDefault.disabled, true, "a button whose menu already shows the saved default is off");
   w.rebuild();
-  assert.strictEqual(card(w, NAME_A).layout.value, "modern", "the unsaved choice changed silently on a rebuild");
+  assert.strictEqual(card(w, NAME_A).layout.value, "traditional", "a menu that follows the default changed silently on a rebuild");
   assert.strictEqual(card(w, NAME_B).layout.value, "traditional");
   assert.strictEqual(w.puts().length, 2, "a save was sent again without a tap");
-  // only the person's own tap saves it again
+  // only the person's own tap saves it again: the person picks Modern on card A, then taps its Make default
+  card(w, NAME_A).layout.choose("modern");
   const again = card(w, NAME_A).makeDefault.tap();
   assert.strictEqual(w.puts().length, 3);
   assert.deepStrictEqual(JSON.parse(w.puts()[2].body), { layout: "modern" });
@@ -478,16 +482,20 @@ test("#556 a failed save answered after a newer default keeps the card's choice,
   card(w, NAME_B).layout.choose("traditional");
   const a = card(w, NAME_A).makeDefault.tap();
   const b = card(w, NAME_B).makeDefault.tap();
-  w.puts()[1].respond(200, { layout: "traditional" });
-  await Promise.all(b);
+  assert.strictEqual(w.puts().length, 1, "the newer save waits for the older one (#574)");
   w.puts()[0].respond(503, { detail: "Couldn’t save that right now." });
   await Promise.all(a);
-  assert.strictEqual(w.pref(), "traditional");
   assert.strictEqual(w.status.textContent, "Couldn’t save that right now.");
+  await new Promise((resolve) => setImmediate(resolve));
+  w.puts()[1].respond(200, { layout: "traditional" });
+  await Promise.all(b);
+  assert.strictEqual(w.pref(), "traditional");
+  assert.strictEqual(w.status.textContent, "Saved. Your resumes will start on Traditional from now on.");
   assert.strictEqual(card(w, NAME_A).layout.value, "modern");
   assert.strictEqual(card(w, NAME_A).makeDefault.disabled, false);
-  // the newer save's reply had already put focus on the panel heading, and that focus is not lost, so the failed reply leaves it there
-  assert.strictEqual(w.doc.activeElement, w.heading);
+  // (#574) The older save is answered first. Focus was already lost when its failure arrived, so it returns to card A's menu, as the
+  // failed-save rule says; the newer reply then finds focus on that menu and does not move it.
+  assert.strictEqual(w.doc.activeElement, card(w, NAME_A).layout);
 });
 
 test("#556 a failed save answered before the newer default's reply returns focus to that card's menu, and the newer reply does not take it", async () => {

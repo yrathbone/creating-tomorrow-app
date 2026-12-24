@@ -3,6 +3,8 @@
 // POST /api/career/skills, one at a time. Nothing is saved until the person presses
 // "Save these skills", and rows that fail stay in the list so they can be saved again
 // without re-saving the ones that worked.
+// A save whose reply was lost may still have been saved (#574). Its name is held as "not confirmed": it is not sent again until the saved
+// list, read from the server, shows whether it was saved. A read that fails confirms nothing, so the name stays held.
 // Relies on authedFetch()/formatErrorDetail()/loadSkills() and the global allSkills from login.js.
 //
 // The helpers at the top are pure (no DOM) so the tests can load them in a bare VM.
@@ -31,14 +33,16 @@ const BULK_STATUS_TEXT = {
   ready: "Ready to save.",
   existing: "Already in your skills. It will not be saved again.",
   repeat: "Listed earlier in this batch. It will not be saved again.",
+  unconfirmed: "We couldn’t confirm whether this skill was saved. It is not sent again until your saved skills can be checked. Press Save to check.",
   empty: "Empty. Add a name, or remove this row.",
   too_long_words: "Keep a skill to 4 words or fewer.",
   too_long_chars: "Too long. Keep a skill under 300 characters.",
 };
 
-// rows: [{ id, name, error? }]. existingNames: the names already saved on the profile.
-// Returns new objects with a status and key. Only the first of a repeated name can be "ready".
-function classifyBulkRows(rows, existingNames) {
+// rows: [{ id, name, error? }]. existingNames: the names already saved on the profile. unconfirmedKeys: the name keys of saves whose outcome
+// is not known (#574); a row with such a key is "unconfirmed" and is never ready until that key is settled. Returns new objects with a status and key.
+// Only the first of a repeated name can be "ready" or "unconfirmed".
+function classifyBulkRows(rows, existingNames, unconfirmedKeys) {
   const existing = new Set((existingNames || []).map(bulkKey));
   const seen = new Set();
   return (rows || []).map((row) => {
@@ -50,7 +54,8 @@ function classifyBulkRows(rows, existingNames) {
     else if (name.length > BULK_MAX_CHARS) status = "too_long_chars";
     else if (existing.has(key)) status = "existing";
     else if (seen.has(key)) status = "repeat";
-    if (status === "ready") seen.add(key);
+    else if (unconfirmedKeys && unconfirmedKeys.has(key)) status = "unconfirmed";
+    if (status === "ready" || status === "unconfirmed") seen.add(key);
     return { id: row.id, name: row.name, error: row.error || null, status, key };
   });
 }
@@ -61,7 +66,7 @@ function countBulkRows(rows) {
     if (row.status === "ready") counts.ready += 1;
     else if (row.status === "existing") counts.existing += 1;
     else if (row.status === "repeat") counts.repeat += 1;
-    else counts.needsFix += 1;
+    else if (row.status !== "unconfirmed") counts.needsFix += 1;
   }
   return counts;
 }
@@ -69,6 +74,11 @@ function countBulkRows(rows) {
 function bulkStatusText(row) {
   if (row.error) return row.error;
   return BULK_STATUS_TEXT[row.status] || BULK_STATUS_TEXT.empty;
+}
+
+// A row is shown as a problem when it has an error or cannot be saved as it is.
+function bulkRowIsProblem(row) {
+  return Boolean(row.error) || row.status === "empty" || row.status === "too_long_words" || row.status === "too_long_chars" || row.status === "unconfirmed";
 }
 
 // The "Check these skills" step. Returns { rows } or { error }.
@@ -102,13 +112,19 @@ function prepareBulkRows(text) {
   let rows = [];
   let nextId = 1;
   let busy = false;
+  // Name keys of saves whose outcome is not known (#574). The page keeps the name, not a row, so an edited or removed row cannot release it.
+  const unconfirmedKeys = new Set();
 
   function existingNames() {
     return typeof allSkills !== "undefined" && Array.isArray(allSkills) ? allSkills.map((s) => s.name) : [];
   }
 
+  function bulkPageLocked() {
+    return typeof pageIsLocked === "function" && pageIsLocked();
+  }
+
   function reclassify() {
-    rows = classifyBulkRows(rows, existingNames());
+    rows = classifyBulkRows(rows, existingNames(), unconfirmedKeys);
   }
 
   function setResult(text) {
@@ -118,13 +134,16 @@ function prepareBulkRows(text) {
 
   function renderSummary() {
     const c = countBulkRows(rows);
+    const held = rows.filter((r) => r.status === "unconfirmed").length;
     const parts = [c.ready + (c.ready === 1 ? " skill" : " skills") + " ready to save"];
     if (c.existing) parts.push(c.existing + " already in your skills");
     if (c.repeat) parts.push(c.repeat + " repeated in this list");
+    if (held) parts.push(held + (held === 1 ? " skill" : " skills") + " not confirmed as saved");
     if (c.needsFix) parts.push(c.needsFix + " need a fix");
     summary.textContent = parts.join(". ") + ".";
-    saveBtn.disabled = busy || c.ready === 0;
-    saveBtn.textContent = c.ready === 1 ? "Save this skill" : "Save these skills";
+    saveBtn.disabled = busy || (c.ready === 0 && held === 0);
+    if (c.ready === 0 && held > 0) saveBtn.textContent = "Check saved skills";
+    else saveBtn.textContent = c.ready === 1 ? "Save this skill" : "Save these skills";
   }
 
   // Rebuilds the list. Called on structural changes only (add, remove, save), so typing never loses focus.
@@ -168,9 +187,7 @@ function prepareBulkRows(text) {
       status.className = "hint bulk-skill-status";
       status.id = "bulk-skill-status-" + row.id;
       status.textContent = bulkStatusText(row);
-      if (row.error || row.status === "empty" || row.status === "too_long_words" || row.status === "too_long_chars") {
-        status.classList.add("bulk-skill-status-problem");
-      }
+      if (bulkRowIsProblem(row)) status.classList.add("bulk-skill-status-problem");
       li.appendChild(status);
 
       const remove = document.createElement("button");
@@ -199,7 +216,7 @@ function prepareBulkRows(text) {
       const el = document.getElementById("bulk-skill-status-" + row.id);
       if (el) {
         el.textContent = bulkStatusText(row);
-        el.classList.toggle("bulk-skill-status-problem", Boolean(row.error) || row.status === "empty" || row.status === "too_long_words" || row.status === "too_long_chars");
+        el.classList.toggle("bulk-skill-status-problem", bulkRowIsProblem(row));
       }
     }
   }
@@ -220,6 +237,34 @@ function prepareBulkRows(text) {
     preview.hidden = true;
     pasteArea.hidden = false;
     pasteText.focus();
+  }
+
+  // Reads the owner's saved list through loadSkills(). True only when the server answered with the list (#574).
+  async function readSavedList() {
+    if (typeof loadSkills !== "function") return false;
+    try {
+      return (await loadSkills()) === true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // Settles held saves against a list the server answered with (#574). A name the list holds was saved: its row leaves the list, or it is counted
+  // when no row for it is on screen. A name the list does not hold was not saved, so it may be saved again. Without a list nothing is settled.
+  // Returns how many held saves were confirmed with no row on screen.
+  function settleUnconfirmed(listRead, savedIds) {
+    if (!listRead) return 0;
+    const onList = new Set(existingNames().map(bulkKey));
+    let confirmedOffScreen = 0;
+    for (const key of [...unconfirmedKeys]) {
+      if (onList.has(key)) {
+        const onScreen = rows.filter((r) => r.key === key);
+        if (onScreen.length) onScreen.forEach((r) => savedIds.add(r.id));
+        else confirmedOffScreen += 1;
+      }
+      unconfirmedKeys.delete(key);
+    }
+    return confirmedOffScreen;
   }
 
   checkBtn.addEventListener("click", () => {
@@ -243,9 +288,10 @@ function prepareBulkRows(text) {
   });
 
   saveBtn.addEventListener("click", async () => {
-    if (busy) return;
+    if (busy || bulkPageLocked()) return;
     const ready = rows.filter((r) => r.status === "ready");
-    if (ready.length === 0) {
+    const held = rows.filter((r) => r.status === "unconfirmed");
+    if (ready.length === 0 && held.length === 0) {
       setResult("Nothing new to save. Fix or remove the rows marked above.");
       return;
     }
@@ -258,11 +304,20 @@ function prepareBulkRows(text) {
     previewHeading.focus();
     const savedIds = new Set();
     const failures = new Map();
+    const lost = new Map(); // row id -> name key of a save whose reply was lost (#574)
     let stopMessage = "";
+    let confirmedOffScreen = 0;
     try {
-      for (let i = 0; i < ready.length; i += 1) {
-        const row = ready[i];
-        setResult("Saving " + (i + 1) + " of " + ready.length + "...");
+      if (unconfirmedKeys.size > 0) {
+        // Held names are checked before anything is sent. The saved list decides: a name it lists was saved, and a name it does not list may be saved again.
+        setResult("Checking your saved skills...");
+        confirmedOffScreen += settleUnconfirmed(await readSavedList(), savedIds);
+        reclassify();
+      }
+      const toSend = rows.filter((r) => r.status === "ready");
+      for (let i = 0; i < toSend.length; i += 1) {
+        const row = toSend[i];
+        setResult("Saving " + (i + 1) + " of " + toSend.length + "...");
         let res;
         try {
           res = await authedFetch("/api/career/skills", {
@@ -272,6 +327,8 @@ function prepareBulkRows(text) {
           });
         } catch (err) {
           stopMessage = (err && err.message) || "Couldn’t save these skills. Try again.";
+          // A request that never left the page saved nothing. Any other failure may still have been saved, so this name is held until it is checked (#574).
+          if (!(err && err.notSent)) lost.set(row.id, row.key);
           break;
         }
         if (res.status === 401) {
@@ -287,26 +344,31 @@ function prepareBulkRows(text) {
         }
         savedIds.add(row.id);
       }
-      if (typeof loadSkills === "function") {
-        try {
-          await loadSkills();
-        } catch (err) {
-          // The rows that saved are already gone from this list; the saved skills list refreshes on the next load.
-        }
-      }
+      // The saved list is read once more at the end of the batch. A read that fails confirms nothing, and the lost saves stay held.
+      for (const key of lost.values()) unconfirmedKeys.add(key);
+      confirmedOffScreen += settleUnconfirmed(await readSavedList(), savedIds);
     } finally {
       busy = false;
       startOverBtn.disabled = false;
     }
 
+    if (bulkPageLocked()) {
+      // A page closed for another account shows nothing from this batch and keeps no held name (#552).
+      rows = [];
+      unconfirmedKeys.clear();
+      renderRows();
+      renderSummary();
+      return;
+    }
     rows = rows.filter((r) => !savedIds.has(r.id));
     rows.forEach((r) => { if (failures.has(r.id)) r.error = failures.get(r.id); });
     reclassify();
-    const saved = savedIds.size;
+    const saved = savedIds.size + confirmedOffScreen;
     renderRows();
     renderSummary();
 
     const failed = rows.filter((r) => r.error).length;
+    const stillHeld = rows.filter((r) => r.status === "unconfirmed").length;
     if (rows.length === 0) {
       setResult(saved === 1 ? "Saved 1 skill." : "Saved " + saved + " skills.");
       preview.hidden = true;
@@ -317,6 +379,7 @@ function prepareBulkRows(text) {
     const pieces = [];
     if (saved) pieces.push("Saved " + saved + (saved === 1 ? " skill" : " skills") + ".");
     if (failed) pieces.push(failed + (failed === 1 ? " skill" : " skills") + " could not be saved. Fix or try again.");
+    if (stillHeld) pieces.push(stillHeld + (stillHeld === 1 ? " skill" : " skills") + " not confirmed as saved. Press Save to check your saved skills before saving again.");
     if (stopMessage) pieces.push(stopMessage);
     setResult(pieces.join(" ") || "Nothing was saved.");
   });

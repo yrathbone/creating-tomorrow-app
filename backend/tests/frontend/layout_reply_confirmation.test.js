@@ -325,16 +325,19 @@ for (const body of MALFORMED_BODIES) {
   });
 }
 
-test("a malformed reply to an older save does not replace a newer default that already landed (#562)", async () => {
+test("a malformed reply to an older save confirms nothing, and the newer save that follows it is the one that stands (#562, #574)", async () => {
   const w = world("classic");
   const older = w.sandbox.savePreferredLayout("modern", null); // replies[0]
-  const newer = w.sandbox.savePreferredLayout("traditional", null); // replies[1]
-  w.replies[1].resolve(replyOk({ layout: "traditional" }));
-  assert.deepStrictEqual(plain(await newer), { ok: true, layout: "traditional" });
+  const newer = w.sandbox.savePreferredLayout("traditional", null); // sent only after the older one is answered (#574)
+  assert.strictEqual(w.replies.length, 1, "the newer save waits for the older one");
   w.replies[0].resolve(replyOk({}));
   const result = await older;
   assert.strictEqual(result.ok, false);
   assert.strictEqual(result.unconfirmed, true);
+  assert.strictEqual(w.preferred(), "classic");
+  await new Promise((resolve) => setImmediate(resolve));
+  w.replies[1].resolve(replyOk({ layout: "traditional" }));
+  assert.deepStrictEqual(plain(await newer), { ok: true, layout: "traditional" });
   assert.strictEqual(w.preferred(), "traditional");
 });
 

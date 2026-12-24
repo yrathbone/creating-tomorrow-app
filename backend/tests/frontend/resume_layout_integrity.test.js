@@ -239,14 +239,17 @@ test("an older load that answers after a newer load was applied is dropped", asy
   assert.strictEqual(w.job.value, "traditional");
 });
 
-test("an older save whose reply arrives after a newer save was applied does not replace the newer choice", async () => {
+test("(#574) saves are answered in the order they were made, so the newer choice is the one that stays", async () => {
   const w = world();
   const older = w.sandbox.savePreferredLayout("classic", w.job);
   const newer = w.sandbox.savePreferredLayout("modern", w.header);
+  // The newer save is not sent until the older one is answered, so the server commits in the order the replies are applied.
+  assert.strictEqual(w.requests.length, 1, "the newer save waits for the older one");
+  w.requests[0].respond(200, { layout: "classic" });
+  assert.deepStrictEqual(plain(await older), { ok: true, layout: "classic" });
+  await new Promise((resolve) => setImmediate(resolve));
   w.requests[1].respond(200, { layout: "modern" });
   assert.deepStrictEqual(plain(await newer), { ok: true, layout: "modern" });
-  w.requests[0].respond(200, { layout: "classic" });
-  assert.deepStrictEqual(plain(await older), { ok: true, layout: "modern" });
   assert.strictEqual(w.pref(), "modern");
   assert.strictEqual(w.general.value, "modern");
 });
@@ -343,20 +346,22 @@ test("a save with no menu (the Resumes Built default) still saves, applies and r
 
 // ---- #556: a build-screen Make default reply overtaken by a newer default is not reported as saved ----
 
-test("#556 a build-screen Make default reply overtaken by a newer default is not reported as saved for the layout asked for", async () => {
+test("(#556, #574) a build-screen Make default is answered before the newer save, and the newer default is the one kept", async () => {
   const w = world();
   w.job.choose("modern");
   const clicked = w.jobBtn.click();
   assert.strictEqual(w.requests.length, 1);
   const newer = w.sandbox.savePreferredLayout("traditional", w.header);
+  assert.strictEqual(w.requests.length, 1, "the newer save waits for the older one (#574)");
+  w.requests[0].respond(200, { layout: "modern" }); // the older Modern save is answered first
+  await Promise.all(clicked);
+  assert.strictEqual(w.msg.hidden, false);
+  assert.strictEqual(w.msg.textContent, "Saved. Your resumes will start on Modern from now on.");
+  await new Promise((resolve) => setImmediate(resolve));
   w.requests[1].respond(200, { layout: "traditional" });
   await newer;
-  w.requests[0].respond(200, { layout: "modern" }); // the older Modern save answers last
-  await Promise.all(clicked);
   assert.strictEqual(w.pref(), "traditional");
-  assert.strictEqual(w.msg.hidden, false);
-  assert.strictEqual(w.msg.textContent, "A newer default was saved first, so this save is not confirmed. Check the menu, then press Make default to save it.");
   assert.strictEqual(w.jobBtn.disabled, false);
   assert.strictEqual(w.jobBtn.focusCalls, 0, "focus was moved to the button by a reply that confirmed nothing");
-  assert.strictEqual(w.job.value, "modern", "the person's own menu choice was overwritten");
+  assert.strictEqual(w.job.value, "traditional", "a menu whose own save was confirmed follows the newer default");
 });

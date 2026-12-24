@@ -120,12 +120,31 @@ async function loadResumeLayoutPreference() {
 // Saves the confirmed choice. Resolves { ok: true, layout }, { ok: false, message }, or { ok: false, stale: true } when the page was closed for
 // another account: a stale reply is not shown, kept, focused or reported. A save is sent once and is never replayed (#552).
 // `menu` is the menu the choice came from: once it is saved, that menu follows the default again unless it was changed since the tap.
+// Saves are sent one at a time, in the order they were asked for (#574). Each waits for the save before it to finish, so the server commits them
+// in the order their replies are applied, whichever menu or the profile editor asked. A save that fails never blocks the next one.
+let layoutWriteChain = Promise.resolve();
+
 async function savePreferredLayout(layout, menu) {
   const wanted = normalizeResumeLayout(layout);
   if (layoutPageLocked()) return { ok: false, stale: true };
-  const seq = ++layoutSaveSeq;
+  // Counted from the tap, so a load that lands while this save waits its turn is still dropped (#574). With no save pending, the request is
+  // sent at once, as before; otherwise it waits for the chain.
+  const idle = layoutSavesInFlight === 0;
   layoutSavesInFlight += 1;
   layoutEpoch += 1;
+  const run = idle ? sendPreferredLayoutSave(wanted, menu) : layoutWriteChain.then(() => sendPreferredLayoutSave(wanted, menu));
+  layoutWriteChain = run.catch(() => {});
+  try {
+    return await run;
+  } finally {
+    layoutSavesInFlight -= 1;
+    layoutEpoch += 1;
+  }
+}
+
+async function sendPreferredLayoutSave(wanted, menu) {
+  if (layoutPageLocked()) return { ok: false, stale: true };
+  const seq = ++layoutSaveSeq;
   try {
     const res = await authedFetch("/api/career/resume-layout", {
       method: "PUT",
@@ -153,11 +172,28 @@ async function savePreferredLayout(layout, menu) {
     return { ok: true, layout: preferredResumeLayout };
   } catch (err) {
     if (layoutPageLocked()) return { ok: false, stale: true };
+    // A request that never left the page saved nothing, so nothing is read back (#574).
+    if (err && err.notSent) return { ok: false, message: (err && err.message) || "Couldn’t save that right now." };
+    // The reply was lost, so the save may have been committed. The saved default is read back in the background (#574); this tap keeps its message.
+    readBackLayoutAfterLostReply(seq).catch(() => {});
     return { ok: false, message: (err && err.message) || "Couldn’t save that right now." };
-  } finally {
-    layoutSavesInFlight -= 1;
-    layoutEpoch += 1;
   }
+}
+
+// Reads the saved default back after a save whose reply was lost (#574). It sends nothing else. It applies the value only when no save is pending
+// or started, and no newer save has been applied: a newer save's own reply is the answer then.
+async function readBackLayoutAfterLostReply(seq) {
+  let saved = null;
+  try {
+    const res = await authedFetch("/api/career/resume-layout");
+    if (res.ok) saved = layoutReplyValue(((await res.json().catch(() => null)) || {}).layout);
+  } catch (err) {
+    saved = null; // not read: the menus and the default stay as they are
+  }
+  if (saved === null || layoutPageLocked() || layoutSavesInFlight > 0 || seq < layoutAppliedSaveSeq) return;
+  layoutAppliedSaveSeq = seq;
+  preferredResumeLayout = saved;
+  applyPreferredLayout();
 }
 
 // The layout chosen on a build screen is the one the download screen starts on.
