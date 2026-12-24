@@ -128,7 +128,7 @@ test("the layout chosen on a build screen is the one the download screen starts 
 test("each Resumes Built card can set its menu's layout as the default, and shows when it already is", () => {
   const src = read("js", "history.js");
   assert.match(src, /visualButton\("Make default"/);
-  assert.match(src, /savePreferredLayout\(layout\.value\)/);
+  assert.match(src, /const chosen = layout\.value;[\s\S]*?savePreferredLayout\(chosen\)/);
   assert.match(src, /Your default/);
   assert.match(read("login.html"), /id="resume-layout-status"/);
 });
