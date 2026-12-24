@@ -16,6 +16,7 @@ CareerProfile row yet for a child row to attach to.
 """
 import base64
 import hashlib
+import json
 import logging
 import re
 from urllib.parse import urlsplit
@@ -1921,6 +1922,45 @@ class SkillScanSaveRequest(BaseModel):
     confirmed_facts: list[SkillScanFactAssignment] = Field(default_factory=list, max_length=500)
     analysis_summary: Long = ""
     categories: list[Short] = Field(default_factory=list, max_length=100)
+    # (#542) One id per save, made by the page. A repeat with the same id and the same content returns the first result and writes
+    # nothing; the same id with different content is refused. A page that sends none keeps the old behaviour: every save is new.
+    operation_id: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
+
+
+def _skill_scan_fingerprint(req: SkillScanSaveRequest) -> str:
+    """(#542) A hash of exactly what a save would write. A repeat is replayed only when its content matches the first attempt."""
+    facts = [
+        {"name": f.name.strip(), "source_text": f.source_text.strip(), "experience_id": f.experience_id}
+        for f in req.confirmed_facts
+        if f.name.strip()
+    ]
+    canonical = json.dumps(
+        {"facts": facts, "analysis_summary": req.analysis_summary.strip(), "categories": req.categories},
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _find_skill_scan_operation(db: Session, profile: CareerProfile, operation_id: str) -> ScanHistory | None:
+    """(#542) The skill scan record an earlier attempt with this operation id wrote. Only this profile's own records are read."""
+    rows = db.query(ScanHistory).filter_by(career_profile_id=profile.id, scan_type="skill_scan").order_by(ScanHistory.id).all()
+    for row in rows:
+        if isinstance(row.result_data, dict) and row.result_data.get("operation_id") == operation_id:
+            return row
+    return None
+
+
+def _skill_scan_replay(db: Session, profile: CareerProfile, earlier: ScanHistory) -> dict:
+    """(#542) The first attempt's result, from what is still stored. A skill removed since then is not brought back."""
+    ids = [i for i in (earlier.result_data or {}).get("skill_ids", []) if isinstance(i, int)]
+    skills = (
+        db.query(Skill).filter(Skill.id.in_(ids), Skill.career_profile_id == profile.id).order_by(Skill.id).all()
+        if ids
+        else []
+    )
+    return {"skills": [_skill_to_dict(s) for s in skills], "scan_history_id": earlier.id, "replayed": True}
 
 
 @router.post("/skill-scan-save")
@@ -1930,43 +1970,70 @@ async def skill_scan_save(
     db: Session = Depends(get_db_session),
 ):
     profile = get_career_profile_or_404(db, current_user)
+    fingerprint = _skill_scan_fingerprint(req) if req.operation_id else None
+
+    if req.operation_id:
+        # (#542) Saves with an operation id run one at a time for this profile: the row lock holds until the commit or rollback below
+        # (PostgreSQL; SQLite ignores FOR UPDATE). The first attempt is looked up under that lock, so a repeat cannot save twice.
+        db.query(CareerProfile).filter_by(id=profile.id).with_for_update().one()
+        earlier = _find_skill_scan_operation(db, profile, req.operation_id)
+        if earlier is not None:
+            if (earlier.result_data or {}).get("fingerprint") != fingerprint:
+                db.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail="That save was already sent with different details. Reload your Skills list to see what was saved before saving again.",
+                )
+            result = _skill_scan_replay(db, profile, earlier)
+            db.rollback()  # nothing was written; this also releases the lock
+            return result
 
     created = []
-    for fact in req.confirmed_facts:
-        name = fact.name.strip()
-        if not name:
-            continue
-        experience_id = _validate_skill_experience_id(db, profile, fact.experience_id)
-        skill = Skill(
-            career_profile_id=profile.id,
-            experience_id=experience_id,
-            name=name,
-            source_text=fact.source_text.strip() or None,
-            source="skill_scan",
-        )
-        db.add(skill)
-        created.append(skill)
+    scan_history_id = None
+    try:
+        # (#542) The skill rows and their scan history are one unit: a failure at any point leaves neither.
+        for fact in req.confirmed_facts:
+            name = fact.name.strip()
+            if not name:
+                continue
+            experience_id = _validate_skill_experience_id(db, profile, fact.experience_id)
+            skill = Skill(
+                career_profile_id=profile.id,
+                experience_id=experience_id,
+                name=name,
+                source_text=fact.source_text.strip() or None,
+                source="skill_scan",
+            )
+            db.add(skill)
+            created.append(skill)
 
-    db.commit()
+        if created:
+            db.flush()  # the skill ids go into the history record below
+            summary_text = req.analysis_summary.strip() or f"Found {len(created)} new skill{'s' if len(created) != 1 else ''}."
+            result_data = {"categories": req.categories, "skills": [s.name for s in created]}
+            if req.operation_id:
+                result_data.update(
+                    {"operation_id": req.operation_id, "fingerprint": fingerprint, "skill_ids": [s.id for s in created]}
+                )
+            scan = ScanHistory(
+                career_profile_id=profile.id,
+                scan_type="skill_scan",
+                job_title=None,
+                summary_text=summary_text,
+                result_data=result_data,
+            )
+            db.add(scan)
+            db.flush()
+            scan_history_id = scan.id
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
     for s in created:
         db.refresh(s)
 
-    scan_history_id = None
-    if created:
-        summary_text = req.analysis_summary.strip() or f"Found {len(created)} new skill{'s' if len(created) != 1 else ''}."
-        scan = ScanHistory(
-            career_profile_id=profile.id,
-            scan_type="skill_scan",
-            job_title=None,
-            summary_text=summary_text,
-            result_data={"categories": req.categories, "skills": [s.name for s in created]},
-        )
-        db.add(scan)
-        db.commit()
-        db.refresh(scan)
-        scan_history_id = scan.id
-
-    return {"skills": [_skill_to_dict(s) for s in created], "scan_history_id": scan_history_id}
+    return {"skills": [_skill_to_dict(s) for s in created], "scan_history_id": scan_history_id, "replayed": False}
 
 
 # --- History: read-only logs of past job/skill scans and past generated
