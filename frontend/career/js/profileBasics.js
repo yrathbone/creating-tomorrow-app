@@ -355,6 +355,18 @@ async function saveProfileBasics(displayName, contactLine, links) {
 
 // Typing in a header input marks it as the person's, so a load or a re-render never replaces it (#548). Any change in a link row counts too.
 const NEWER_HEADER_TEXT_NOT_SAVED = " Your newer text is still in the box and is not saved yet.";
+
+// The header save sends its layout with the name and contact details (#558). The layout is confirmed only when the server's reply names the
+// layout that was asked for. A reply overtaken by a newer default says so, and the editor stays open. Nothing is sent again automatically.
+const HEADER_LAYOUT_NOT_CONFIRMED = "Layout: not confirmed. A newer default was saved first, so the layout you chose here is not saved. Check Preferred Resume Layout, then press Save to send it again.";
+const NEWER_LAYOUT_NOT_SAVED = " Your newer layout choice is still in Preferred Resume Layout and is not saved yet.";
+
+// True when the layout menu holds a choice that is neither the layout this save sent nor the saved default: a newer choice that is not saved (#558).
+function layoutMenuHoldsUnsavedChoice(menuValue, sent) {
+  const shown = normalizeResumeLayout(menuValue);
+  return shown !== normalizeResumeLayout(sent) && shown !== normalizeResumeLayout(preferredResumeLayout);
+}
+
 if (typeof document !== "undefined" && document.getElementById("profile-basics-form")) {
   const nameInput = document.getElementById("profile-display-name");
   const cityInput = document.getElementById("profile-city");
@@ -409,18 +421,22 @@ if (typeof document !== "undefined" && document.getElementById("profile-basics-f
       // The page may have been locked during the layout save: its reply is not shown, kept or reported (#550, #552).
       if (profilePageLocked() || layoutResult.stale) return;
       if (!layoutResult.ok) layoutNote = " Layout: " + layoutResult.message;
+      // A reply that names another layout was overtaken by a newer default. It confirms nothing about the layout asked for (#558).
+      else if (normalizeResumeLayout(layoutResult.layout) !== normalizeResumeLayout(layoutSent)) layoutNote = " " + HEADER_LAYOUT_NOT_CONFIRMED;
     }
     // Read after every await, so text typed or links changed during the layout save are still reported as unsaved (#550).
     const newerText = result.ok && (headerTextUnsaved() || (sendsLinks && linkRowsSnapshot() !== linksSent));
+    // A layout chosen in the menu during the save, and not yet saved, is reported too; the editor stays open over it (#558).
+    const newerLayout = result.ok && !!layoutSelect && layoutMenuHoldsUnsavedChoice(layoutSelect.value, layoutSent);
     btn.disabled = false;
-    msg.textContent = (result.ok ? "Saved." : result.message) + layoutNote + (newerText ? NEWER_HEADER_TEXT_NOT_SAVED : "");
+    msg.textContent = (result.ok ? "Saved." : result.message) + layoutNote + (newerText ? NEWER_HEADER_TEXT_NOT_SAVED : "") + (newerLayout ? NEWER_LAYOUT_NOT_SAVED : "");
     msg.className = result.ok ? "hint mc-saved" : "hint error";
     msg.hidden = false;
     if (result.ok) {
       renderProfileBasicsForm();
       if (typeof renderProfileStatus === "function") renderProfileStatus(); // the strip shows the saved links and contact
-      // The editor closes only when nothing typed is unsaved and the layout save did not fail, so neither is hidden behind it (#550).
-      if (!newerText && !layoutNote && typeof setProfileEditorOpen === "function") setProfileEditorOpen(false); // the strip above shows the saved values
+      // The editor closes only when nothing typed or chosen is unsaved and the layout was saved as asked, so none is hidden behind it (#550, #558).
+      if (!newerText && !newerLayout && !layoutNote && typeof setProfileEditorOpen === "function") setProfileEditorOpen(false); // the strip above shows the saved values
     }
   });
 }

@@ -12,6 +12,10 @@ const vm = require("node:vm");
 
 const FRONTEND = path.join(__dirname, "..", "..", "..", "frontend", "career", "js");
 const source = fs.readFileSync(path.join(FRONTEND, "profileBasics.js"), "utf8");
+// The pure layout helpers from resumeLayout.js (the layout names, normalizeResumeLayout and the layout messages), read from the page's own
+// source. Everything before the "Every menu marked" comment is pure (no DOM), so the test runs the real normalizer (#558).
+const layoutSource = fs.readFileSync(path.join(FRONTEND, "resumeLayout.js"), "utf8");
+const layoutHelpers = layoutSource.slice(layoutSource.indexOf("const RESUME_LAYOUT_NAMES"), layoutSource.indexOf("// Every menu marked"));
 
 // A synthetic element: a tree (parent and children), attributes, and listeners that bubble the way a browser's input, change and
 // submit events do. It answers the few selectors the module uses: "#id", ".class", and a space between them (a descendant).
@@ -180,6 +184,7 @@ function world(opts = {}) {
     renderProfileStatus: () => {},
   };
   vm.createContext(sandbox);
+  vm.runInContext(layoutHelpers, sandbox);
   vm.runInContext(source, sandbox);
   const el = (id) => doc.getElementById(id);
   const rows = () => doc.querySelectorAll("#profile-links-list .profile-link-row");
@@ -698,4 +703,147 @@ test("repeated taps on Save while a save runs send one request, not two", async 
   await Promise.all([first, second]);
   assert.strictEqual(w.requests.length, 2, "one load and one save: a repeated tap sends nothing");
   assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+});
+
+// ---- The layout a header save asks for (#558) ----
+// A Save that also sets the preferred layout is confirmed only by a reply that names the layout asked for. Each test drives a newer default
+// or a newer menu choice through the header and layout awaits, with catalog layouts (classic, modern, traditional) and synthetic names.
+// As the real layout save does, the test moves preferredResumeLayout when a save is applied, and sets it to a newer default when another save wins.
+const OVERTAKEN_MSG = "Saved. Layout: not confirmed. A newer default was saved first, so the layout you chose here is not saved. Check Preferred Resume Layout, then press Save to send it again.";
+const NEWER_LAYOUT_MSG = "Saved. Your newer layout choice is still in Preferred Resume Layout and is not saved yet.";
+
+test("a layout reply overtaken by a newer default is not reported as saved, the editor stays open, and nothing is sent again (#558)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-display-name").typeIn("Ada Lovelace");
+  w.el("profile-resume-layout").value = "modern";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada Lovelace", contact_line: "London" })));
+  await flush();
+  w.sandbox.preferredResumeLayout = "traditional"; // a newer default was saved first
+  w.layoutReplies[0].resolve({ ok: true, layout: "traditional" }); // the reply names the newer default, not the layout asked for
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, OVERTAKEN_MSG);
+  assert.deepStrictEqual(w.editorOpenings, [], "the editor stays open while the layout is unsaved");
+  assert.strictEqual(w.el("profile-resume-layout").value, "modern", "the choice asked for stays on the menu for the person's next Save");
+  assert.strictEqual(w.el("profile-display-name").value, "Ada Lovelace", "the header that did save keeps its text");
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, false);
+  assert.deepStrictEqual(w.layoutSaves, ["modern"]);
+  assert.strictEqual(w.requests.length, 2, "one load and one header save: the layout is not sent again automatically");
+});
+
+test("a layout chosen during the header save stays on the menu, is reported as unsaved, and the editor stays open (#558)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "modern";
+  const save = w.submit();
+  w.el("profile-resume-layout").choose("traditional"); // a newer menu choice while the header request is pending
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.sandbox.preferredResumeLayout = "modern"; // the save sent the layout as it began, and it is confirmed
+  w.layoutReplies[0].resolve({ ok: true, layout: "modern" });
+  await save;
+  assert.deepStrictEqual(w.layoutSaves, ["modern"], "the save sent the layout chosen as it began");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_LAYOUT_MSG);
+  assert.deepStrictEqual(w.editorOpenings, []);
+  assert.strictEqual(w.el("profile-resume-layout").value, "traditional", "the newer choice stays on the menu");
+});
+
+test("a layout chosen during the layout save stays on the menu, is reported as unsaved, and the editor stays open (#558)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "modern";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.el("profile-resume-layout").choose("traditional"); // a newer menu choice while the layout request is pending
+  w.sandbox.preferredResumeLayout = "modern";
+  w.layoutReplies[0].resolve({ ok: true, layout: "modern" });
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_LAYOUT_MSG);
+  assert.deepStrictEqual(w.editorOpenings, []);
+  assert.strictEqual(w.el("profile-resume-layout").value, "traditional");
+});
+
+test("a menu choice made during a header save that sends no layout change is reported as unsaved, and the editor stays open (#558)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  const save = w.submit(); // the menu holds the saved default, so no layout save is sent
+  w.el("profile-resume-layout").choose("modern");
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await save;
+  assert.deepStrictEqual(w.layoutSaves, [], "no layout save was sent");
+  assert.strictEqual(w.el("profile-basics-msg").textContent, NEWER_LAYOUT_MSG);
+  assert.deepStrictEqual(w.editorOpenings, []);
+  assert.strictEqual(w.el("profile-resume-layout").value, "modern");
+});
+
+test("control: a menu choice changed back to the layout the save sent is not newer, and the editor closes (#558)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "modern";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.el("profile-resume-layout").choose("traditional");
+  w.el("profile-resume-layout").choose("modern"); // back to what the save sends
+  w.sandbox.preferredResumeLayout = "modern";
+  w.layoutReplies[0].resolve({ ok: true, layout: "modern" });
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+});
+
+test("control: a layout confirmed as asked, with nothing newer typed or chosen, says Saved and closes the editor (#558)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "traditional";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.sandbox.preferredResumeLayout = "traditional";
+  w.layoutReplies[0].resolve({ ok: true, layout: "traditional" });
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+  assert.deepStrictEqual(w.layoutSaves, ["traditional"]);
+});
+
+test("a page locked for another account while an overtaken layout reply lands shows nothing and closes nothing (#558)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "modern";
+  const save = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.lock.locked = true;
+  w.sandbox.preferredResumeLayout = "traditional";
+  w.layoutReplies[0].resolve({ ok: true, layout: "traditional" });
+  await save;
+  assert.strictEqual(w.el("profile-basics-msg").hidden, true, "nothing from the old account is reported");
+  assert.deepStrictEqual(w.editorOpenings, []);
+  assert.strictEqual(w.el("profile-basics-save-btn").disabled, true, "Save stays off on a locked page");
+});
+
+test("after an overtaken layout reply, the person's next Save sends the layout again, and a confirmed reply then closes the editor (#558)", async () => {
+  const w = world({ deferLayout: true });
+  await loadNow(w, replyOk(SAVED_ADA));
+  w.el("profile-resume-layout").value = "modern";
+  const first = w.submit();
+  w.replies[1].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.sandbox.preferredResumeLayout = "traditional";
+  w.layoutReplies[0].resolve({ ok: true, layout: "traditional" });
+  await first;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, OVERTAKEN_MSG);
+  const again = w.submit(); // the person presses Save again; nothing ran before this
+  w.replies[2].resolve(replyOk(profile({ display_name: "Ada", contact_line: "London" })));
+  await flush();
+  w.sandbox.preferredResumeLayout = "modern";
+  w.layoutReplies[1].resolve({ ok: true, layout: "modern" });
+  await again;
+  assert.strictEqual(w.el("profile-basics-msg").textContent, "Saved.");
+  assert.deepStrictEqual(w.editorOpenings, [false]);
+  assert.deepStrictEqual(w.layoutSaves, ["modern", "modern"]);
+  assert.strictEqual(w.requests.length, 3, "one load and one header save per Save press");
 });
