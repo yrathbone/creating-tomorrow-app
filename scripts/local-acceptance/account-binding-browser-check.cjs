@@ -37,7 +37,8 @@ const FAKE_SDK = `
     // The sign-in field is type=email, so the username is an address; the member name is its local part.
     var u = details.o.Username.replace(/@example\.invalid$/, "");
     if (details.o.Password !== "correct-password") return cb.onFailure(Object.assign(new Error("Incorrect username or password."), { code: "NotAuthorizedException" }));
-    store.setItem(PREFIX + "LastAuthUser", u);
+    // (#569) fake.keepCurrent = "1" models a delayed SDK switch: the sign-in returns the member's session, but the SDK still names the previous member.
+    if (store.getItem("fake.keepCurrent") !== "1") store.setItem(PREFIX + "LastAuthUser", u);
     cb.onSuccess(sessionFor(u));
   };
   CognitoUser.prototype.getSession = function (cb) {
@@ -201,6 +202,30 @@ async function runScenario(browser, name, width, scenario) {
     await new Promise((r) => setTimeout(r, 400));
     result.checks.noNoticeAfterSignIn = !NOTICE.test(await text("#login-error"));
     result.checks.neverSentToB = !log.api.some((c) => c.sub === B);
+  } else if (scenario.kind === "delayed-switch") {
+    // (#569) A cross-account refresh has shown the notice, so the requirement is set. The SDK then still names A (a delayed switch) while the person
+    // signs in as B. That verification must not be sent as A, nor as B: the attempt is refused with nothing sent, and the page stays signed out. A reload
+    // shows the same form, still sending nothing. Then the SDK names B, and a deliberate sign-in as B is verified as B.
+    result.checks.noticeShown = await until(async () => NOTICE.test(await text("#login-error")) && (await shown("#step-login")));
+    await page.evaluate(() => {
+      sessionStorage.setItem("fake.keepCurrent", "1");
+      sessionStorage.setItem("CognitoIdentityServiceProvider.5rfhr0o7799aa41a5odrt9i9hd.LastAuthUser", "member-a");
+    });
+    const apiBefore = log.api.length;
+    const signInAs = async (email, pw) => { try { await page.fill("#login-email", email, { timeout: 5000 }); await page.fill("#login-password", pw, { timeout: 5000 }); await page.click("#login-btn", { timeout: 5000 }); } catch (e) { /* checked below */ } };
+    await signInAs("member-b@example.invalid", "correct-password");
+    await new Promise((r) => setTimeout(r, 800));
+    result.checks.refusedWithNothingSent = log.api.length === apiBefore;
+    result.checks.stillSignedOut = await shown("#step-login") && !(await shown("#step-consent"));
+    const loadsBeforeReload = await loads();
+    await page.reload();
+    result.checks.reloadShowsSignIn = await until(async () => (await loads()) > loadsBeforeReload && (await shown("#step-login")) && NOTICE.test(await text("#login-error")));
+    await new Promise((r) => setTimeout(r, 400));
+    result.checks.reloadSentNothing = log.api.length === apiBefore;
+    await page.evaluate(() => sessionStorage.setItem("fake.keepCurrent", "0"));
+    await signInAs("member-b@example.invalid", "correct-password");
+    result.checks.signInAsBShowsConsent = await until(() => shown("#step-consent"));
+    result.checks.signInSentOnlyAsB = log.api.length > apiBefore && log.api.slice(apiBefore).every((c) => c.sub === B);
   } else {
     // Restored session: the first call to /api/career/me decides the outcome.
     if (scenario.expectNotice) {
@@ -231,6 +256,7 @@ async function runScenario(browser, name, width, scenario) {
     { name: "back/forward with the same account stays (control)", kind: "switch-or-stay", seedUser: "member-a", switchTo: null },
     { name: "signed-out: sign-in form shown and reachable by keyboard", kind: "signed-out-keyboard", signedOut: true },
     { name: "#568 repeated reloads after a switch stay signed out; a wrong password keeps it; a deliberate sign-in as A restores A", kind: "repeated-reload", seedUser: "member-a", refreshTo: "member-b", me401: 1 },
+    { name: "#569 deliberate sign-in as B while the SDK still holds A: nothing sent, still signed out; a verified sign-in as B then restores B", kind: "delayed-switch", seedUser: "member-a", refreshTo: "member-b", me401: 1 },
   ];
   for (const width of [320, 390, 768, 1280]) {
     for (const s of scenarios) {

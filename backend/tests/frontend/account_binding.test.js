@@ -829,3 +829,128 @@ test("#568: a verification whose 401 refresh answers for ANOTHER account fails c
   assert.strictEqual(reloaded.fetches.length, 0, "the reloaded page sends nothing, as A or as B");
   assert.strictEqual(reloaded.reloads, 0);
 });
+
+// ---- #569: the account a deliberate sign-in is for is fixed from the sign-in result, before anything is sent ---------------------------------------
+// The verification of a deliberate sign-in names the account the person just signed in as, read from the sign-in result itself and never from the
+// SDK's current session. The SDK's session is compared with it before any protected request, owner binding or retry. A mismatch (the other account,
+// a delayed SDK switch, an unreadable or missing account) sends nothing and binds nothing. The requirement and the tab's stored sign-ins stay as they were.
+
+const NAME = { [A]: "A", [B]: "B" };
+const STORED_KEY = (sub) => SIGN_IN_PREFIX + sub + ".accessToken";
+
+// The reported case (#569): the page awaits a deliberate sign-in, the SDK still holds A, and the person signs in as B.
+test("#569 P1: a deliberate sign-in for B while the SDK still holds A sends nothing, binds nothing and fails closed", async () => {
+  const page = await awaitingAfterSwitch();
+  page.sdk.user = { sub: A, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = A;
+  page.store[STORED_KEY(B)] = "stored-for-b";
+  await assert.rejects(page.api.finishSignIn(jwt(B, 1)), CHANGED);
+  assert.strictEqual(page.fetches.length, 0, "no protected request is sent, as A or as B");
+  assert.strictEqual(page.api.currentPageOwnerSub(), null, "the page is bound to no account");
+  assert.strictEqual(page.store[REAUTH_KEY], "1", "the requirement stays set");
+  assert.strictEqual(page.store[STORED_KEY(B)], "stored-for-b", "B's stored sign-in is kept");
+  const reloaded = world(page);
+  await settle();
+  assert.strictEqual(reloaded.fetches.length, 0, "the reloaded page sends nothing");
+  assert.strictEqual(reloaded.el("step-login").hidden, false, "the sign-in form is shown");
+});
+
+// Both directions: the SDK holds one account and the person signs in as the other.
+for (const [holds, signsInAs] of [[A, B], [B, A]]) {
+  test(`#569 both directions: the SDK holds ${NAME[holds]}, a deliberate sign-in as ${NAME[signsInAs]} sends nothing and binds nothing`, async () => {
+    const page = await awaitingAfterSwitch();
+    page.sdk.user = { sub: holds, seq: 2 };
+    page.store[LAST_AUTH_USER_KEY] = holds;
+    page.store[STORED_KEY(signsInAs)] = "stored-for-" + NAME[signsInAs];
+    await assert.rejects(page.api.finishSignIn(jwt(signsInAs, 1)), CHANGED);
+    assert.strictEqual(page.fetches.length, 0, "nothing is sent");
+    assert.strictEqual(page.api.currentPageOwnerSub(), null, "the page is bound to no account");
+    assert.strictEqual(page.store[REAUTH_KEY], "1", "the requirement stays set");
+    assert.strictEqual(page.store[STORED_KEY(signsInAs)], "stored-for-" + NAME[signsInAs], "the stored sign-in of that account is kept");
+  });
+}
+
+// A sign-in result with no readable, non-empty account has no expected account, so nothing is sent, bound or cleared.
+for (const [label, value] of [["not a token", "not-a-token"], ["an empty value", ""], ["a token with no account", jwt(undefined, 1)], ["a token with an empty account", jwt("", 1)]]) {
+  test(`#569 malformed sign-in intent (${label}): refused before anything is sent, nothing bound, requirement and stored sign-ins kept`, async () => {
+    const page = await awaitingAfterSwitch();
+    page.sdk.user = { sub: A, seq: 2 };
+    page.store[LAST_AUTH_USER_KEY] = A;
+    page.store[STORED_KEY(B)] = "stored-for-b";
+    await assert.rejects(page.api.finishSignIn(value), /sign you in/);
+    assert.strictEqual(page.fetches.length, 0, "nothing is sent");
+    assert.strictEqual(page.api.currentPageOwnerSub(), null, "the page is bound to no account");
+    assert.strictEqual(page.store[REAUTH_KEY], "1", "the requirement stays set");
+    assert.strictEqual(page.store[STORED_KEY(B)], "stored-for-b", "B's stored sign-in is kept");
+    assert.strictEqual(page.reloads, 0, "the refusal does not reload the page");
+  });
+}
+
+test("#569 delayed SDK switch: refused while the SDK still holds A; once the SDK holds B, a fresh deliberate sign-in as B is verified", async () => {
+  const page = await awaitingAfterSwitch();
+  page.sdk.user = { sub: A, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = A;
+  await assert.rejects(page.api.finishSignIn(jwt(B, 1)), CHANGED);
+  assert.strictEqual(page.fetches.length, 0, "refused while the SDK holds A");
+  page.sdk.user = { sub: B, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = B;
+  await page.api.finishSignIn(jwt(B, 2));
+  assert.strictEqual(page.fetches.length >= 1, true, "the verification is sent");
+  assert.strictEqual(page.fetches[0].auth, "Bearer " + jwt(B, 2), "the first request is sent as B");
+  assert.ok(page.fetches.every((f) => !String(f.auth).includes(jwt(A, 2))), "no request carries A's token");
+  assert.strictEqual(page.store[REAUTH_KEY], undefined, "the verified sign-in lifts the requirement");
+  assert.strictEqual(page.api.currentPageOwnerSub(), B);
+});
+
+test("#569 401 refresh wrong owner during B's verification: A's refreshed token is never sent, and the page fails closed keeping both sign-ins", async () => {
+  const page = await awaitingAfterSwitch();
+  page.sdk.user = { sub: B, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = B;
+  page.store[STORED_KEY(A)] = "stored-for-a";
+  page.respond = async () => ({ status: 401, body: {} });
+  page.sdk.onRefresh = () => ({ sub: A, seq: 3 });
+  await assert.rejects(page.api.finishSignIn(jwt(B, 2)), CHANGED);
+  assert.strictEqual(page.fetches.length, 1, "only B's own verification was sent");
+  assert.strictEqual(page.fetches[0].auth, "Bearer " + jwt(B, 2));
+  assert.ok(page.fetches.every((f) => !String(f.auth).includes(jwt(A, 3))), "A's refreshed token was never sent");
+  assert.strictEqual(page.store[REAUTH_KEY], "1", "the requirement stays set");
+  assert.strictEqual(page.store[STORED_KEY(A)], "stored-for-a", "A's stored sign-in is kept");
+  const reloaded = world(page);
+  await settle();
+  assert.strictEqual(reloaded.fetches.length, 0, "the reloaded page sends nothing");
+});
+
+// Controls: the same account, and a deliberate sign-in that matches the SDK, still verify and bind as before.
+for (const account of [A, B]) {
+  test(`#569 control: a deliberate sign-in as ${NAME[account]} with the SDK holding ${NAME[account]} is verified as ${NAME[account]} and binds the page to it`, async () => {
+    const page = await awaitingAfterSwitch();
+    page.sdk.user = { sub: account, seq: 2 };
+    page.store[LAST_AUTH_USER_KEY] = account;
+    await page.api.finishSignIn(jwt(account, 2));
+    assert.ok(page.fetches.length >= 1, "the verification is sent");
+    assert.strictEqual(page.fetches[0].auth, "Bearer " + jwt(account, 2));
+    assert.ok(page.fetches.every((f) => String(f.auth).includes(jwt(account, 2))), "every request carries that account's token");
+    assert.strictEqual(page.api.currentPageOwnerSub(), account);
+    assert.strictEqual(page.store[REAUTH_KEY], undefined, "the verified sign-in lifts the requirement");
+    assert.strictEqual(page.reloads, 0);
+  });
+}
+
+test("#569 late result: the SDK switches to A while B's verification is pending; the answer is refused and the requirement stays", async () => {
+  const page = await awaitingAfterSwitch();
+  page.sdk.user = { sub: B, seq: 2 };
+  page.store[LAST_AUTH_USER_KEY] = B;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  page.respond = async () => { await gate; return { status: 200, body: {} }; };
+  const pending = page.api.finishSignIn(jwt(B, 2));
+  await settle();
+  assert.strictEqual(page.fetches.length, 1, "B's own verification is in flight");
+  page.sdk.user = { sub: A, seq: 3 };
+  page.store[LAST_AUTH_USER_KEY] = A;
+  release();
+  await assert.rejects(pending, CHANGED);
+  assert.strictEqual(page.fetches.length, 1, "nothing else was sent");
+  assert.strictEqual(page.store[REAUTH_KEY], "1", "the requirement stays set");
+  assert.strictEqual(page.api.currentPageOwnerSub(), null, "the page is locked to no account");
+});

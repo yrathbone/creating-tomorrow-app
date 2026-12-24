@@ -233,6 +233,11 @@ async function authedFetch(path, options = {}) {
   // (#567, #568) A page awaiting a deliberate sign-in sends nothing, except the one verification that finishSignIn makes for that sign-in.
   const mayRequest = () => !pageIsLocked() && (!awaitingSignIn || !!options.verifyingSignIn);
   if (!mayRequest()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
+  // (#569) A verification names the account the person just signed in as (expectedSubject, read from the sign-in result itself). Without a non-empty
+  // one, nothing is sent and nothing is bound.
+  const verifying = !!options.verifyingSignIn;
+  const expectedSubject = verifying ? options.expectedSubject : null;
+  if (verifying && (typeof expectedSubject !== "string" || !expectedSubject)) throw notSentError(SIGN_IN_REFUSED_MESSAGE);
   const send = (token) => {
     // Checked again just before anything leaves the page: a lock during a token wait means nothing is sent.
     if (!mayRequest()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
@@ -240,6 +245,7 @@ async function authedFetch(path, options = {}) {
     const init = Object.assign({}, options, { headers });
     delete init.lockPageOnSuccess; // a page option (#514), not a fetch option
     delete init.verifyingSignIn; // a page option (#568), not a fetch option
+    delete init.expectedSubject; // a page option (#569), not a fetch option
     return fetch(path, init);
   };
 
@@ -256,8 +262,11 @@ async function authedFetch(path, options = {}) {
     throw notSentError(isTransientAuthError(err) ? "Couldn’t reach the sign-in service. Please try again." : SESSION_ENDED_MESSAGE);
   }
   if (pageIsLocked()) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
-  // Nothing is sent unless the token is for this page's account. A page with no account yet takes the account of this first token.
   const subject = tokenSubject(token);
+  // (#569) A verification is sent only for the account the person signed in as. Any other account, or one that cannot be read, is refused before
+  // anything is sent or bound. Nothing is cleared here: the other account's sign-in and the reauthentication requirement stay as they are.
+  if (verifying && subject !== expectedSubject) throw notSentError(ACCOUNT_CHANGED_MESSAGE);
+  // Nothing is sent unless the token is for this page's account. A page with no account yet takes the account of this first token.
   if (!subject) {
     failClosedUnreadableAccount();
     throw notSentError(ACCOUNT_CHANGED_MESSAGE);
@@ -1165,12 +1174,15 @@ function setRestoredCopyHidden(hidden) {
 
 // Everything that happens once there is a valid access token (a normal sign-in, or the first sign-in of an invited person).
 async function finishSignIn(accessToken) {
-  currentAccessToken = accessToken;
   document.getElementById("step-newpassword").hidden = true;
 
+  // (#569) The account this sign-in is for, read from the sign-in result itself and never from the SDK's current session. Nothing is sent without it:
+  // a sign-in with no readable account is refused, and nothing is stored, bound or cleared.
+  const expectedSubject = tokenSubject(accessToken);
+  if (!expectedSubject) throw new Error(SIGN_IN_REFUSED_MESSAGE);
   // (#568) The backend verifies the sign-in before anything is cleared. This one check is the only request an awaiting page sends. A refused, failed or
   // stale check keeps the requirement and the sign-in form in place: the page is not bound and nothing is restored.
-  const res = await authedFetch("/api/career/me", { verifyingSignIn: true });
+  const res = await authedFetch("/api/career/me", { verifyingSignIn: true, expectedSubject });
   if (!res.ok) throw new Error(SIGN_IN_REFUSED_MESSAGE);
   const me = await res.json();
   // Only a check that is still current clears the requirement: a lock, or a verified account other than the one that just signed in, verifies nothing.
