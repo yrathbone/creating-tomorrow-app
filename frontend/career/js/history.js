@@ -463,6 +463,9 @@ function showResumeCardError(card, text) {
   line.textContent = text;
 }
 
+// The layout a card's menu holds when the person has changed it and not yet saved it as the default. A rebuild of the cards keeps it (#552).
+const resumeCardLayoutChoices = new Map();
+
 function renderResumeCards() {
   const container = document.getElementById("resume-version-list");
   if (!container) return;
@@ -506,11 +509,16 @@ function renderResumeCards() {
       layout.appendChild(opt);
     }
     if (typeof preferredResumeLayout !== "undefined") layout.value = preferredResumeLayout;
+    if (resumeCardLayoutChoices.has(entry.id)) layout.value = resumeCardLayoutChoices.get(entry.id); // a choice not yet saved survives a rebuild (#552)
     const makeDefault = visualButton("Make default", "btn-secondary vcard-btn", async () => {
       const status = document.getElementById("resume-layout-status");
+      const chosen = layout.value;
       makeDefault.disabled = true;
       makeDefault.textContent = "Saving...";
       const result = typeof savePreferredLayout === "function" ? await savePreferredLayout(layout.value) : { ok: false, message: "Couldn’t save that right now." };
+      // A locked page shows, focuses and reports nothing from this reply, and its button stays off (#552).
+      if (result.stale) return;
+      if (result.ok && layout.value === chosen) resumeCardLayoutChoices.delete(entry.id); // saved as the default: the card follows the default again
       if (status) {
         status.textContent = result.ok ? layoutSavedMessage(result.layout) : result.message;
         status.hidden = false;
@@ -528,7 +536,10 @@ function renderResumeCards() {
       makeDefault.textContent = isDefault ? "✓ Your default" : "Make default";
       makeDefault.disabled = isDefault;
     };
-    layout.addEventListener("change", syncDefault);
+    layout.addEventListener("change", () => {
+      resumeCardLayoutChoices.set(entry.id, layout.value);
+      syncDefault();
+    });
     syncDefault();
     grid.appendChild(buildVisualCard({
       kind: "resume",
