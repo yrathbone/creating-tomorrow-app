@@ -101,18 +101,18 @@ class ProfileBasicsRoutes(OwnershipTestCase):
         self.onboard(self.a)
         res = self.call("GET", "/profile", self.a)
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json(), {"display_name": None, "contact_line": None, "links": []})
+        self.assertEqual(res.json(), {"display_name": None, "contact_line": None, "links": [], "headline": None, "summary": None})
 
     def test_save_and_reload_with_trimming_and_blank_clearing(self):
         self.onboard(self.a)
         saved = self.call("PUT", "/profile", self.a, json={"display_name": "  Ada Lovelace ", "contact_line": " London | ada@example.com "})
         self.assertEqual((saved.status_code, saved.json()), (200, {"display_name": "Ada Lovelace", "contact_line": "London | ada@example.com", "links": []}))
-        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": "Ada Lovelace", "contact_line": "London | ada@example.com", "links": []})
+        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": "Ada Lovelace", "contact_line": "London | ada@example.com", "links": [], "headline": None, "summary": None})
         # blank means "none"; omitted means "none" too (the PUT replaces both fields)
         self.call("PUT", "/profile", self.a, json={"display_name": "   ", "contact_line": "only contact"})
-        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": None, "contact_line": "only contact", "links": []})
+        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": None, "contact_line": "only contact", "links": [], "headline": None, "summary": None})
         self.call("PUT", "/profile", self.a, json={})
-        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": None, "contact_line": None, "links": []})
+        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": None, "contact_line": None, "links": [], "headline": None, "summary": None})
 
     def test_length_limits(self):
         self.onboard(self.a)
@@ -125,7 +125,7 @@ class ProfileBasicsRoutes(OwnershipTestCase):
         self.onboard(self.b)
         self.call("PUT", "/profile", self.a, json={"display_name": "Name A", "contact_line": "Contact A"})
         # B sees its own (empty) profile, never A's
-        self.assertEqual(self.call("GET", "/profile", self.b).json(), {"display_name": None, "contact_line": None, "links": []})
+        self.assertEqual(self.call("GET", "/profile", self.b).json(), {"display_name": None, "contact_line": None, "links": [], "headline": None, "summary": None})
         # B tries to point the write at A's profile / user through the body
         a_profile = self.profile_id_for(SUB_A)
         res = self.call("PUT", "/profile", self.b, json={
@@ -133,8 +133,8 @@ class ProfileBasicsRoutes(OwnershipTestCase):
             "id": a_profile, "career_profile_id": a_profile, "profile_id": a_profile, "user_id": 1, "cognito_sub": SUB_A,
         })
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": "Name A", "contact_line": "Contact A", "links": []})
-        self.assertEqual(self.call("GET", "/profile", self.b).json(), {"display_name": "Written by B", "contact_line": "B contact", "links": []})
+        self.assertEqual(self.call("GET", "/profile", self.a).json(), {"display_name": "Name A", "contact_line": "Contact A", "links": [], "headline": None, "summary": None})
+        self.assertEqual(self.call("GET", "/profile", self.b).json(), {"display_name": "Written by B", "contact_line": "B contact", "links": [], "headline": None, "summary": None})
         # there is no route that takes a profile id at all
         for method in ("GET", "PUT"):
             self.assertIn(self.call(method, f"/profile/{a_profile}", self.b, json={}).status_code, (404, 405))
@@ -179,20 +179,20 @@ class BeforeMigration0008(OwnershipTestCase):
                 kw = {"json": body} if body is not None else {}
                 res = self.call(method, path, self.a, **kw)
                 self.assertEqual(res.status_code, 503, res.text)
-                self.assertIn("migration 0008", res.json()["detail"])
+                self.assertIn("database upgrade has not been applied", res.json()["detail"])
 
     def test_profile_routes_report_the_missing_upgrade(self):
         for method, kw in (("GET", {}), ("PUT", {"json": {"display_name": "Ada"}})):
             res = self.call(method, "/profile", self.a, **kw)
             self.assertEqual(res.status_code, 503, res.text)
-            self.assertIn("migration 0008", res.json()["detail"])
+            self.assertIn("database upgrade has not been applied", res.json()["detail"])
 
     def test_export_still_works_and_says_languages_are_missing(self):
         res = self.call("GET", "/export", self.a)
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertEqual(body["languages"], [])
-        self.assertIn("migration 0008", body["languages_unavailable"])
+        self.assertIn("database upgrade has not been applied", body["languages_unavailable"])
 
     def test_everything_that_existed_before_keeps_working(self):
         self.assertEqual(self.call("GET", "/me", self.a).status_code, 200)

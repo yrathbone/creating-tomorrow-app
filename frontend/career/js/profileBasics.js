@@ -2,7 +2,7 @@
 // The General Resume and tailored-resume inputs are prefilled from them, and the "Your resume header" form in the
 // My Career card saves them. Relies on authedFetch() from login.js.
 
-let profileBasics = { display_name: null, contact_line: null, links: null };
+let profileBasics = { display_name: null, contact_line: null, links: null, headline: null, summary: null };
 
 const PROFILE_LINK_KINDS = [
   ["linkedin", "LinkedIn"],
@@ -12,21 +12,90 @@ const PROFILE_LINK_KINDS = [
 ];
 const MAX_PROFILE_LINKS = 5;
 
+// True once login.js has closed this page for an account or session change. A reply that arrives after that is never shown or kept.
+function profilePageLocked() {
+  return typeof pageIsLocked === "function" && pageIsLocked();
+}
+
+// Headline and summary typing and load order (#540). summaryEdited[key] is true from the first input event in that field until its text
+// matches what is saved. A load fills only a field the person has not typed in, so a deliberate empty edit is kept as well. A script's own
+// write sets the value without firing the input event, so it never counts as typing.
+const summaryEdited = { headline: false, summary: false };
+// loadSeq numbers each load. appliedLoadSeq is the newest load whose reply has been applied; an older reply that lands later is dropped.
+// summaryActionsInFlight counts headline and summary saves or clears still running. summaryEpoch changes when one starts or finishes.
+let loadSeq = 0;
+let appliedLoadSeq = 0;
+let summaryActionsInFlight = 0;
+let summaryEpoch = 0;
+
+// Resume-header typing and load order (#548). headerEdited[key] is true from the first input event in that field until its text
+// matches what is saved. A load fills only a field the person has not typed in, so a deliberate blank edit is kept as well.
+const headerEdited = { name: false, city: false, phone: false, email: false };
+// linksEdited is true from the first change to the link rows (typing, a kind change, Add or Remove) until those rows are saved as shown.
+let linksEdited = false;
+// headerActionsInFlight counts header saves still running. headerEpoch changes when one starts or finishes. A load that began before that
+// point does not apply the saved name, contact line or links, so an older reply never reverts a newer save.
+let headerActionsInFlight = 0;
+let headerEpoch = 0;
+
 async function loadProfileBasics() {
+  const seq = ++loadSeq;
+  const epoch = summaryEpoch;
+  const headerEpochAtStart = headerEpoch;
+  let applySummary = false;
+  let applyHeader = false;
   try {
     const res = await authedFetch("/api/career/profile");
     if (!res.ok) return; // e.g. the database upgrade is not applied yet: forms simply stay empty
     const data = await res.json();
+    if (profilePageLocked()) return;
+    if (seq < appliedLoadSeq) return; // a newer load has already been applied; this older reply must not replace it
+    appliedLoadSeq = seq;
+    // The headline and summary apply only when no save or clear is running and none has finished since this load began.
+    applySummary = summaryActionsInFlight === 0 && epoch === summaryEpoch;
+    // The name, contact line and links follow the same rule (#548).
+    applyHeader = headerActionsInFlight === 0 && headerEpochAtStart === headerEpoch;
     profileBasics = {
-      display_name: data.display_name || null,
-      contact_line: data.contact_line || null,
-      links: Array.isArray(data.links) ? data.links : null, // null: links need migration 0013
+      display_name: applyHeader ? (data.display_name || null) : profileBasics.display_name,
+      contact_line: applyHeader ? (data.contact_line || null) : profileBasics.contact_line,
+      links: applyHeader ? (Array.isArray(data.links) ? data.links : null) : profileBasics.links, // null: links need migration 0013
+      headline: applySummary ? (data.headline || null) : profileBasics.headline,
+      summary: applySummary ? (data.summary || null) : profileBasics.summary,
     };
   } catch (err) {
-    // Prefill is a convenience: never block or break the dashboard over it.
+    // Prefill is a convenience: never block or break the dashboard over it. A page closed for another account shows nothing from it.
+    if (profilePageLocked()) return;
   }
   renderProfileBasicsForm();
+  if (applySummary) renderProfileSummaryForm();
   if (typeof renderProfileStatus === "function") renderProfileStatus();
+}
+
+// Fills the headline and summary fields from what is saved. Called after a load (no `shown`) and after a headline and summary save or
+// clear (`shown` is what the fields held when that action began). A field the person has typed in keeps their text, so a reply that
+// arrives late never replaces typing. Returns true when such text is still showing unsaved.
+function renderProfileSummaryForm(shown) {
+  if (typeof document === "undefined") return false;
+  const headline = document.getElementById("profile-headline");
+  const summary = document.getElementById("profile-summary");
+  const keptHeadline = fillSummaryField(headline, "headline", profileBasics.headline || "", shown && shown.headline);
+  const keptSummary = fillSummaryField(summary, "summary", profileBasics.summary || "", shown && shown.summary);
+  return keptHeadline || keptSummary;
+}
+
+// `shown` undefined (a load): the field takes the saved value unless the person has typed in it. Otherwise a field that no longer holds
+// `shown` keeps the person's text. A kept field is left untouched (so the caret stays put). Returns true only when that kept text differs
+// from what is saved.
+function fillSummaryField(input, key, saved, shown) {
+  if (!input) return false;
+  const keep = shown !== undefined ? input.value !== shown : summaryEdited[key];
+  if (keep) {
+    summaryEdited[key] = input.value !== saved;
+    return input.value !== saved;
+  }
+  if (input.value !== saved) input.value = saved;
+  summaryEdited[key] = false;
+  return false;
 }
 
 // The one plain-text line a resume header prints: the contact line, then each saved link without its https://
@@ -59,21 +128,58 @@ function prefillResumeHeader(nameInput, contactInput) {
   if (contactInput && !contactInput.value.trim() && contactText) contactInput.value = contactText;
 }
 
-// Shows the saved values in the My Career card's own form.
-function renderProfileBasicsForm() {
-  if (typeof document === "undefined") return;
-  const name = document.getElementById("profile-display-name");
-  if (name) name.value = profileBasics.display_name || "";
+// Fills one resume-header input from what is saved (#548). With `shown` undefined (a load or a re-render) the input takes the saved value
+// unless the person has typed in it. With `shown`, the text the save sent, it takes the saved value only while it still holds that text,
+// so newer typing is kept. A kept field is left untouched (the caret stays put). Returns true when kept text still differs from what is saved.
+function fillHeaderInput(input, key, saved, shown) {
+  if (!input) return false;
+  const keep = shown !== undefined ? input.value !== shown : headerEdited[key];
+  if (keep) {
+    headerEdited[key] = input.value !== saved;
+    return input.value !== saved;
+  }
+  if (input.value !== saved) input.value = saved;
+  headerEdited[key] = false;
+  return false;
+}
+
+// Shows the saved values in the My Career card's own form and never replaces what the person has typed (#548). While a header save is
+// running the form holds still: the save's reply settles it in the submit handler. Returns true when typed text is still unsaved.
+function fillProfileBasicsForm(shown) {
+  if (typeof document === "undefined") return false;
+  if (shown === undefined && headerActionsInFlight > 0) return false;
+  const shownOf = (key) => (shown === undefined ? undefined : shown[key]);
   const parts = splitContactLine(profileBasics.contact_line);
-  const city = document.getElementById("profile-city");
-  const phone = document.getElementById("profile-phone");
-  const email = document.getElementById("profile-email");
-  if (city) city.value = parts.city;
-  if (phone) phone.value = parts.phone;
-  if (email) email.value = parts.email;
+  const name = fillHeaderInput(document.getElementById("profile-display-name"), "name", profileBasics.display_name || "", shownOf("name"));
+  const city = fillHeaderInput(document.getElementById("profile-city"), "city", parts.city, shownOf("city"));
+  const phone = fillHeaderInput(document.getElementById("profile-phone"), "phone", parts.phone, shownOf("phone"));
+  const email = fillHeaderInput(document.getElementById("profile-email"), "email", parts.email, shownOf("email"));
+  // The links follow the saved list until the person changes a row. A list the server did not send (null) is not read as empty.
   const field = document.getElementById("profile-links-field");
-  if (field) field.hidden = profileBasics.links === null;
-  renderLinkRows(profileBasics.links || []);
+  if (field && !linksEdited) field.hidden = profileBasics.links === null;
+  if (!linksEdited && profileBasics.links !== null) renderLinkRows(profileBasics.links);
+  return name || city || phone || email;
+}
+
+// True when a resume-header input holds text other than its saved value. Typing made after a save's reply is still unsaved (#550).
+function headerTextUnsaved() {
+  if (typeof document === "undefined") return false;
+  const parts = splitContactLine(profileBasics.contact_line);
+  const saved = {
+    "profile-display-name": profileBasics.display_name || "",
+    "profile-city": parts.city,
+    "profile-phone": parts.phone,
+    "profile-email": parts.email,
+  };
+  return Object.keys(saved).some((id) => {
+    const input = document.getElementById(id);
+    return !!input && input.value !== saved[id];
+  });
+}
+
+// Shows the saved values in the My Career card's own form. Called after a load, after the editor opens, and after a save.
+function renderProfileBasicsForm() {
+  fillProfileBasicsForm();
 }
 
 function renderLinkRows(links) {
@@ -124,6 +230,7 @@ function addLinkRow(link) {
   remove.className = "btn-danger profile-link-remove";
   remove.textContent = "Remove";
   remove.addEventListener("click", () => {
+    markLinksEdited();
     parkLinkControls();
     row.remove();
     updateAddLinkButton();
@@ -183,84 +290,325 @@ function placeLinkControls() {
   if (add && actions) actions.prepend(add);
 }
 
-// The links as the form holds them now. A row with no address is left out.
-function readLinkRows() {
+// Any change to a link row is the person's edit, so a load no longer rebuilds the rows over it (#548).
+function markLinksEdited() {
+  linksEdited = true;
+}
+
+// Every row as the form holds it, including a row with no address yet (an intentional blank the person has not filled in).
+function readAllLinkRows() {
   return Array.from(document.querySelectorAll("#profile-links-list .profile-link-row"))
     .map((row) => ({
       kind: row.querySelector(".profile-link-kind").value,
       label: row.querySelector(".profile-link-label").value,
       url: row.querySelector(".profile-link-url").value,
-    }))
-    .filter((link) => link.url.trim());
+    }));
+}
+
+function linkRowsSnapshot() {
+  return JSON.stringify(readAllLinkRows());
+}
+
+function hasBlankLinkRow() {
+  return readAllLinkRows().some((link) => !link.url.trim());
+}
+
+// The links as the form holds them now, for the save. A row with no address is left out.
+function readLinkRows() {
+  return readAllLinkRows().filter((link) => link.url.trim());
+}
+
+// What a header save shows when its reply does not confirm it (#563). Nothing from the reply is applied, the typed text stays, and nothing is sent again.
+const HEADER_SAVE_NOT_CONFIRMED = "We couldn’t confirm that your header was saved. What you typed is still here. Press Save to try again.";
+
+// The links the server stores for a save that sends them (#564). This follows clean_profile_links in backend/career/routes.py: each row is
+// trimmed, https:// is added when no http or https scheme is given, the kind is kept in lower case, a label is kept only for Other, a row
+// with no address is dropped, and of rows with the same address the first is kept. The fixture in
+// backend/tests/frontend/fixtures/profile_links_contract.json pins this function and the server to the same results.
+function storedLinkList(links) {
+  const out = [];
+  for (const item of links || []) {
+    const address = String((item && item.url) || "").trim();
+    if (!address) continue;
+    const kind = String((item && item.kind) || "").trim().toLowerCase();
+    const url = /^https?:\/\//i.test(address) ? address : "https://" + address;
+    if (out.some((existing) => existing.url === url)) continue;
+    out.push({ kind, label: kind === "other" ? String((item && item.label) || "").trim() : null, url });
+  }
+  return out;
+}
+
+// True when a link row has the shape the server returns: a known kind, a web address with no spaces, and a label that is null or text (#564).
+function isStoredLinkRow(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return false;
+  if (!PROFILE_LINK_KINDS.some(([value]) => value === row.kind)) return false;
+  if (typeof row.url !== "string" || !/^https?:\/\/\S+$/i.test(row.url)) return false;
+  return row.label === null || typeof row.label === "string";
+}
+
+// True when the reply returns exactly the expected list: the same rows, in the same order, with the same kind, label and address (#564).
+function sameStoredLinks(returned, expected) {
+  if (!Array.isArray(returned) || returned.length !== expected.length) return false;
+  return returned.every((row, i) => isStoredLinkRow(row) && row.kind === expected[i].kind && row.label === expected[i].label && row.url === expected[i].url);
+}
+
+// True only when the reply confirms the save that was sent (#563, #564): a JSON object that stores the name and contact line as sent (null when
+// the person cleared one). When links were sent, the reply must return exactly the list the server stores for them. When no links were sent,
+// a reply may omit them or return null, and the saved links then stay as they are; a list it does return must be well formed to be applied.
+function profileSaveConfirmed(data, displayName, contactLine, links) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  if (!("display_name" in data) || !("contact_line" in data)) return false;
+  if (data.display_name !== displayName || data.contact_line !== contactLine) return false;
+  if (Array.isArray(links)) return sameStoredLinks(data.links, storedLinkList(links));
+  return data.links === undefined || data.links === null || (Array.isArray(data.links) && data.links.every(isStoredLinkRow));
 }
 
 // Saves through PUT /api/career/profile (owner comes from the sign-in, never from this request).
-// links is omitted when it is null (the links are not offered yet). Resolves {ok: true} or {ok: false, message}.
+// links is omitted when it is null (the links are not offered yet). Resolves {ok: true}; {ok: false, message} for a definite failure;
+// {ok: false, unconfirmed: true, message} when the reply does not confirm the save (#563); or {ok: false, stale: true} for a page that has left.
 async function saveProfileBasics(displayName, contactLine, links) {
   const display_name = (displayName || "").trim() || null;
   const contact_line = (contactLine || "").trim() || null;
   const body = { display_name, contact_line };
-  if (Array.isArray(links)) body.links = links;
+  const linksSent = Array.isArray(links);
+  if (linksSent) body.links = links;
   try {
     const res = await authedFetch("/api/career/profile", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+    // A reply for an account the page has left is not shown, kept or reported as this one's result (#548).
     if (!res.ok) {
+      if (profilePageLocked()) return { ok: false, stale: true };
       const data = await res.json().catch(() => ({}));
-      return { ok: false, message: typeof data.detail === "string" ? data.detail : "Couldn’t save that right now." };
+      return { ok: false, message: data && typeof data.detail === "string" ? data.detail : "Couldn’t save that right now." };
     }
-    const data = await res.json();
+    // A reply that is not JSON, or that does not confirm this save, is uncertain (#563): nothing from it is applied or shown as saved.
+    const data = await res.json().catch(() => null);
+    if (profilePageLocked()) return { ok: false, stale: true };
+    if (!profileSaveConfirmed(data, display_name, contact_line, links)) return { ok: false, unconfirmed: true, message: HEADER_SAVE_NOT_CONFIRMED };
+    // spread first: the headline and summary are saved on their own route and are kept as they are here
     profileBasics = {
-      display_name: data.display_name || null,
-      contact_line: data.contact_line || null,
+      ...profileBasics,
+      display_name: data.display_name,
+      contact_line: data.contact_line,
       links: Array.isArray(data.links) ? data.links : profileBasics.links,
     };
     return { ok: true };
   } catch (err) {
-    return { ok: false, message: (err && err.message) || "Couldn’t save that right now." };
+    if (profilePageLocked()) return { ok: false, stale: true };
+    // The request may have reached the server, so its outcome is not known here (#563).
+    return { ok: false, unconfirmed: true, message: HEADER_SAVE_NOT_CONFIRMED };
   }
 }
 
+// Typing in a header input marks it as the person's, so a load or a re-render never replaces it (#548). Any change in a link row counts too.
+const NEWER_HEADER_TEXT_NOT_SAVED = " Your newer text is still in the box and is not saved yet.";
+
+// The header save sends its layout with the name and contact details (#558). The layout is confirmed only when the server's reply names the
+// layout that was asked for. A reply overtaken by a newer default says so, and the editor stays open. Nothing is sent again automatically.
+const HEADER_LAYOUT_NOT_CONFIRMED = "Layout: not confirmed. A newer default was saved first, so the layout you chose here is not saved. Check Preferred Resume Layout, then press Save to send it again.";
+// A reply that names no layout confirms nothing either (#562). The default, the menu's choice and the editor stay as they were.
+const HEADER_LAYOUT_REPLY_NOT_CONFIRMED = "Layout: not confirmed. The reply from the server did not name a layout, so the layout you chose here is not confirmed as saved. Check Preferred Resume Layout, then press Save to send it again.";
+const NEWER_LAYOUT_NOT_SAVED = " Your newer layout choice is still in Preferred Resume Layout and is not saved yet.";
+
+// True when the layout menu holds a choice that is neither the saved default nor a layout this save asked for (#558). `requested` is that layout,
+// or null when the save asked for no layout change. A menu that shows a layout the save never asked for is unsaved even when it is the layout
+// the save began with (#561).
+function layoutMenuHoldsUnsavedChoice(menuValue, requested) {
+  const shown = normalizeResumeLayout(menuValue);
+  if (requested !== null && shown === normalizeResumeLayout(requested)) return false;
+  return shown !== normalizeResumeLayout(preferredResumeLayout);
+}
+
 if (typeof document !== "undefined" && document.getElementById("profile-basics-form")) {
+  const nameInput = document.getElementById("profile-display-name");
+  const cityInput = document.getElementById("profile-city");
+  const phoneInput = document.getElementById("profile-phone");
+  const emailInput = document.getElementById("profile-email");
+  nameInput.addEventListener("input", () => { headerEdited.name = true; });
+  cityInput.addEventListener("input", () => { headerEdited.city = true; });
+  phoneInput.addEventListener("input", () => { headerEdited.phone = true; });
+  emailInput.addEventListener("input", () => { headerEdited.email = true; });
+  const linksList = document.getElementById("profile-links-list");
+  if (linksList) {
+    linksList.addEventListener("input", markLinksEdited);
+    linksList.addEventListener("change", markLinksEdited);
+  }
   document.getElementById("profile-basics-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = document.getElementById("profile-basics-save-btn");
     const msg = document.getElementById("profile-basics-msg");
+    // A save already running, or a page locked for another account, sends nothing more: a repeated tap never replays the save (#550).
+    if (btn.disabled) return;
     btn.disabled = true;
     msg.hidden = true;
     const linksField = document.getElementById("profile-links-field");
-    const result = await saveProfileBasics(
-      document.getElementById("profile-display-name").value,
-      joinContactLine(
-        document.getElementById("profile-city").value,
-        document.getElementById("profile-phone").value,
-        document.getElementById("profile-email").value
-      ),
-      linksField && !linksField.hidden ? readLinkRows() : null
-    );
-    // the preferred resume layout rides along with the header form
+    // What the form holds as the save begins. Text typed after this point is newer than the reply and is kept when the reply lands.
+    const sent = { name: nameInput.value, city: cityInput.value, phone: phoneInput.value, email: emailInput.value };
+    // The layout as the save begins. A layout chosen during the save is newer than this save and is not made the default by it (#552).
     const layoutSelect = document.getElementById("profile-resume-layout");
-    let layoutNote = "";
-    if (result.ok && layoutSelect && typeof savePreferredLayout === "function" && layoutSelect.value !== preferredResumeLayout) {
-      const layoutResult = await savePreferredLayout(layoutSelect.value);
-      if (!layoutResult.ok) layoutNote = " Layout: " + layoutResult.message;
+    const layoutSent = layoutSelect ? layoutSelect.value : null;
+    // Whether this Save asks for a layout change, read before any await (#560). A default another action saves while the header request is
+    // pending does not make a header-only Save a layout write: the untouched menu follows that default instead.
+    const layoutRequested = !!layoutSelect && typeof savePreferredLayout === "function" && layoutSent !== preferredResumeLayout;
+    const sendsLinks = !!linksField && !linksField.hidden;
+    const linksSent = sendsLinks ? linkRowsSnapshot() : null;
+    headerActionsInFlight += 1;
+    headerEpoch += 1;
+    let result;
+    try {
+      result = await saveProfileBasics(sent.name, joinContactLine(sent.city, sent.phone, sent.email), sendsLinks ? readLinkRows() : null);
+    } finally {
+      headerActionsInFlight -= 1;
+      headerEpoch += 1;
     }
+    // A reply for an account the page has left: nothing from it is shown, kept, or followed by the layout save. The page stays locked,
+    // so Save stays off: a locked page is never reactivated (#550).
+    if (result.stale || profilePageLocked()) return;
+    // The links as the form holds them when the reply lands (#564). Text typed or links changed during the save are newer than the save.
+    const linksAtReply = sendsLinks ? linkRowsSnapshot() : null;
+    let linksShown = null;
+    if (result.ok) {
+      // Links changed during the save keep the newer text. Links saved exactly as shown let the rows follow the saved list again.
+      if (sendsLinks && linksAtReply === linksSent && !hasBlankLinkRow()) linksEdited = false;
+      fillProfileBasicsForm(sent);
+      // The rows as this save left them. A link the server stores differently, for example with https:// added, is redrawn here; that is not newer text (#564).
+      linksShown = sendsLinks ? linkRowsSnapshot() : null;
+    }
+    // the preferred resume layout rides along with the header form
+    let layoutNote = "";
+    if (result.ok && layoutRequested) {
+      const layoutResult = await savePreferredLayout(layoutSent, layoutSelect);
+      // The page may have been locked during the layout save: its reply is not shown, kept or reported (#550, #552).
+      if (profilePageLocked() || layoutResult.stale) return;
+      // A reply that names no layout is not confirmed, and the editor stays open (#562). A failed save reports its own message.
+      if (layoutResult.unconfirmed) layoutNote = " " + HEADER_LAYOUT_REPLY_NOT_CONFIRMED;
+      else if (!layoutResult.ok) layoutNote = " Layout: " + layoutResult.message;
+      // A reply that names another layout was overtaken by a newer default. It confirms nothing about the layout asked for (#558).
+      else if (normalizeResumeLayout(layoutResult.layout) !== normalizeResumeLayout(layoutSent)) layoutNote = " " + HEADER_LAYOUT_NOT_CONFIRMED;
+    }
+    // Read after every await, so text typed or links changed during the layout save are still reported as unsaved (#550).
+    const newerText = result.ok && (headerTextUnsaved() || (sendsLinks && (linksAtReply !== linksSent || linkRowsSnapshot() !== linksShown)));
+    // A layout chosen in the menu during the save, and not yet saved, is reported too; the editor stays open over it (#558).
+    const newerLayout = result.ok && !!layoutSelect && layoutMenuHoldsUnsavedChoice(layoutSelect.value, layoutRequested ? layoutSent : null);
     btn.disabled = false;
-    msg.textContent = (result.ok ? "Saved." : result.message) + layoutNote;
+    msg.textContent = (result.ok ? "Saved." : result.message) + layoutNote + (newerText ? NEWER_HEADER_TEXT_NOT_SAVED : "") + (newerLayout ? NEWER_LAYOUT_NOT_SAVED : "");
     msg.className = result.ok ? "hint mc-saved" : "hint error";
     msg.hidden = false;
     if (result.ok) {
       renderProfileBasicsForm();
       if (typeof renderProfileStatus === "function") renderProfileStatus(); // the strip shows the saved links and contact
-      if (typeof setProfileEditorOpen === "function") setProfileEditorOpen(false); // the strip above shows the saved values
+      // The editor closes only when nothing typed or chosen is unsaved and the layout was saved as asked, so none is hidden behind it (#550, #558).
+      if (!newerText && !newerLayout && !layoutNote && typeof setProfileEditorOpen === "function") setProfileEditorOpen(false); // the strip above shows the saved values
     }
   });
 }
 
+// Saves the headline and summary through PUT /api/career/profile/summary (owner comes from the sign-in). A blank field keeps
+// what is saved on the server; only body.clear removes both. On failure the typed text is left exactly as it is.
+// Resolves {ok: true} or {ok: false, message}.
+async function sendProfileSummary(body) {
+  const failed = "We couldn’t save that right now. What you typed is still here.";
+  try {
+    const res = await authedFetch("/api/career/profile/summary", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    // A reply for an account or session the page has left is not shown, kept or reported as this one's result.
+    if (!res.ok) {
+      if (profilePageLocked()) return { ok: false, stale: true };
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, message: typeof data.detail === "string" ? data.detail : failed };
+    }
+    const data = await res.json();
+    if (profilePageLocked()) return { ok: false, stale: true };
+    profileBasics = { ...profileBasics, headline: data.headline || null, summary: data.summary || null };
+    return { ok: true };
+  } catch (err) {
+    if (profilePageLocked()) return { ok: false, stale: true };
+    return { ok: false, message: failed };
+  }
+}
+
+if (typeof document !== "undefined" && document.getElementById("profile-summary-form")) {
+  const summaryForm = document.getElementById("profile-summary-form");
+  const headlineInput = document.getElementById("profile-headline");
+  const summaryInput = document.getElementById("profile-summary");
+  const saveBtn = document.getElementById("profile-summary-save-btn");
+  const clearBtn = document.getElementById("profile-summary-clear-btn");
+  const msg = document.getElementById("profile-summary-msg");
+
+  function showSummaryMessage(text, ok) {
+    msg.textContent = text;
+    msg.className = ok ? "hint mc-saved" : "hint error";
+    msg.hidden = false;
+  }
+
+  async function runSummaryAction(action, button, busyText, doneText, confirmFirst) {
+    if (confirmFirst && !window.confirm(confirmFirst)) return;
+    // What the fields hold as the action begins. Text typed after this point is newer than the reply and is kept when the reply lands.
+    const shown = { headline: headlineInput.value, summary: summaryInput.value };
+    summaryActionsInFlight += 1;
+    summaryEpoch += 1;
+    saveBtn.disabled = true;
+    clearBtn.disabled = true;
+    button.textContent = busyText;
+    msg.hidden = true;
+    let result;
+    try {
+      result = await action();
+    } finally {
+      summaryActionsInFlight -= 1;
+      summaryEpoch += 1;
+    }
+    saveBtn.disabled = false;
+    clearBtn.disabled = false;
+    button.textContent = doneText.label;
+    if (result.stale) return; // the page has moved to another account or session: nothing from this reply is shown
+    if (result.ok) {
+      const kept = renderProfileSummaryForm(shown);
+      if (typeof renderProfileStatus === "function") renderProfileStatus();
+      showSummaryMessage(kept ? doneText.savedWithNewerText : doneText.saved, true);
+    } else {
+      showSummaryMessage(result.message, false);
+    }
+  }
+
+  // Typing marks the field as the person's, so a load never replaces it (#540).
+  headlineInput.addEventListener("input", () => { summaryEdited.headline = true; });
+  summaryInput.addEventListener("input", () => { summaryEdited.summary = true; });
+  const SAVE_LABEL = "Save headline and summary";
+  const CLEAR_LABEL = "Clear headline and summary";
+  const NEWER_TEXT_NOT_SAVED = " Your newer text is still in the box and is not saved yet.";
+  saveBtn.addEventListener("click", () =>
+    runSummaryAction(
+      () => sendProfileSummary({ headline: headlineInput.value, summary: summaryInput.value }),
+      saveBtn, "Saving…", { label: SAVE_LABEL, saved: "Saved.", savedWithNewerText: "Saved." + NEWER_TEXT_NOT_SAVED }
+    )
+  );
+  clearBtn.addEventListener("click", () =>
+    runSummaryAction(
+      () => sendProfileSummary({ clear: true }),
+      clearBtn, "Clearing…", { label: CLEAR_LABEL, saved: "Removed.", savedWithNewerText: "Removed." + NEWER_TEXT_NOT_SAVED },
+      "Remove your saved headline and summary? This cannot be undone."
+    )
+  );
+  // Enter in the one-line headline saves the headline and summary, not the header form above it.
+  headlineInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      saveBtn.click();
+    }
+  });
+  summaryForm.addEventListener("submit", (e) => e.preventDefault());
+}
+
 if (typeof document !== "undefined" && document.getElementById("profile-link-add-btn")) {
   document.getElementById("profile-link-add-btn").addEventListener("click", () => {
+    markLinksEdited();
     const row = addLinkRow(null);
     if (row) row.querySelector(".profile-link-url").focus();
   });

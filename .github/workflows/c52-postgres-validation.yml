@@ -1,0 +1,104 @@
+# C-52 / #518 review-branch validation (review only; not part of the main Tests workflow, and not a release gate).
+# Adapted from the historical PR #75 workflow (.github/workflows/pr75-postgres-validation.yml, last changed in commit 41dc1f9),
+# as the #518 assignment asks. It runs the full front-end and back-end suites, then the eight PostgreSQL modules against a throwaway
+# PostgreSQL 18 container: TLS on, reachable only from localhost, synthetic data only. The container is created inside this job and
+# removed at the end. No repository secret, no Render, staging or production host, no deployment, no schedule, no paid service.
+# The job fails unless the whole back-end suite reports no skipped test, and the eight PostgreSQL modules run exactly 60 tests with none skipped.
+# 60 = 30 in the five modules gated before #572 (25 before #534; #534 adds five interview-token tests), plus 21 revision tests in two modules
+# that were outside the gate (16 trigger, 5 default), plus 9 profile-save atomicity tests added by #572.
+name: C-52 PostgreSQL validation (review branch)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/loving-hamilton-dx27up, claude/loving-hamilton-vgax19]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install the test libraries (same as the main test workflow)
+        run: pip install -r backend/requirements-dev.txt
+      - name: Front-end tests
+        run: node --test backend/tests/frontend/*.test.js
+
+      - name: Create a throwaway TLS certificate for the test server
+        run: |
+          mkdir -p "$RUNNER_TEMP/pgcerts"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost" \
+            -keyout "$RUNNER_TEMP/pgcerts/server.key" -out "$RUNNER_TEMP/pgcerts/server.crt"
+          # The official PostgreSQL image runs as uid 999, which must own a private key readable only by it.
+          chmod 600 "$RUNNER_TEMP/pgcerts/server.key"
+          sudo chown 999:999 "$RUNNER_TEMP/pgcerts/server.key"
+
+      - name: Start PostgreSQL 18 (throwaway, TLS on, localhost only)
+        run: |
+          PW="$(openssl rand -hex 24)"
+          echo "::add-mask::$PW"
+          docker run -d --name ct-pg18 -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_USER=ct_test -e POSTGRES_PASSWORD="$PW" -e POSTGRES_DB=ct_c52_test \
+            -v "$RUNNER_TEMP/pgcerts:/certs:ro" \
+            postgres:18 -c ssl=on -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key
+          for i in $(seq 1 30); do
+            if docker exec ct-pg18 pg_isready -U ct_test -d ct_c52_test >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec ct-pg18 pg_isready -U ct_test -d ct_c52_test
+          # Settings for backend/tests/harness/pg_test_config.py. CT_TEST_PG_MAJOR=18 is the target version; the local
+          # harness default of 16 is not used on this job. The host is this job's own container. The authorization is the
+          # ephemeral runner one (CT_TEST_CI_EPHEMERAL), not the founder's local confirmation: the gate refuses the founder
+          # confirmation inside CI and refuses this authorization outside a GitHub-hosted run (#520).
+          {
+            echo "CT_TEST_HOST_MODE=selfhosted"
+            echo "CT_TEST_SELFHOSTED_HOST=localhost"
+            echo "CT_TEST_POSTGRES_DB=ct_c52_test"
+            echo "CT_TEST_CI_EPHEMERAL=yes"
+            echo "CT_TEST_PG_MAJOR=18"
+            echo "CT_TEST_POSTGRES_URL=postgresql+psycopg://ct_test:${PW}@localhost:5432/ct_c52_test?sslmode=require"
+          } >> "$GITHUB_ENV"
+
+      - name: Back-end tests (whole suite, zero skips; the PostgreSQL modules run against PostgreSQL 18)
+        working-directory: backend
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -t . 2>&1 | tee "$RUNNER_TEMP/backend-whole.txt"
+          if grep -qE "\(skipped=[0-9]+" "$RUNNER_TEMP/backend-whole.txt"; then echo "The whole back-end suite reported a skipped test"; exit 1; fi
+          grep -qx "OK" "$RUNNER_TEMP/backend-whole.txt" || { echo "The whole back-end suite did not finish OK"; exit 1; }
+
+      - name: The eight PostgreSQL modules must run 60 tests with none skipped
+        working-directory: backend
+        run: |
+          set -o pipefail
+          python -m unittest -v tests.test_postgres_migration tests.test_postgres_interview_discard_and_start \
+            tests.test_postgres_delete_guard tests.test_postgres_concurrency tests.test_interview_deletion_postgres \
+            tests.test_postgres_revision_default tests.test_postgres_revision_trigger \
+            tests.test_postgres_profile_save_atomicity \
+            2>&1 | tee "$RUNNER_TEMP/pg-modules.txt"
+          grep -qx "Ran 60 tests in .*" "$RUNNER_TEMP/pg-modules.txt" || { echo "Expected exactly 60 tests to run"; exit 1; }
+          grep -qx "OK" "$RUNNER_TEMP/pg-modules.txt" || { echo "The PostgreSQL modules did not finish OK"; exit 1; }
+          if grep -q "skipped" "$RUNNER_TEMP/pg-modules.txt"; then echo "A PostgreSQL module was skipped"; exit 1; fi
+
+      - name: Show server log if a step failed
+        if: failure()
+        run: docker logs --tail 80 ct-pg18 || true
+
+      - name: Remove the throwaway server
+        if: always()
+        run: docker rm -f ct-pg18 || true
