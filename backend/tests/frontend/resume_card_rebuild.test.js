@@ -237,7 +237,7 @@ test("control: a failed default save keeps the card's choice, says why, and retu
   card(w, NAME_A).layout.choose("modern");
   card(w, NAME_A).makeDefault.focus();
   const clicked = card(w, NAME_A).makeDefault.tap();
-  w.puts()[0].respond(503, { detail: "The database upgrade has not been applied yet." });
+  w.puts()[0].respond(409, { detail: "The database upgrade has not been applied yet." }); // (#577) a 503 is uncertain now, so this refusal control answers with a definite 409.
   await Promise.all(clicked);
   assert.strictEqual(w.pref(), "classic");
   assert.strictEqual(card(w, NAME_A).layout.value, "modern");
@@ -291,7 +291,7 @@ test("a failed save that a newer choice has overtaken still reports the failure 
   const clicked = card(w, NAME_A).makeDefault.tap();
   w.rebuild();
   card(w, NAME_A).layout.choose("traditional");
-  w.puts()[0].respond(503, { detail: "Couldn’t save that right now." });
+  w.puts()[0].respond(409, { detail: "Couldn’t save that right now." }); // (#577) refusal control: a 503 is uncertain now, so a definite 409 is used.
   await Promise.all(clicked);
   assert.strictEqual(w.pref(), "classic");
   assert.strictEqual(card(w, NAME_A).layout.value, "traditional");
@@ -483,7 +483,7 @@ test("#556 a failed save answered after a newer default keeps the card's choice,
   const a = card(w, NAME_A).makeDefault.tap();
   const b = card(w, NAME_B).makeDefault.tap();
   assert.strictEqual(w.puts().length, 1, "the newer save waits for the older one (#574)");
-  w.puts()[0].respond(503, { detail: "Couldn’t save that right now." });
+  w.puts()[0].respond(409, { detail: "Couldn’t save that right now." }); // (#577) refusal control: a 503 is uncertain now, so a definite 409 is used.
   await Promise.all(a);
   assert.strictEqual(w.status.textContent, "Couldn’t save that right now.");
   await new Promise((resolve) => setImmediate(resolve));
@@ -505,7 +505,7 @@ test("#556 a failed save answered before the newer default's reply returns focus
   card(w, NAME_B).layout.choose("traditional");
   const a = card(w, NAME_A).makeDefault.tap();
   const b = card(w, NAME_B).makeDefault.tap();
-  w.puts()[0].respond(503, { detail: "Couldn’t save that right now." });
+  w.puts()[0].respond(409, { detail: "Couldn’t save that right now." }); // (#577) refusal control: a 503 is uncertain now, so a definite 409 is used.
   await Promise.all(a);
   assert.strictEqual(w.doc.activeElement, card(w, NAME_A).layout, "a failed save did not return focus to its card");
   w.puts()[1].respond(200, { layout: "traditional" });
@@ -590,7 +590,7 @@ test("#556 a failed save for a card that was paged away reports the failure and 
   card(w, NAME_A).layout.choose("modern");
   const a = card(w, NAME_A).makeDefault.tap();
   w.setPage([ENTRIES[1]]); // Resume A is no longer on the page
-  w.puts()[0].respond(503, { detail: "Couldn’t save that right now." });
+  w.puts()[0].respond(409, { detail: "Couldn’t save that right now." }); // (#577) refusal control: a 503 is uncertain now, so a definite 409 is used.
   await Promise.all(a);
   assert.strictEqual(w.status.textContent, "Couldn’t save that right now.");
   assert.strictEqual(w.doc.activeElement, w.heading);

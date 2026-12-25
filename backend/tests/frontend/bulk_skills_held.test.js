@@ -195,6 +195,8 @@ test("a failed refresh at the end of the batch keeps the lost name held and says
   assert.strictEqual(controls[1].status.textContent, "Ready to save.", "the row that was never tried stays ready");
   assert.match(p.byId["bulk-skill-result"].textContent, /not confirmed as saved/);
   assert.match(p.byId["bulk-skill-result"].textContent, /Failed to fetch/, "the person is told why the batch stopped");
+  // (#577) Reloading clears the hold (it lives only in this page), so the summary must not present a reload as a safe check.
+  assert.match(p.byId["bulk-skill-result"].textContent, /Reloading this page clears this hold, so check your Skills list before adding these names again\./, "the summary warns that a reload clears the hold");
   assert.strictEqual(p.byId["bulk-skill-save-btn"].disabled, false, "Save stays available to check again");
 });
 

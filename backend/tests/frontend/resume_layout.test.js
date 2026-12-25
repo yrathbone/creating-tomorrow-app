@@ -64,7 +64,8 @@ test("a wrong name is never sent as-is, and a failed save keeps the old choice a
   await world.sandbox.savePreferredLayout("<script>");
   assert.deepStrictEqual(JSON.parse(world.calls[0].opts.body), { layout: "classic" });
 
-  const failing = load(reply(503, { detail: "The preferred resume layout is not available yet: the database upgrade has not been applied." }));
+  // (#577) A 503 is uncertain now (see uncertain_layout_saves.test.js), so this refusal uses a definite 409 and keeps the server's message.
+  const failing = load(reply(409, { detail: "The preferred resume layout is not available yet: the database upgrade has not been applied." }));
   const result = await failing.sandbox.savePreferredLayout("modern");
   assert.strictEqual(result.ok, false);
   assert.match(result.message, /database upgrade has not been applied/);

@@ -387,7 +387,8 @@ function prepareBulkRows(text) {
     const pieces = [];
     if (saved) pieces.push("Saved " + saved + (saved === 1 ? " skill" : " skills") + ".");
     if (failed) pieces.push(failed + (failed === 1 ? " skill" : " skills") + " could not be saved. Fix or try again.");
-    if (stillHeld) pieces.push(stillHeld + (stillHeld === 1 ? " skill" : " skills") + " not confirmed as saved. It stays held until your saved skills show it. Press Save to check again.");
+    // Reloading this page clears the hold (it is kept only in this page), so it is not a check: the saved list is (#577).
+    if (stillHeld) pieces.push(stillHeld + (stillHeld === 1 ? " skill" : " skills") + " not confirmed as saved. It stays held until your saved skills show it. Press Save to check again. Reloading this page clears this hold, so check your Skills list before adding these names again.");
     if (stopMessage) pieces.push(stopMessage);
     setResult(pieces.join(" ") || "Nothing was saved.");
   });

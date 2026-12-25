@@ -278,7 +278,8 @@ test("a save that fails keeps the confirmed choice and the person's menu choice,
   const w = world();
   w.job.choose("traditional");
   const clicked = w.jobBtn.click();
-  w.requests[0].respond(503, { detail: "The database upgrade has not been applied yet." });
+  // (#577) A 503 is uncertain now, so this definite refusal answers 409 and keeps the server's message.
+  w.requests[0].respond(409, { detail: "The database upgrade has not been applied yet." });
   await Promise.all(clicked);
   assert.strictEqual(w.pref(), "classic");
   assert.strictEqual(w.job.value, "traditional");

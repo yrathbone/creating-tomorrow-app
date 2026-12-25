@@ -183,17 +183,52 @@ test("(#576) a late answer to a stalled save is reported to the tap that was giv
   assert.deepStrictEqual(reports, [{ ok: true, layout: "modern" }], "the late answer is reported to its own tap");
 });
 
-test("control (#576): a 503 is answered before any write, so it is a refusal: the next default change is sent at once", async () => {
-  const w = layoutWorld();
-  const save = w.sandbox.savePreferredLayout("modern", null);
-  const detail = "The preferred resume layout is not available yet: the database upgrade has not been applied.";
-  w.state.requests[0].respond(503, { detail });
-  assert.deepStrictEqual(plain(await save), { ok: false, message: detail }, "the refusal keeps the server's own message, as before");
-  const next = w.sandbox.savePreferredLayout("traditional", null);
+// (#577) This replaces the #576 control that read a 503 as a refusal. The schema guard's 503 is raised before a write, but the page cannot tell it
+// from a proxy or gateway 503 that may come after a commit, and no machine-readable marker proves it. So every 503 is uncertain, as the 500 is.
+test("(#577) a 503 is not read as a refusal, whatever its body: the save is not confirmed and the next default change is held, not sent", async () => {
+  for (const body of [{ detail: "The preferred resume layout is not available yet: the database upgrade has not been applied." }, "<html>Service Unavailable</html>"]) {
+    const w = layoutWorld();
+    const save = w.sandbox.savePreferredLayout("modern", null);
+    w.state.requests[0].respond(503, body);
+    const result = plain(await save);
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.unresolved, true, "a 503 is not a refusal: the outcome is not known");
+    assert.match(result.message, /may or may not have been saved/);
+    await settle();
+    const next = w.sandbox.savePreferredLayout("traditional", null);
+    const nextResult = await within(next);
+    assert.strictEqual(putsOf(w).length, 1, "nothing is sent after a 503 that is not proven to be a refusal");
+    assert.ok(isHeld(nextResult), "the later default change is held and says so");
+  }
+});
+
+// (#577) The copy never tells the member that reloading makes a new change safe. Reload clears this page's wait, so the copy must say so.
+test("(#577) no default-save message says that reloading makes a new change safe, and each one says what reloading does", async () => {
+  const messages = [];
+  const lost = layoutWorld();
+  const lostSave = lost.sandbox.savePreferredLayout("modern", null);
+  lost.state.requests[0].fail(LOST());
+  messages.push(plain(await lostSave).message);
   await settle();
-  assert.strictEqual(putsOf(w).length, 2, "a refusal saved nothing, so the next change is sent");
-  putsOf(w)[1].respond(200, { layout: "traditional" });
-  assert.deepStrictEqual(plain(await next), { ok: true, layout: "traditional" });
+  const held = await within(lost.sandbox.savePreferredLayout("traditional", null));
+  messages.push(held.value.message);
+  for (const status of [500, 503]) {
+    const w = layoutWorld();
+    const save = w.sandbox.savePreferredLayout("modern", null);
+    w.state.requests[0].respond(status, { detail: "Synthetic." });
+    messages.push(plain(await save).message);
+  }
+  const stalled = layoutWorld();
+  const stalledSave = stalled.sandbox.savePreferredLayout("modern", null);
+  stalled.fireWaits();
+  messages.push(plain(await stalledSave).message);
+  assert.strictEqual(messages.length, 5);
+  for (const message of messages) {
+    assert.match(message, /Reloading the page shows the saved default, but it cannot confirm this change/, message);
+    assert.match(message, /reloading does not make a new change safe/, message);
+    assert.match(message, /wait for the server/, message);
+    assert.doesNotMatch(message, /Reload the page to check|before changing it again/, message);
+  }
 });
 
 test("(#576) the Make default button shows a late answer in its message, and a late answer moves no focus", async () => {

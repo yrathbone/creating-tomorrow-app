@@ -44,7 +44,7 @@ function layoutReplyValue(value) {
 }
 
 // A save whose reply names no layout confirms nothing either. The saved default, the menu's choice and the editor stay as they were (#562).
-const LAYOUT_REPLY_NOT_CONFIRMED = "The reply from the server did not name a layout, so this layout is not confirmed as saved. Your saved default is unchanged. Check the menu, then press Make default to try again.";
+const LAYOUT_REPLY_NOT_CONFIRMED = "The reply from the server did not name a layout, so this layout is not confirmed as saved. Your saved default may or may not have changed. Check the menu, then press Make default to try again.";
 
 // Every menu marked data-resume-layout shows the saved choice, except a menu the person has changed: that choice stays (#552).
 function applyPreferredLayout() {
@@ -125,10 +125,13 @@ async function loadResumeLayoutPreference() {
 // A save whose outcome is not known (a lost reply, a server error, or no answer in time) holds every later default save until a definite answer
 // arrives for it. A timer or a read of the saved default never releases a held save (#576). A save that is refused (for example 409) does not hold.
 const LAYOUT_WAIT_MS = 20000;
-const LAYOUT_LOST_REPLY_MESSAGE = "We couldn’t confirm whether this default was saved, because the reply was lost. Later default changes wait for the server’s answer. Reload the page to check the saved default.";
-const LAYOUT_NO_ANSWER_MESSAGE = "The server has not confirmed this default yet, so it is not confirmed as saved. Reload the page to check the saved default.";
-const LAYOUT_SERVER_ERROR_MESSAGE = "The server did not confirm this default, so it may or may not have been saved. Reload the page to check the saved default before changing it again.";
-const LAYOUT_HELD_MESSAGE = "An earlier default change is not confirmed yet, so this change was not sent. Your saved default is not changed by this attempt. Reload the page to check the saved default.";
+// Reloading is not a safe check or a safe retry (#577): it shows the saved default, but it cannot confirm the earlier change, and it clears this
+// page's hold, so a change made after reloading could be replaced when the earlier change arrives late.
+const LAYOUT_RELOAD_NOTE = "Reloading the page shows the saved default, but it cannot confirm this change, and it stops this page from waiting. A change made after reloading could be replaced if this one arrives late, so reloading does not make a new change safe.";
+const LAYOUT_LOST_REPLY_MESSAGE = "We couldn’t confirm whether this default was saved, because the reply was lost. Later default changes wait for the server’s answer. " + LAYOUT_RELOAD_NOTE;
+const LAYOUT_NO_ANSWER_MESSAGE = "The server has not confirmed this default yet, so it is not confirmed as saved. Later default changes wait for the server’s answer. " + LAYOUT_RELOAD_NOTE;
+const LAYOUT_SERVER_ERROR_MESSAGE = "The server did not confirm this default, so it may or may not have been saved. Later default changes wait for the server’s answer. " + LAYOUT_RELOAD_NOTE;
+const LAYOUT_HELD_MESSAGE = "An earlier default change is not confirmed yet, so this change was not sent, and your saved default is not changed by this attempt. Later default changes wait for the server’s answer. " + LAYOUT_RELOAD_NOTE;
 let layoutWriteChain = Promise.resolve();
 // True from the moment a default save is sent until the server gives a definite answer to it. While it is true, no other default save is sent (#576).
 let layoutOutcomeUnknown = false;
@@ -188,11 +191,11 @@ async function sendPreferredLayoutSaveWithinBound(wanted, menu, onLate) {
   return { ok: false, unresolved: true, message: LAYOUT_NO_ANSWER_MESSAGE };
 }
 
-// Whether a server answer leaves the outcome of a save unknown (#576). A 500, 502, 504 or 408 may come after the save was committed. A 503 is
-// answered before any write (the schema check rolls back and refuses, see the server's schema_upgrade_guard), and any other 4xx is a refusal:
-// in both cases nothing was saved, so the next save is not held.
+// Whether a server answer leaves the outcome of a save unknown (#576, #577). Any 5xx and a 408 may come after the save was committed. A 503 is
+// not an exception: the server's schema_upgrade_guard refuses before any write, but nothing in the answer proves that, because a proxy or an
+// unrecognized body can send the same status. Only a 4xx other than 408 is a refusal, and a refusal saved nothing, so the next save is not held.
 function layoutAnswerIsUncertain(status) {
-  return status === 408 || (status >= 500 && status !== 503);
+  return status === 408 || status >= 500;
 }
 
 async function sendPreferredLayoutSave(wanted, menu) {

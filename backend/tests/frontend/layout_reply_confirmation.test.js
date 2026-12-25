@@ -156,7 +156,8 @@ const MALFORMED_BODIES = [{}, { layout: "not-a-layout" }, { layout: null }, { la
 
 const HEADER_NOT_CONFIRMED = "Saved. Layout: not confirmed. The reply from the server did not name a layout, so the layout you chose here is not confirmed as saved. Check Preferred Resume Layout, then press Save to send it again.";
 const HEADER_OVERTAKEN = "Saved. Layout: not confirmed. A newer default was saved first, so the layout you chose here is not saved. Check Preferred Resume Layout, then press Save to send it again.";
-const BUTTON_NOT_CONFIRMED = "The reply from the server did not name a layout, so this layout is not confirmed as saved. Your saved default is unchanged. Check the menu, then press Make default to try again.";
+// (#577) Copy changed: a reply that names no layout does not show that the saved default is unchanged, so it says it may or may not have changed.
+const BUTTON_NOT_CONFIRMED = "The reply from the server did not name a layout, so this layout is not confirmed as saved. Your saved default may or may not have changed. Check the menu, then press Make default to try again.";
 const BUTTON_OVERTAKEN = "A newer default was saved first, so this save is not confirmed. Check the menu, then press Make default to save it.";
 const BUTTON_SAVED = "Saved. Your resumes will start on Classic from now on.";
 
