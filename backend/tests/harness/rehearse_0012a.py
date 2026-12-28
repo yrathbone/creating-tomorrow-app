@@ -149,7 +149,7 @@ def schema(engine) -> dict:
             "columns": [(c["name"], str(c["type"]), bool(c["nullable"]), str(c.get("default"))) for c in insp.get_columns(t)],
             "pk": insp.get_pk_constraint(t).get("constrained_columns"),
             "unique": sorted((u["name"], tuple(u["column_names"])) for u in insp.get_unique_constraints(t)),
-            "checks": sorted(c["name"] for c in insp.get_check_constraints(t)),
+            "checks": sorted((c["name"], str(c.get("sqltext"))) for c in insp.get_check_constraints(t)),  # expression, not only name (#677)
             "indexes": sorted((i["name"], tuple(i["column_names"]), bool(i.get("unique"))) for i in insp.get_indexes(t)),
             "fks": sorted(
                 (tuple(f["constrained_columns"]), f["referred_table"], tuple(f["referred_columns"]), str((f.get("options") or {}).get("ondelete")))
@@ -325,6 +325,7 @@ def scenario_refusals(admin, created, url_for, historical_file, workdir):
     """Each state below must be refused, with nothing changed: the revision and the schema stay as they were."""
     cases = [
         ("missing job index", "historical", "DROP INDEX ix_job_postings_open"),
+        ("job check expression changed under its name", "historical", "ALTER TABLE job_preferences DROP CONSTRAINT ck_job_preferences_min_base, ADD CONSTRAINT ck_job_preferences_min_base CHECK (true)"),
         ("job foreign key without cascade", "historical", "ALTER TABLE job_preferences DROP CONSTRAINT {fk}, ADD CONSTRAINT {fk} FOREIGN KEY (career_profile_id) REFERENCES career_profiles(id)"),
         ("one job table missing", "historical", "DROP TABLE job_preferences"),
         ("extra job column", "historical", "ALTER TABLE job_postings ADD COLUMN notes text"),

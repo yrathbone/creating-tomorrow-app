@@ -17,8 +17,9 @@ What (additive only):
 - Reconciled state (downloaded_at exists and both job tables have the exact historical structure): nothing changes, so
   running the migration again is safe.
 - Any other state raises before anything changes, so the transaction rolls back. That covers one job table only, a job
-  table or foreign key that differs, an extra column, a missing resume_versions column, and a downloaded_at of the wrong
-  type or nullability.
+  table, a check expression or a foreign key that differs, an extra column, a missing resume_versions column, and a
+  downloaded_at of the wrong type or nullability. A check is compared by its expression as well as its name (see
+  _canonical_sql), so a changed expression that keeps its original name is refused too.
 
 Kept as they are: every row, table, index, constraint and default. The job_preferences foreign key must stay ON DELETE
 CASCADE. Account deletion removes a person's career profile, and that cascade is the only thing that removes their job
@@ -26,6 +27,8 @@ preferences, because the application has no model for that table.
 
 Downgrade: a no-op. The nullable column is kept, so reverting this revision never destroys data.
 """
+import re
+
 from alembic import op
 import sqlalchemy as sa
 
@@ -80,10 +83,24 @@ UNIQUE = {
     "job_postings": {"uq_job_postings_board_job": ["source", "board_token", "source_job_id"], "uq_job_postings_url_hash": ["url_hash"]},
     "job_preferences": {"uq_job_preferences_profile": ["career_profile_id"]},
 }
+# The check constraints of the historical revision 0012, as that revision wrote them: name -> expression.
 CHECKS = {
-    "job_postings": {"ck_job_postings_source", "ck_job_postings_work_arrangement", "ck_job_postings_seen_order"},
-    "job_preferences": {"ck_job_preferences_min_base"},
+    "job_postings": {
+        "ck_job_postings_source": "source IN ('greenhouse', 'ashby')",
+        "ck_job_postings_work_arrangement": "work_arrangement IS NULL OR work_arrangement IN ('remote', 'hybrid', 'on_site')",
+        "ck_job_postings_seen_order": "last_seen_on >= first_seen_on",
+    },
+    "job_preferences": {"ck_job_preferences_min_base": "min_base IS NULL OR min_base >= 0"},
 }
+# PostgreSQL writes an expression back in its own form: extra parentheses, casts such as ::character varying, and IN as
+# = ANY (ARRAY[...]). _canonical_sql reduces both forms to one token list. Parentheses are dropped because PostgreSQL adds them,
+# and for these expressions a regrouping either fails to type-check or means the same thing. Every name, literal, operator and
+# other keyword is kept, so a changed expression is still refused. Other characters are kept too, so none is silently ignored.
+_CAST = re.compile(
+    r"::\s*(?:character\s+varying|varchar|text|integer|int|boolean|date|timestamp(?:\s+with(?:out)?\s+time\s+zone)?)(?:\s*\[\s*\])?",
+    re.IGNORECASE,
+)
+_SQL_TOKEN = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"|[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|<>|!=|>=|<=|\S")
 # Indexes that are not backing a unique constraint.
 INDEXES = {"job_postings": {"ix_job_postings_open": ["closed_on"]}, "job_preferences": {}}
 # (constrained columns, referred table, referred columns, ON DELETE action)
@@ -119,6 +136,27 @@ def _kind(col_type, dialect: str) -> str | None:
     return None
 
 
+def _canonical_sql(expression) -> tuple[str, ...] | None:
+    """The token form of a check expression, so the historical text and PostgreSQL's rewrite of it compare equal."""
+    if not isinstance(expression, str) or not expression.strip():
+        return None
+    tokens = []
+    for token in _SQL_TOKEN.findall(_CAST.sub(" ", expression)):
+        if token in ("(", ")", "[", "]"):
+            continue
+        tokens.append(token if token.startswith(("'", '"')) else token.lower())
+    out = []
+    i = 0
+    while i < len(tokens):
+        if tokens[i:i + 3] == ["=", "any", "array"]:  # PostgreSQL's rewrite of IN (...)
+            out.append("in")
+            i += 3
+        else:
+            out.append(tokens[i])
+            i += 1
+    return tuple(out)
+
+
 def _check_column(table: str, name: str, col: dict, kind: str, length, nullable: bool, dialect: str) -> None:
     got_length = getattr(col["type"], "length", None) if kind == "string" else None
     if _kind(col["type"], dialect) != kind or got_length != length or bool(col["nullable"]) != nullable:
@@ -141,8 +179,12 @@ def _check_job_tables(insp, dialect: str) -> None:
         unique = {u["name"]: list(u["column_names"]) for u in insp.get_unique_constraints(table)}
         if unique != UNIQUE[table]:
             raise _refuse(f"{table} unique constraints differ")
-        if {c["name"] for c in insp.get_check_constraints(table)} != CHECKS[table]:
+        reflected = {c["name"]: c.get("sqltext") for c in insp.get_check_constraints(table)}
+        if set(reflected) != set(CHECKS[table]):
             raise _refuse(f"{table} check constraints differ")
+        for name, expression in CHECKS[table].items():
+            if _canonical_sql(reflected[name]) != _canonical_sql(expression):
+                raise _refuse(f"{table} check {name} differs")
         plain_indexes = {i["name"]: list(i["column_names"]) for i in insp.get_indexes(table) if i["name"] not in unique}
         if plain_indexes != INDEXES[table]:
             raise _refuse(f"{table} indexes differ")

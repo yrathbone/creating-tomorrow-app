@@ -45,7 +45,7 @@ def canonical_resume_versions(with_downloaded_at: bool) -> dict:
     ]
     if with_downloaded_at:
         columns.append(col("downloaded_at", TZ, True))
-    return {"columns": columns, "pk": ["id"], "unique": {}, "checks": set(), "indexes": {}, "fks": []}
+    return {"columns": columns, "pk": ["id"], "unique": {}, "checks": {}, "indexes": {}, "fks": []}
 
 
 def historical_job_tables() -> dict:
@@ -70,7 +70,12 @@ def historical_job_tables() -> dict:
         ],
         "pk": ["id"],
         "unique": {"uq_job_postings_board_job": ["source", "board_token", "source_job_id"], "uq_job_postings_url_hash": ["url_hash"]},
-        "checks": {"ck_job_postings_source", "ck_job_postings_work_arrangement", "ck_job_postings_seen_order"},
+        # Written out again from the historical revision 0012 (name -> expression), separately from the migration's CHECKS.
+        "checks": {
+            "ck_job_postings_source": "source IN ('greenhouse', 'ashby')",
+            "ck_job_postings_work_arrangement": "work_arrangement IS NULL OR work_arrangement IN ('remote', 'hybrid', 'on_site')",
+            "ck_job_postings_seen_order": "last_seen_on >= first_seen_on",
+        },
         "indexes": {
             "uq_job_postings_board_job": ["source", "board_token", "source_job_id"],
             "uq_job_postings_url_hash": ["url_hash"],
@@ -94,7 +99,7 @@ def historical_job_tables() -> dict:
         ],
         "pk": ["id"],
         "unique": {"uq_job_preferences_profile": ["career_profile_id"]},
-        "checks": {"ck_job_preferences_min_base"},
+        "checks": {"ck_job_preferences_min_base": "min_base IS NULL OR min_base >= 0"},
         "indexes": {"uq_job_preferences_profile": ["career_profile_id"]},
         "fks": [
             {
@@ -137,7 +142,7 @@ class FakeInspector:
         return [{"name": n, "column_names": list(c)} for n, c in self.tables[table]["unique"].items()]
 
     def get_check_constraints(self, table):
-        return [{"name": n, "sqltext": "true"} for n in self.tables[table]["checks"]]
+        return [{"name": n, "sqltext": sql} for n, sql in self.tables[table]["checks"].items()]
 
     def get_indexes(self, table):
         return [{"name": n, "column_names": list(c)} for n, c in self.tables[table]["indexes"].items()]
@@ -260,7 +265,7 @@ class Decisions(unittest.TestCase):
 
     def test_a_missing_check_constraint_is_refused(self):
         tables = state(downloaded_at=False, jobs=True)
-        tables["job_postings"]["checks"].discard("ck_job_postings_seen_order")
+        tables["job_postings"]["checks"].pop("ck_job_postings_seen_order")
         with self.assertRaises(RuntimeError):
             plan(tables)
 
@@ -292,6 +297,97 @@ class Decisions(unittest.TestCase):
         self.assertEqual(plan(tables), "add downloaded_at")
         tables["resume_versions"]["columns"].append(col("downloaded_at", TZ, True))
         self.assertEqual(plan(tables), "no change")
+
+
+# PostgreSQL 16's own deparse of the four historical checks (pg_get_constraintdef, captured on a synthetic database), so the
+# accepted form is the real one and not only the one written by hand.
+PG16_DEPARSED = {
+    "ck_job_postings_source": "CHECK (((source)::text = ANY ((ARRAY['greenhouse'::character varying, 'ashby'::character varying])::text[])))",
+    "ck_job_postings_work_arrangement": "CHECK (((work_arrangement IS NULL) OR ((work_arrangement)::text = ANY ((ARRAY['remote'::character varying, 'hybrid'::character varying, 'on_site'::character varying])::text[]))))",
+    "ck_job_postings_seen_order": "CHECK ((last_seen_on >= first_seen_on))",
+    "ck_job_preferences_min_base": "CHECK (((min_base IS NULL) OR (min_base >= 0)))",
+}
+
+
+# The same four expressions as SQLAlchemy's PostgreSQL reflection returned them on PostgreSQL 16 (get_check_constraints, sqltext).
+PG16_REFLECTED = {
+    "ck_job_postings_source": "source::text = ANY (ARRAY['greenhouse'::character varying, 'ashby'::character varying]::text[])",
+    "ck_job_postings_work_arrangement": "work_arrangement IS NULL OR (work_arrangement::text = ANY (ARRAY['remote'::character varying, 'hybrid'::character varying, 'on_site'::character varying]::text[]))",
+    "ck_job_postings_seen_order": "last_seen_on >= first_seen_on",
+    "ck_job_preferences_min_base": "min_base IS NULL OR min_base >= 0",
+}
+
+
+def _reflected(check_definition: str) -> str:
+    """The expression as SQLAlchemy reflects it: the definition without its "CHECK (" prefix and closing parenthesis."""
+    return check_definition[len("CHECK ("):-1]
+
+
+class CheckExpressions(unittest.TestCase):
+    """A check keeps its name and must keep its expression. Comparing names alone accepted a changed expression under the original
+    name (CHECK (true) in place of min_base >= 0), so a historical database could be reconciled against a different rule."""
+
+    def _tables(self, checks_by_table: dict):
+        tables = state(downloaded_at=False, jobs=True)
+        for table, checks in checks_by_table.items():
+            tables[table]["checks"] = dict(checks)
+        return tables
+
+    def test_the_postgresql_16_form_of_the_historical_checks_is_accepted(self):
+        jobs = {n: _reflected(d) for n, d in PG16_DEPARSED.items() if n != "ck_job_preferences_min_base"}
+        prefs = {"ck_job_preferences_min_base": _reflected(PG16_DEPARSED["ck_job_preferences_min_base"])}
+        self.assertEqual(plan(self._tables({"job_postings": jobs, "job_preferences": prefs})), "add downloaded_at")
+
+    def test_the_reflected_form_on_postgresql_16_is_accepted(self):
+        jobs = {n: e for n, e in PG16_REFLECTED.items() if n != "ck_job_preferences_min_base"}
+        prefs = {"ck_job_preferences_min_base": PG16_REFLECTED["ck_job_preferences_min_base"]}
+        self.assertEqual(plan(self._tables({"job_postings": jobs, "job_preferences": prefs})), "add downloaded_at")
+
+    def test_the_same_expression_written_differently_is_accepted(self):
+        layouts = {
+            "job_postings": {
+                "ck_job_postings_source": "source = ANY (ARRAY['greenhouse'::text, 'ashby'])",
+                "ck_job_postings_work_arrangement": "((work_arrangement IS NULL) OR (work_arrangement IN ('remote','hybrid','on_site')))",
+                "ck_job_postings_seen_order": "last_seen_on>=first_seen_on",
+            },
+            "job_preferences": {"ck_job_preferences_min_base": "min_base is null or min_base>=0"},
+        }
+        self.assertEqual(plan(self._tables(layouts)), "add downloaded_at")
+
+    def test_a_changed_expression_under_its_original_name_is_refused(self):
+        changes = [
+            ("job_postings", "ck_job_postings_source", "source IN ('greenhouse', 'lever')"),  # a different literal
+            ("job_postings", "ck_job_postings_work_arrangement", "work_arrangement IS NULL OR work_arrangement IN ('remote', 'hybrid')"),
+            ("job_postings", "ck_job_postings_seen_order", "first_seen_on >= last_seen_on"),  # operands swapped
+            ("job_postings", "ck_job_postings_seen_order", "last_seen_on > first_seen_on"),  # a different operator
+            ("job_preferences", "ck_job_preferences_min_base", "min_base IS NULL OR min_base > 0"),
+            ("job_preferences", "ck_job_preferences_min_base", "true"),  # the review's example: CHECK (true) under the original name
+            ("job_preferences", "ck_job_preferences_min_base", None),  # reflected without an expression
+        ]
+        for table, name, sql in changes:
+            with self.subTest(check=name, expression=sql):
+                tables = state(downloaded_at=False, jobs=True)
+                tables[table]["checks"][name] = sql
+                with self.assertRaises(RuntimeError) as ctx:
+                    plan(tables)
+                self.assertIn("will not change this database", str(ctx.exception))
+
+    def test_a_changed_expression_is_refused_on_a_database_already_reconciled(self):
+        # The expression is checked whenever the job tables exist, so a reconciled database with a changed rule is also refused.
+        tables = state(downloaded_at=True, jobs=True)
+        tables["job_preferences"]["checks"]["ck_job_preferences_min_base"] = "true"
+        with self.assertRaises(RuntimeError):
+            plan(tables)
+
+    def test_the_canonical_form_keeps_names_literals_and_operators(self):
+        canonical = RECONCILE._canonical_sql
+        self.assertEqual(canonical("min_base IS NULL OR min_base >= 0"), canonical("((min_base IS NULL) OR (min_base >= 0))"))
+        for different in ("min_base IS NULL OR min_base > 0", "min_base IS NULL OR min_base >= 1", "min_base IS NULL OR min_base_x >= 0",
+                          "'min_base' IS NULL OR min_base >= 0", "min_base IS NULL OR min_base >= 0 AND true"):
+            with self.subTest(expression=different):
+                self.assertNotEqual(canonical(different), canonical("min_base IS NULL OR min_base >= 0"))
+        self.assertIsNone(canonical(None))
+        self.assertIsNone(canonical("   "))
 
 
 if __name__ == "__main__":
