@@ -1,7 +1,7 @@
 """Add profile_links to career_profiles
 
 Revision ID: 0013
-Revises: 0012
+Revises: 0012a
 Create Date: 2026-11-29
 
 Additive only: one new nullable JSON column. Existing profiles have NULL, which means "no links yet".
@@ -12,7 +12,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0013"
-down_revision = "0012"
+down_revision = "0012a"
 branch_labels = None
 depends_on = None
 
