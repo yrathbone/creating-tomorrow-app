@@ -940,9 +940,17 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
         resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, None)
         resume, late_removed = _final_credential_check(resume, credential_records)  # #632: after the last revision, before the notice
         result["credentials_removed"] = result["credentials_removed"] + late_removed
+        # #676: a qualification the candidate answered No to must not reach the saved or downloaded resume, even though no plan named it.
+        # The check is the planned path's claim check, and it runs last, after the provenance restore and the credential check, so no
+        # earlier step can put a denied qualification back. With no denials there is nothing to check and the fallback is unchanged.
+        denied = resume_quality.denied_terms(denials)
+        if denied:
+            resume, denied_struck = strike_unsupported_claims(resume, denied, evidence_text)
+            struck = struck + denied_struck
+            result["claims_struck"] = struck
+        result["claim_review"] = resume_quality.find_claim_issues(resume, denied, evidence_text)  # anything the denial check could not remove
         result["resume_data"] = resume
         result["truth_notice"] = {**truth_notice(struck, removed, result["lines_held"], result["verbs_restored"], result["credentials_removed"]), "provenance": result["provenance"]}
-        result["claim_review"] = []
         log_quality(quality)
         result["term_report"] = []
         return result

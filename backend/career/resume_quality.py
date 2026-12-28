@@ -433,6 +433,19 @@ def find_conflicts(denials: list[dict], confirmed_facts: list) -> list[dict]:
     return conflicts
 
 
+def denied_terms(denials: list[dict] | None) -> list[str]:
+    """(#676) The qualifications the candidate answered No to, as the phrases the claim check matches when there is no term plan.
+    A denial's gap name ("Video editing") is its subject; a denial with no gap name uses its question. What a question contrasts
+    ("beyond ...") is not its subject. Only phrases of two or more distinctive words are returned, the same limit denied_by has: a
+    one-word subject is left to the name check, as it was before. Each phrase appears once, in the order asked."""
+    terms: list[str] = []
+    for denial in denials or []:
+        phrase = " ".join(_TOKEN.findall(_scope_text(str(denial.get("category") or "") or str(denial.get("question") or ""))))
+        if len(distinct_roots(phrase)) >= 2 and phrase.lower() not in {t.lower() for t in terms}:
+            terms.append(phrase)
+    return terms
+
+
 def _claim_units(resume: dict) -> list[tuple[str, str]]:
     units = [("summary", s["text"]) for s in prose_units(resume) if s["kind"] == "summary"]
     if resume.get("headline"):
