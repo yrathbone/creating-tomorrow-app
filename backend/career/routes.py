@@ -1074,6 +1074,11 @@ ANSWER_STORAGE_UNAVAILABLE_MESSAGE = (
     "Unsent answers cannot be kept on this server yet, so nothing was saved. "
     "Send your answers or copy them before you leave this page."
 )
+# #695: the switch is off (CT_UNSENT_ANSWER_STORAGE_ENABLED). Nothing is read or written, and the page is told to keep no text.
+ANSWER_STORAGE_OFF_MESSAGE = (
+    "Unsent answers are not kept on this server, so nothing was saved. "
+    "Send your answers or copy them before you leave this page."
+)
 ANSWER_WINDOW_CLOSED_MESSAGE = (
     "The time limit for keeping these unsent answers has passed, so they were not saved again. "
     "Copy anything you want to keep, then send your answers, or choose Remove my unsent answers to start again."
@@ -1108,8 +1113,11 @@ async def get_resume_answer_draft(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    """The member's unsent answers for the saved interview, while they are inside their window. Reading never extends it."""
+    """The member's unsent answers for the saved interview, while they are inside their window. Reading never extends it.
+    While storage is off (#695) nothing is read, purged or returned: the reply says so and carries no text."""
     profile = get_career_profile_or_404(db, current_user)
+    if not answer_drafts.storage_enabled():
+        return {"storage_enabled": False}
     if not answer_drafts.table_present(db):
         return None  # migration 0027 is not applied yet: nothing was kept, so there is nothing to restore
     now = answer_drafts.utc_now()
@@ -1135,6 +1143,12 @@ async def save_resume_answer_draft(
     A request without window_started_at stores no text: it returns the window with "saved": false, and the page sends the text
     again with it (#661)."""
     profile = get_career_profile_or_404(db, current_user)
+    if not answer_drafts.storage_enabled():
+        # #695: refused before any row is read or written. The code tells the page to keep no text and send none more.
+        return JSONResponse(
+            status_code=404,
+            content={"detail": ANSWER_STORAGE_OFF_MESSAGE, "code": answer_drafts.STORAGE_OFF_CODE},
+        )
     if not answer_drafts.table_present(db):
         raise HTTPException(status_code=503, detail=ANSWER_STORAGE_UNAVAILABLE_MESSAGE)
     draft = live_draft(db, profile.id, for_update=True)

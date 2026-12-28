@@ -19,6 +19,7 @@ from career import answer_draft_cleanup as cleanup
 from career import answer_drafts
 from models import CareerProfile, ResumeAnswerDraft, ResumeIngestionDraft, User, new_interview_revision
 from tests.test_answer_drafts_658 import QUESTIONS, T0
+from tests.harness.answer_storage import switch_storage_on
 from tests.test_ownership import SUB_A, SUB_B, OwnershipTestCase
 
 LIFETIME = answer_drafts.ANSWER_DRAFT_LIFETIME
@@ -30,6 +31,7 @@ TICK = timedelta(microseconds=1)
 class Base(OwnershipTestCase):
     def setUp(self):
         super().setUp()
+        switch_storage_on(self)  # #695: the deadline, ordering and late-deletion cases test kept answers; off is the default
         self.now = T0
         clock = mock.patch.object(answer_drafts, "utc_now", side_effect=lambda: self.now)
         clock.start()

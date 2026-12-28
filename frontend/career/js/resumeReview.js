@@ -211,6 +211,9 @@ let resumeStateToken = null;
 let resumeAnswerWindowStart = null;
 let resumeAnswerSaveTimer = null;
 let resumeAnswerSavesStopped = false;
+// (#695) True when the server keeps no unsent answers (the switch is off). The page then sends no unsent text. It is a page setting, so a new
+// batch or a reset does not clear it; only a reload asks the server again.
+let resumeAnswerStorageOff = false;
 // (#661) The time limit for this batch's text has passed. A failed round must not start autosave again with that text; only a new
 // batch or the member's own removal does.
 let resumeAnswerWindowClosed = false;
@@ -229,6 +232,9 @@ const resumeTimers = {
   clear: (id) => { if (id != null && typeof clearTimeout === "function") clearTimeout(id); },
 };
 const RESUME_ANSWER_NOT_KEPT_MESSAGE = "Your unsent answers could not be kept on our server just now. Send your answers, or copy them, before you leave this page.";
+// (#695) The server's code for a save refused while storage is off, and the one note the page shows for it. Accurate about reloads: nothing comes back.
+const RESUME_ANSWER_STORAGE_OFF_CODE = "answer_storage_off";
+const RESUME_ANSWER_STORAGE_OFF_MESSAGE = "Unsent answers won’t be kept for you to return to after you leave or reload this page. Send your answers, or copy them, before you leave.";
 const RESUME_ANSWER_DISCARD_FAILED_MESSAGE = "Your unsent answers could not be removed just now. Try again in a moment.";
 // (#662 item 1) The version the server gave with this page's last read or saved reply. It is sent back as known_version; null when the page has none.
 let resumeAnswerVersion = null;
@@ -436,8 +442,19 @@ function currentResumeTypedAnswers() {
   return answers;
 }
 
+// (#695) While storage is off, nothing is sent and the page's timers stop. Typing shows the same note text each time (noteResumeAnswersNotKept).
+function markResumeAnswerStorageOff() {
+  resumeAnswerStorageOff = true;
+  resumeTimers.clear(resumeAnswerSaveTimer);
+  resumeAnswerSaveTimer = null;
+}
+
+function noteResumeAnswersNotKept() {
+  if (Object.values(currentResumeTypedAnswers()).some((text) => text.trim() !== "")) showResumeAnswerNote(RESUME_ANSWER_STORAGE_OFF_MESSAGE);
+}
+
 function scheduleResumeAnswerSave() {
-  if (resumeAnswerSavesStopped) return;
+  if (resumeAnswerStorageOff || resumeAnswerSavesStopped) return;
   resumeTimers.clear(resumeAnswerSaveTimer);
   resumeAnswerSaveTimer = resumeTimers.set(saveResumeAnswers, RESUME_ANSWER_SAVE_DELAY_MS);
 }
@@ -452,7 +469,7 @@ function queueResumeAnswerRequest(task) {
 
 async function saveResumeAnswers() {
   resumeAnswerSaveTimer = null;
-  if (resumeAnswerSavesStopped || !resumeStateToken) return;
+  if (resumeAnswerStorageOff || resumeAnswerSavesStopped || !resumeStateToken) return;
   const gen = resumeAnswerGeneration;
   const flow = resumeFlowId;
   return queueResumeAnswerRequest(() => sendResumeAnswers(gen, flow));
@@ -461,7 +478,7 @@ async function saveResumeAnswers() {
 // The answers and the window are read when this request reaches the front of the queue (#660). So the newest text is always the last
 // one sent, and each save sends the window the previous save returned. windowJustOpened marks the second request of a first save.
 async function sendResumeAnswers(gen, flow, windowJustOpened) {
-  if (gen !== resumeAnswerGeneration || flow !== resumeFlowId || resumeAnswerSavesStopped || !resumeStateToken) return;
+  if (gen !== resumeAnswerGeneration || flow !== resumeFlowId || resumeAnswerStorageOff || resumeAnswerSavesStopped || !resumeStateToken) return;
   const answers = currentResumeTypedAnswers();
   const hadWindow = resumeAnswerWindowStart !== null;
   let res;
@@ -484,6 +501,12 @@ async function sendResumeAnswers(gen, flow, windowJustOpened) {
   const data = await res.json().catch(() => ({}));
   if (gen !== resumeAnswerGeneration || flow !== resumeFlowId) return;
   resumeAnswerReplySeq += 1;  // (#662) a read sent before this reply now describes an older state
+  if (res.status === 404 && data.code === RESUME_ANSWER_STORAGE_OFF_CODE) {
+    // (#695) The server refused the save and kept nothing. This page sends no more text and says that nothing comes back after a reload.
+    markResumeAnswerStorageOff();
+    showResumeAnswerNote(RESUME_ANSWER_STORAGE_OFF_MESSAGE);
+    return;
+  }
   if (res.status === 409 && data.code === "answers_removed") {
     // (#662 item 1) The saved copy is gone: removed, sent, or replaced elsewhere. Nothing was written and nothing was revived. This page must not
     // write its text under the old window, so it stops and says so. Reloading the page reads the saved state afresh before anything is kept again.
@@ -559,6 +582,11 @@ async function restoreResumeAnswers(round) {
     if (!res.ok) return;
     kept = await res.json();
   } catch (err) {
+    return;
+  }
+  // (#695) The server keeps no unsent answers, so there is nothing to restore, and this page keeps none and sends none.
+  if (kept && kept.storage_enabled === false) {
+    markResumeAnswerStorageOff();
     return;
   }
   // A reply that a removal or a reset has overtaken is not applied: it would bring back text the person removed (#660).
@@ -791,6 +819,7 @@ document.getElementById("resume-answer-discard-btn").addEventListener("click", a
 document.getElementById("resume-questions-list").addEventListener("input", (e) => {
   if (e.target && e.target.dataset && e.target.dataset.qid) {
     resumeAnswerEditSeq.set(e.target.dataset.qid, ++resumeAnswerEditCounter);  // (#662 item 4) this box was edited, so no read refills it
+    if (resumeAnswerStorageOff) noteResumeAnswersNotKept();  // (#695) nothing is sent while storage is off; the person is told once
     scheduleResumeAnswerSave();
   }
 });

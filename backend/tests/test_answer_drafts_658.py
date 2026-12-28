@@ -15,6 +15,7 @@ from career import answer_drafts
 from career.draft_retention import DRAFT_GONE_MESSAGE
 from career.draft_state import INTERVIEW_CHANGED_CODE
 from models import ResumeAnswerDraft, ResumeIngestionDraft, ResumeVersion
+from tests.harness.answer_storage import switch_storage_on
 from tests.test_ownership import SUB_A, SUB_B, OwnershipTestCase
 
 T0 = datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc)
@@ -29,6 +30,7 @@ EIGHT_QUESTIONS = [{"id": f"q{i}", "category": "Teaching", "question": f"Questio
 class AnswerDrafts(OwnershipTestCase):
     def setUp(self):
         super().setUp()
+        switch_storage_on(self)  # #695: these cases test kept answers, so the switch is on for them only (off is the default)
         self.now = T0
         clock = mock.patch.object(answer_drafts, "utc_now", side_effect=lambda: self.now)
         clock.start()

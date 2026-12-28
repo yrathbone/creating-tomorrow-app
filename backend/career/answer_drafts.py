@@ -4,6 +4,11 @@ Scope: the typed answers to the CURRENT round of the saved resume interview that
 never kept here: they are handled by the resume-discover route exactly as before, and the row is deleted once that round succeeds.
 
 Rules, all enforced on the server:
+- Switch (#695): storage is OFF unless CT_UNSENT_ANSWER_STORAGE_ENABLED is 1, true, yes or on. While it is off, a save is refused
+  before anything is read or written (404, code answer_storage_off), and a read returns {"storage_enabled": false} with no text.
+  The switch is never inferred from the table: applying migration 0027 does not turn storage on. The off path reads, purges and
+  changes no row. Existing rows stay where they are until deliberate removal, a sent round, a new interview or account erasure
+  deletes them; the purge and cleanup code is kept for the approved activation.
 - Owner: one row per Career Profile. The route resolves the profile from the verified sign-in; nothing is read by any other key.
 - Interview binding: a row carries the interview revision it was written for. A row whose revision no longer matches the saved
   interview is deleted on the next access. Writes also present the interview state token and are refused when it is stale.
@@ -31,6 +36,7 @@ Nothing here logs answer text. Nothing here is written to browser storage: the p
 """
 import hashlib
 import json
+import os
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import inspect
@@ -48,6 +54,11 @@ PURGE_BATCH = 200  # expired rows deleted per call (one transaction)
 
 ANSWERS_CHANGED = "answers_changed"  # the saved row differs from the page's version (another tab or device, or no version)
 ANSWERS_REMOVED = "answers_removed"  # the page's window has no saved row: removed, sent, discarded or replaced elsewhere
+
+# #695: the switch. Off unless the environment names one of these values. It is read on every call, so a test can set it for one case.
+STORAGE_ENV = "CT_UNSENT_ANSWER_STORAGE_ENABLED"
+STORAGE_OFF_CODE = "answer_storage_off"  # the code a refused save carries, so the page can tell it from every other refusal
+_ON_VALUES = frozenset({"1", "true", "yes", "on"})
 
 
 class AnswerDraftWindowClosed(Exception):
@@ -70,6 +81,12 @@ class AnswerDraftStale(Exception):
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def storage_enabled() -> bool:
+    """True only when CT_UNSENT_ANSWER_STORAGE_ENABLED is 1, true, yes or on (#695). A missing, empty or other value is off.
+    Read on every call. Never inferred from the table, so migration 0027 being applied does not turn storage on."""
+    return os.environ.get(STORAGE_ENV, "").strip().lower() in _ON_VALUES
 
 
 def _aware(value: datetime) -> datetime:
