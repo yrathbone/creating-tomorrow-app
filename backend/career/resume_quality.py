@@ -415,35 +415,125 @@ def find_conflicts(denials: list[dict], confirmed_facts: list) -> list[dict]:
     The comparison is against the SUBJECT of the denial (the gap it was named for, such as "Video editing"), the same scope
     denied_by uses, and needs two shared distinctive words (one when the subject has only one). Comparing a fact with the whole
     question wrongly flagged a true fact about assessments tracked in Google Sheets as conflicting with a No about "other software
-    to build digital learning content", because they shared the incidental words "based", "google" and "learn". When a denial has
-    no gap name, its question stands in for it and three shared words are needed, as before."""
+    to build digital learning content", because they shared the incidental words "based", "google" and "learn".
+
+    (#677) A denial with no gap name is compared by its question's subject (denial_subject), and needs as many shared words as that
+    subject has, up to three. The old fixed three could never be met by a one- or two-word subject, so such a conflict was missed.
+    A one-word subject, such as a gap name "Photoshop" or a capitalized question word, conflicts on that word. A denial that names no
+    specific qualification (denial_review) is not compared."""
     conflicts = []
     for fact in confirmed_facts or []:
         text = str((fact or {}).get("bullet_text", ""))
         fact_roots = distinct_roots(text)
         for denial in denials or []:
-            subject = distinct_roots(_scope_text(denial.get("category", "")))
-            need = min(2, len(subject)) if subject else 3
-            if not subject:
-                subject = distinct_roots(_scope_text(denial["question"]))
+            found = denial_subject(denial)
+            if found["mode"] not in ("word", "phrase"):
+                continue
+            subject = distinct_roots(found["subject"])
+            need = min(2, len(subject)) if found["kind"] == "gap" else min(3, len(subject))
             shared = fact_roots & subject
             if shared and len(shared) >= need:
-                conflicts.append({"fact": text, "denied_question": denial["question"], "shared": sorted(shared)})
+                conflicts.append({"fact": text, "denied_question": str(denial.get("question") or denial.get("category") or ""),
+                                  "shared": sorted(shared)})
                 break
     return conflicts
 
 
-def denied_terms(denials: list[dict] | None) -> list[str]:
-    """(#676) The qualifications the candidate answered No to, as the phrases the claim check matches when there is no term plan.
-    A denial's gap name ("Video editing") is its subject; a denial with no gap name uses its question. What a question contrasts
-    ("beyond ...") is not its subject. Only phrases of two or more distinctive words are returned, the same limit denied_by has: a
-    one-word subject is left to the name check, as it was before. Each phrase appears once, in the order asked."""
-    terms: list[str] = []
+# (#677) The words that frame a question and say nothing about its subject: "Have you ever done ...?", "Do you have any experience with ...?"
+_QUESTION_FRAME = {
+    "have", "has", "had", "do", "does", "did", "you", "your", "ever", "any", "done", "doing", "been", "be", "are", "is", "were", "was",
+    "experience", "experienced", "worked", "working", "work", "use", "used", "using", "with", "of", "in", "for", "a", "an", "the", "some",
+    "familiar", "knowledge", "skill", "skills", "kind", "kinds", "type", "types", "sort", "this", "that", "these", "those",
+}
+# (#677) Gap names that name no qualification. A denial whose gap name holds only these words is matched by its question instead.
+_AMBIGUOUS_SUBJECT_ROOTS = _GENERAL_ROOTS | {_root(w) for w in (
+    "general", "other", "others", "misc", "miscellaneous", "various", "additional", "more", "none", "unknown", "anything", "items",
+    "skills", "skill", "experience", "tools", "tool", "software", "technology", "technologies", "knowledge", "concepts", "methods",
+    "processes", "areas", "topics")}
+
+
+def denial_subject(denial: dict) -> dict:
+    """(#677) What a No answer is about, as {"subject", "kind", "mode"}.
+
+    kind "gap": the gap name names something ("Video editing (preferred)" gives "Video editing"). A generic label such as "Other"
+    does not, and falls through to the question. kind "question": the question's subject, without its framing ("Have you ever done
+    video editing?" gives "video editing").
+
+    mode "word": one distinctive word, matched as a whole word. A gap name, or a question's word that is capitalized inside the
+    question ("Photoshop"), is matched this way. mode "phrase": several words, matched as the phrase or by a paraphrase that
+    covers every distinctive word. mode "review": nothing names a qualification, or a question's only word is lowercase and could be
+    ordinary wording ("taught"). A review denial is not matched against the résumé; it is listed for the member to check (denial_review)."""
+    gap = " ".join(_TOKEN.findall(_scope_text(str(denial.get("category") or ""))))
+    if any(root not in _AMBIGUOUS_SUBJECT_ROOTS for root in distinct_roots(gap)):
+        return {"subject": gap, "kind": "gap", "mode": "word" if len(distinct_roots(gap)) == 1 else "phrase"}
+    words = _TOKEN.findall(_scope_text(str(denial.get("question") or "")))
+    start, end = 0, len(words)
+    while start < end and words[start].lower() in _QUESTION_FRAME:
+        start += 1
+    while end > start and words[end - 1].lower() in _QUESTION_FRAME:
+        end -= 1
+    subject = " ".join(words[start:end])
+    roots = distinct_roots(subject)
+    if not roots:
+        return {"subject": "", "kind": "question", "mode": "review"}
+    if len(roots) > 1:
+        return {"subject": subject, "kind": "question", "mode": "phrase"}
+    capitalized = start > 0 and words[start][:1].isupper()  # the first word of a question is capitalized whatever it is
+    return {"subject": subject, "kind": "question", "mode": "word" if capitalized else "review"}
+
+
+def denied_subjects(denials: list[dict] | None) -> list[dict]:
+    """(#677) The subjects the candidate's No answers name, each once, in the order asked. The résumé is checked against these on both
+    the planned and the unavailable-plan paths. Denials that name nothing specific are left to denial_review."""
+    subjects: list[dict] = []
+    seen: set[str] = set()
     for denial in denials or []:
-        phrase = " ".join(_TOKEN.findall(_scope_text(str(denial.get("category") or "") or str(denial.get("question") or ""))))
-        if len(distinct_roots(phrase)) >= 2 and phrase.lower() not in {t.lower() for t in terms}:
-            terms.append(phrase)
-    return terms
+        found = denial_subject(denial)
+        if found["mode"] in ("word", "phrase") and found["subject"].lower() not in seen:
+            seen.add(found["subject"].lower())
+            subjects.append(found)
+    return subjects
+
+
+def denial_review(denials: list[dict] | None) -> list[dict]:
+    """(#677) The No answers that name no specific qualification. They are not matched, so they are listed in claim_review for the member
+    to check by hand, instead of being struck on a guess or passed silently. Returned in the shape find_claim_issues uses."""
+    return [
+        {"where": "denied answer",
+         "problem": "a No answer names no specific qualification, so the résumé was not checked against it; check the résumé for it by hand",
+         "text": str(denial.get("question") or denial.get("category") or "")}
+        for denial in denials or [] if denial_subject(denial)["mode"] == "review"
+    ]
+
+
+def sentence_names_denial(text: str, found: dict, evidence_stems: set[str]) -> bool:
+    """(#677) Does this text (a sentence, a headline part or a skill) name a denied subject? A single word matches as a whole word. A
+    gap-name phrase matches as sentence_claims_term does. A question phrase matches when its words appear in a row, or when the text
+    holds every one of its distinctive words, one of them not in the candidate's evidence."""
+    subject = found["subject"]
+    if found["mode"] == "word":
+        root = next(iter(distinct_roots(subject)))
+        return any(_root(w) == root for w in _TOKEN.findall((text or "").lower()))
+    if found["kind"] == "gap":
+        return sentence_claims_term(text, subject, evidence_stems)
+    phrase = [_root(w) for w in _TOKEN.findall(subject.lower())]
+    words = [_root(w) for w in _TOKEN.findall((text or "").lower())]
+    if any(words[i:i + len(phrase)] == phrase for i in range(len(words) - len(phrase) + 1)):
+        return True
+    stems = _stems(subject)
+    return stems <= _stems(text or "") and bool(stems - evidence_stems)
+
+
+def find_denied_issues(resume: dict, subjects: list[dict], evidence_text: str = "") -> list[dict]:
+    """(#677) Every résumé unit (summary, headline, bullet) that names a denied subject, in the shape find_claim_issues uses."""
+    issues: list[dict] = []
+    evidence_stems = _stems(evidence_text)
+    for where, text in _claim_units(resume):
+        for found in subjects:
+            if sentence_names_denial(text, found, evidence_stems):
+                issues.append({"where": where, "problem": f"denied qualification: \"{found['subject']}\" was answered No; remove it, or say only what the evidence says", "text": text})
+                break
+    return issues
 
 
 def _claim_units(resume: dict) -> list[tuple[str, str]]:

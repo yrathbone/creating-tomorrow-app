@@ -695,7 +695,7 @@ def _trace_keys(text: str) -> set[str]:
     return keys
 
 
-def sanitize_skills(resume_data: dict, terms: list[dict], evidence_text: str) -> tuple[dict, list[str]]:
+def sanitize_skills(resume_data: dict, terms: list[dict], evidence_text: str, denied: list[dict] | None = None) -> tuple[dict, list[str]]:
     """The last, plain-code pass over SKILLS. A skill is removed only when it (a) is a posting term the evidence does not
     establish (support "none", including everything the candidate denied), or (b) shares no distinctive word at all with the
     candidate's evidence, so it cannot be traced to anything they said. Skills that are literal, related or transferable
@@ -708,6 +708,7 @@ def sanitize_skills(resume_data: dict, terms: list[dict], evidence_text: str) ->
     # only appear in a planned posting term do not count, or a skill like "Stakeholder Collaboration" would pass on the strength
     # of an unrelated term that happens to share the word "collaboration".
     evidence_roots = _trace_keys(evidence_text)
+    denied_stems = resume_quality._stems(evidence_text)  # (#677) for the candidate's No answers, given as denied
     keep_terms = [t for t in terms if t["support"] in SUPPORTED or t["support"] == TRANSFERABLE]
     none_terms = [t["term"] for t in terms if t["support"] == "none" and t.get("kind") != "phrase"]
     removed: list[str] = []
@@ -722,13 +723,46 @@ def sanitize_skills(resume_data: dict, terms: list[dict], evidence_text: str) ->
             is_keep_term = any(term_in_text(t["term"], item) or normalize(t["term"]) == normalize(item) for t in keep_terms)
             matches_none = any(normalize(n) == normalize(item) or (len(resume_quality.distinct_roots(n)) >= 2 and term_in_text(n, item)) for n in none_terms)
             untraceable = bool(roots) and not (roots & evidence_roots)
-            if (matches_none or untraceable) and not is_keep_term:
+            # (#677) A skill that names a denied subject goes whatever the planner said: the candidate answered No to it.
+            denied_hit = any(resume_quality.sentence_names_denial(item, found, denied_stems) for found in denied or [])
+            if denied_hit or ((matches_none or untraceable) and not is_keep_term):
                 removed.append(item)
                 continue
             kept.append(item)
         if kept:
             lines.append(f"{label.strip()}: {', '.join(kept)}" if grouped else ", ".join(kept))
     return {**resume_data, "skills": lines}, removed
+
+
+def _remove_denied_skills(resume: dict, denied: list[dict], evidence_text: str) -> tuple[dict, list[str]]:
+    """(#677) The last SKILLS check for the candidate's No answers. Only the skills that name a denied subject are removed; every other
+    skill line is left exactly as it was."""
+    stems = resume_quality._stems(evidence_text)
+    lines: list[str] = []
+    removed: list[str] = []
+    for line in resume.get("skills") or []:
+        label, sep, rest = str(line).partition(":")
+        grouped = bool(sep) and len(label) <= 40
+        items = [_clean_item(item) for item in _split_top_level(rest if grouped else str(line))]
+        hit = [item for item in items if any(resume_quality.sentence_names_denial(item, found, stems) for found in denied)]
+        if not hit:
+            lines.append(line)
+            continue
+        removed += hit
+        kept = [item for item in items if item not in hit]
+        if kept:
+            lines.append(f"{label.strip()}: {', '.join(kept)}" if grouped else ", ".join(kept))
+    return {**resume, "skills": lines}, removed
+
+
+def _final_denial_pass(resume: dict, denied: list[dict], evidence_text: str) -> tuple[dict, list[dict], list[str]]:
+    """(#677) The last check for the candidate's No answers, in the prose and in SKILLS, run after every other step on both paths.
+    With no denials it changes nothing."""
+    if not denied:
+        return resume, [], []
+    resume, struck = strike_unsupported_claims(resume, [], evidence_text, denied=denied, denial_only=True)
+    resume, skills = _remove_denied_skills(resume, denied, evidence_text)
+    return resume, struck, skills
 
 
 _NUMBER_WORDS = {
@@ -755,7 +789,8 @@ def invented_figures(text: str, evidence_text: str) -> list[str]:
     return [i["problem"] for i in issues if "figure" in i["problem"]]
 
 
-def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], evidence_text: str = "", check_names: bool = False) -> tuple[dict, list[dict]]:
+def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], evidence_text: str = "", check_names: bool = False,
+                              denied: list[dict] | None = None, denial_only: bool = False) -> tuple[dict, list[dict]]:
     """The last-resort safeguard. After the edit pass (which may be unavailable or may not fix everything), any SENTENCE that still
     (a) states a qualification the evidence does not establish (a posting term marked unsupported, which includes everything the
     candidate denied, written out or paraphrased) or (b) contains a figure that is not in the candidate's evidence is removed by
@@ -763,10 +798,20 @@ def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], e
     bullet or summary stays; a bullet with nothing left is dropped; a headline phrase (split on "|") is dropped. Nothing is
     substituted. Returns (resume, what was struck, each with its reason)."""
     struck: list[dict] = []
+    # (#677) The candidate's No answers (resume_quality.denied_subjects): a sentence that names one is removed on either path.
+    denied = denied or []
+    evidence_stems = resume_quality._stems(evidence_text)
+
+    def denied_hit(text: str) -> bool:
+        return any(resume_quality.sentence_names_denial(text, found, evidence_stems) for found in denied)
 
     def reason(text: str, headline_part: bool = False) -> str:
+        if denial_only:  # the final denial pass checks nothing else again
+            return "denied qualification" if denied_hit(text) else ""
         if unsupported_terms and resume_quality.find_claim_issues({"summary": text, "headline": "", "experience": []}, unsupported_terms, evidence_text):
-            return "unsupported claim"
+            return "unsupported claim"  # the planner's label keeps its wording when a sentence is both
+        if denied_hit(text):
+            return "denied qualification"
         if invented_figures(text, evidence_text):
             return "figure not in the candidate's evidence"
         # with no term plan there is no list of unsupported terms: a name, tool or skill the evidence never mentions is checked directly
@@ -790,7 +835,7 @@ def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], e
                 kept.append(sentence.strip())
         return " ".join(kept)
 
-    if not unsupported_terms and not evidence_text:
+    if not unsupported_terms and not denied and not evidence_text:
         return resume_data, struck
     out = dict(resume_data)
     if out.get("summary"):
@@ -940,15 +985,17 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
         resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, None)
         resume, late_removed = _final_credential_check(resume, credential_records)  # #632: after the last revision, before the notice
         result["credentials_removed"] = result["credentials_removed"] + late_removed
-        # #676: a qualification the candidate answered No to must not reach the saved or downloaded resume, even though no plan named it.
-        # The check is the planned path's claim check, and it runs last, after the provenance restore and the credential check, so no
-        # earlier step can put a denied qualification back. With no denials there is nothing to check and the fallback is unchanged.
-        denied = resume_quality.denied_terms(denials)
-        if denied:
-            resume, denied_struck = strike_unsupported_claims(resume, denied, evidence_text)
-            struck = struck + denied_struck
-            result["claims_struck"] = struck
-        result["claim_review"] = resume_quality.find_claim_issues(resume, denied, evidence_text)  # anything the denial check could not remove
+        # #676/#677: a qualification the candidate answered No to must not reach the saved or downloaded resume, even though no plan named
+        # it. The check runs last, after the provenance restore and the credential check, so no earlier step can put a denied
+        # qualification back, in the prose or in SKILLS. With no denials nothing changes; a No answer that names nothing specific is listed
+        # in the review, not passed silently.
+        denied = resume_quality.denied_subjects(denials)
+        resume, denied_struck, denied_skills = _final_denial_pass(resume, denied, evidence_text)
+        struck = struck + denied_struck
+        removed = removed + denied_skills
+        result["claims_struck"] = struck
+        result["skills_removed"] = removed
+        result["claim_review"] = resume_quality.find_denied_issues(resume, denied, evidence_text) + resume_quality.denial_review(denials)
         result["resume_data"] = resume
         result["truth_notice"] = {**truth_notice(struck, removed, result["lines_held"], result["verbs_restored"], result["credentials_removed"]), "provenance": result["provenance"]}
         log_quality(quality)
@@ -977,9 +1024,10 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
     title = posting_title(job_description)
     if title and not term_in_text(title, evidence_text) and title not in unsupported:
         unsupported.append(title)
+    denied = resume_quality.denied_subjects(denials)  # (#677) the No answers, checked on this path as on the unavailable-plan path
     resume, quality = improve_readability(resume, evidence_text, terms, unsupported)
-    resume, removed = sanitize_skills(resume, terms, evidence_text)
-    resume, struck = strike_unsupported_claims(resume, unsupported, evidence_text)
+    resume, removed = sanitize_skills(resume, terms, evidence_text, denied=denied)
+    resume, struck = strike_unsupported_claims(resume, unsupported, evidence_text, denied=denied)
     check_placement(resume, terms)
     # what the checks could not fix is reported, never hidden
     result["claim_review"] = resume_quality.find_claim_issues(resume, unsupported, evidence_text)
@@ -989,6 +1037,13 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
     resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, terms)
     resume, late_removed = _final_credential_check(resume, credential_records)  # #632: after the last revision, before placement and the notice
     result["credentials_removed"] = result["credentials_removed"] + late_removed
+    # (#677) The last denial pass, after the provenance restore and the credential check, as on the unavailable-plan path.
+    resume, denied_struck, denied_skills = _final_denial_pass(resume, denied, evidence_text)
+    struck = struck + denied_struck
+    removed = removed + denied_skills
+    result["claims_struck"] = struck
+    result["skills_removed"] = removed
+    result["claim_review"] = result["claim_review"] + resume_quality.find_denied_issues(resume, denied, evidence_text) + resume_quality.denial_review(denials)
     check_placement(resume, terms)  # statuses and the score follow the resume as finally written
     result["truth_notice"] = {**truth_notice(struck, removed, result["lines_held"], result["verbs_restored"], result["credentials_removed"]), "provenance": result["provenance"]}
     if removed or struck or result["claim_review"] or conflicts:

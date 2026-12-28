@@ -166,26 +166,30 @@ class WordExportAfterPlanningFailure(unittest.TestCase):
         self.assertIn("video editing", docx_text(build_resume_bytes(out["resume_data"])).lower())
 
 
-class DeniedTermsHelper(unittest.TestCase):
-    """The phrases the fallback checks: the gap name, else the question; never a contrast clause; never a one-word subject."""
+class DeniedSubjectsHelper(unittest.TestCase):
+    """The subjects the check matches (#677 replaced the #676 phrase helper): the gap name, else the question's subject. Never a
+    contrast clause, and never the framing words of a question. A one-word gap name is now a subject too (#677)."""
 
     def test_the_gap_name_is_the_subject(self):
-        self.assertEqual(resume_quality.denied_terms(VIDEO_DENIAL), ["Video editing"])
+        self.assertEqual([s["subject"] for s in resume_quality.denied_subjects(VIDEO_DENIAL)], ["Video editing"])
 
     def test_a_contrast_clause_is_not_part_of_the_subject(self):
         denial = [{"question": "Have you done video editing?", "category": "Video editing (beyond simple screen recording)"}]
-        self.assertEqual(resume_quality.denied_terms(denial), ["Video editing"])
+        self.assertEqual([s["subject"] for s in resume_quality.denied_subjects(denial)], ["Video editing"])
 
-    def test_the_question_is_used_only_when_there_is_no_gap_name(self):
+    def test_the_question_subject_drops_its_framing(self):
         denial = [{"question": "Have you done video editing for published productions?", "category": ""}]
-        self.assertEqual(resume_quality.denied_terms(denial), ["Have you done video editing for published productions"])
+        self.assertEqual([s["subject"] for s in resume_quality.denied_subjects(denial)], ["video editing for published productions"])
 
-    def test_one_word_subjects_are_left_to_the_name_check(self):
-        self.assertEqual(resume_quality.denied_terms([{"question": "Have you used Python?", "category": "Python"}]), [])
+    def test_a_one_word_gap_name_is_a_subject_whatever_its_case(self):
+        self.assertEqual([(s["subject"], s["mode"]) for s in resume_quality.denied_subjects([{"question": "Have you used Python?", "category": "Python"}])],
+                         [("Python", "word")])
+        self.assertEqual([(s["subject"], s["mode"]) for s in resume_quality.denied_subjects([{"question": "Used python?", "category": "python"}])],
+                         [("python", "word")])
 
-    def test_no_denials_give_no_terms(self):
-        self.assertEqual(resume_quality.denied_terms([]), [])
-        self.assertEqual(resume_quality.denied_terms(None), [])
+    def test_no_denials_give_no_subjects(self):
+        self.assertEqual(resume_quality.denied_subjects([]), [])
+        self.assertEqual(resume_quality.denied_subjects(None), [])
 
 
 if __name__ == "__main__":
