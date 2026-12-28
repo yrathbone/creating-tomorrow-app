@@ -1,8 +1,8 @@
-"""Phase E factual integrity, round #624 (consolidating the #623 candidate).
+"""Factual integrity consolidation (#624), on the #623 candidate.
 
-Covers the three native Codex P2 findings on the #623 candidate (exact-name trace keys must exclude filler words,
+Covers three review findings on the #623 candidate (exact-name trace keys must exclude filler words,
 coordinated objects of one predicate must close a combined requirement, the candidate's own role noun is not a
-third-party subject) and the Data bounded replay on that candidate: a supervisor's credential, an application only, a
+third-party subject) and a bounded replay on that candidate: a supervisor's credential, an application only, a
 valid credential that expires next year, a historical credential, future training, and a colleague's code must not close or must close
 as the replay requires. The controls that must stay green are included.
 
@@ -36,7 +36,7 @@ def kept_skill(skill, evidence):
 
 
 class CodexP2TraceFiller(unittest.TestCase):
-    """Codex P2 finding: a filler word such as "of" must not trace an unsupported skill."""
+    """Review finding: a filler word such as "of" must not trace an unsupported skill."""
 
     def test_knowledge_of_kubernetes_is_not_traced_by_a_shared_of(self):
         self.assertFalse(kept_skill("Knowledge of Kubernetes", "Resolved complaints of unhappy customers."))
@@ -49,7 +49,7 @@ class CodexP2TraceFiller(unittest.TestCase):
 
 
 class CodexP2CoordinatedCoverage(unittest.TestCase):
-    """Codex P2 finding: coordinated objects of one affirmative predicate close a combined requirement; independent predicates and
+    """Review finding: coordinated objects of one affirmative predicate close a combined requirement; independent predicates and
     denials do not."""
 
     def test_coordinated_objects_of_one_predicate_close_the_combined_requirement(self):
@@ -67,7 +67,7 @@ class CodexP2CoordinatedCoverage(unittest.TestCase):
 
 
 class CodexP2RoleNoun(unittest.TestCase):
-    """Codex P2 finding: the candidate's own role noun does not make a clause about someone else."""
+    """Review finding: the candidate's own role noun does not make a clause about someone else."""
 
     def test_holds_a_credential_as_a_supervisor_closes_the_credential_gap(self):
         self.assertEqual(
@@ -78,7 +78,7 @@ class CodexP2RoleNoun(unittest.TestCase):
 
 
 class DataReplayBounded(unittest.TestCase):
-    """Data's bounded replay, restated as fictional facts. Each expectation is the replay's required outcome."""
+    """A bounded replay, restated as fictional facts. Each expectation is the replay's required outcome."""
 
     def test_a_supervisor_holds_the_certification_does_not_close_the_gap(self):
         self.assertEqual(closed_by([fact("Forklift certification", "My supervisor holds a forklift certification.")], "Forklift certification"), 0)

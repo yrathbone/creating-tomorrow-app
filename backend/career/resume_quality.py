@@ -32,7 +32,7 @@ _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 _YEAR = re.compile(r"\b(19[6-9]\d|20[0-4]\d)\b")
 _DASHES = re.compile(r"—|–|(?<=\s)-(?=\s)")
 _MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"}
-# Glue words a Title Case phrase keeps ("Data Review And Customer Service"). They are not names the profile must mention (#621 P2).
+# Glue words a Title Case phrase keeps ("Data Review And Customer Service"). They are not names the profile must mention (#621).
 _NAME_CONNECTORS = {"and", "or", "of", "the", "a", "an", "for", "with", "in", "on", "at", "to", "by", "from", "as", "into", "via", "per",
                     "vs", "nor", "but"}
 
@@ -86,8 +86,8 @@ def prose_units(resume: dict) -> list[dict]:
 
 
 # A tenure figure ("10+ years of software engineering") is checked against the dates of the activity its words name, when the profile
-# mentions that activity (#620 (c)). The words stop at the first clause boundary: a focus clause after a comma is not the subject of the
-# figure, so "16 years of experience, with a focus on data review" is a general career claim (#621 P2).
+# mentions that activity (#620). The words stop at the first clause boundary: a focus clause after a comma is not the subject of the
+# figure, so "16 years of experience, with a focus on data review" is a general career claim (#621).
 _TENURE_PHRASE = re.compile(r"(?<![A-Za-z0-9])(\d[\d,]*(?:\.\d+)?)\+?\s*(?:years?|yrs?)\b\s*(?:(?:of|in|with|as)\s+(?:an?\s+)?)?((?:(?!\d[\d,]*(?:\.\d+)?\+?\s*(?:years?|yrs?)\b)[^.;:!?])*)", re.I)  # (#623) stops before the next figure, so it is matched too
 # (#622) A figure's words also stop where the next figure starts: "16 years of customer service and 1 year of data review" is two claims.
 _CLAUSE_END = re.compile(r"[,;:()—–]|\s-\s|\bwith\s+(?:an?\s+|the\s+)?(?:focus|emphasis)\b|\bfocus(?:ed|ing)?\s+on\b|\bemphasi[sz](?:e|es|ed|ing)\b"
@@ -150,7 +150,7 @@ def _identity(root: str) -> str:
 
 def _identities(words) -> set[str]:
     """(#622) Words compared by identity: the same word, or the same word with a justified inflection ("reviewed", "reviewer" and
-    "review"). A shared prefix is not identity: "PostGIS" and "PostgreSQL" share five letters and are different tools (Codex P2 finding)."""
+    "review"). A shared prefix is not identity: "PostGIS" and "PostgreSQL" share five letters and are different tools."""
     return {_identity(_root(w)) for w in words}
 
 
@@ -166,7 +166,7 @@ def _activity_parts(words: str) -> list[set[str]]:
 def _tenure_limit(number: str, phrases: list[tuple[str, str]], blocks, evidence_roots: set[str], year: int, global_max: int | None) -> int | None:
     """The most years a figure may claim: the smallest limit over every phrase with that figure, and over every activity a phrase names.
     A general career figure may use the profile-wide span. A figure about an activity is counted from the earliest dated entry that
-    mentions that activity (0 when no dated entry does), and is 0 when the profile never mentions it (#620 (c), #621 S1). Activities are
+    mentions that activity (0 when no dated entry does), and is 0 when the profile never mentions it (#620, #621). Activities are
     compared by their words, not by a shared prefix (#622). None means it cannot be verified."""
     limits: list[int | None] = []
     evidence_ids = {_identity(r) for r in evidence_roots}
@@ -265,7 +265,7 @@ def find_issues(resume: dict, evidence_text: str, term_names: list[str], present
     return issues
 
 
-# A skill claim: "Experienced in python", "proficient with data review". Its object's content words must be in the evidence (#621 S3).
+# A skill claim: "Experienced in python", "proficient with data review". Its object's content words must be in the evidence (#621).
 _SKILL_CLAIM = re.compile(r"\b(?:experienced|experience|proficient|skilled|expertise|knowledge|knowledgeable|fluent|familiar|specialized|specialised)\s+(?:in|with|of|using)\b(.*)", re.I)
 _GENERIC_CLAIM_WORDS = {"field", "fields", "industry", "industries", "sector", "area", "areas", "setting", "settings", "environment",
                         "environments", "team", "teams", "people", "general", "various", "different", "many", "wide", "range", "variety",
@@ -273,7 +273,7 @@ _GENERIC_CLAIM_WORDS = {"field", "fields", "industry", "industries", "sector", "
 
 
 def headline_name_issues(headline_part: str, evidence_text: str) -> list[str]:
-    """(#621 P2, S3) The words of one headline phrase the evidence never mentions. A headline is Title Case throughout, so its first word
+    """(#621) The words of one headline phrase the evidence never mentions. A headline is Title Case throughout, so its first word
     is checked too ("Python Specialist" names Python); glue words such as "And" are not names."""
     known = _token_set(evidence_text) | _MONTHS
     known_ids = _identities(_TOKEN.findall(evidence_text or "")) | _identities(_MONTHS)
@@ -283,7 +283,7 @@ def headline_name_issues(headline_part: str, evidence_text: str) -> list[str]:
 
 
 def skill_claim_issues(text: str, evidence_text: str) -> list[str]:
-    """(#621 S3) The first content word of each skill claim in a sentence that the evidence never mentions ("Experienced in python").
+    """(#621) The first content word of each skill claim in a sentence that the evidence never mentions ("Experienced in python").
     Plain code, used when there is no term plan. Glue and generic words are not skills."""
     known = _token_set(evidence_text) | _MONTHS
     known_ids = _identities(_TOKEN.findall(evidence_text or "")) | _identities(_MONTHS)
@@ -318,7 +318,7 @@ def drop_unsourced_bullets(resume: dict, sources: list[dict]) -> tuple[dict, lis
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Evidence, denials and unsupported claims (Finding 2, Phase 02 Checkpoint B).
+# Evidence, denials and unsupported claims.
 #
 # Principle: discover the value, preserve the truth, communicate the potential. A posting is a source of RELEVANCE, never of
 # facts about the candidate. These checks are plain code (no AI). They trace a claim back to the candidate's own evidence,
@@ -592,9 +592,9 @@ _STRONG_VERBS = {
     # responsibility and relationship verbs: doing the work, or supervising / guiding / mentoring people, is more than helping or working beside them
     "performed": ("perform",), "executed": ("execut",), "supervised": ("supervis",), "guided": ("guid",), "mentored": ("mentor",),
     "coordinated": ("coordinat",), "administered": ("administ",),
-    # hands-on setup of systems: discussing, observing, training on or assisting with them is not configuring them (#620 (a))
+    # hands-on setup of systems: discussing, observing, training on or assisting with them is not configuring them (#620)
     "configured": ("configur",),
-    # building a working system: discussing, planning or observing it is not having implemented it (#621 S2)
+    # building a working system: discussing, planning or observing it is not having implemented it (#621)
     "implemented": ("implement",),
 }
 _WEAK_STEMS = {

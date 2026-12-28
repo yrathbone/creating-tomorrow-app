@@ -39,7 +39,7 @@
   // (#652) Shown when a pack download the member started is left (cancel, leave, hidden card) before its result arrives.
   var INSTALL_STOPPED_MESSAGE = "Speech setup was stopped here. You can type your answer instead.";
 
-  // Pilot voice hold (#567, founder hold recorded on the queue issue #280). Speech input is OFF for the pilot. With this gate off, resumeReview.js
+  // Pilot voice hold (#567). Speech input is OFF for the pilot. With this gate off, resumeReview.js
   // adds no microphone control, and the browser speech API is never read, constructed or asked for availability. Typed answers are the only path.
   // Turning it on is a separate, founder-approved change with its own tests. This file downloads a pack only through installPack(), which the page
   // calls only from the member's explicit "Download speech pack" click (#652). It never starts a provider or records audio.

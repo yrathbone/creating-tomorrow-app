@@ -1,14 +1,14 @@
-"""Phase E factual integrity, round #625 (closing the four review findings on the #624 candidate).
+"""Factual integrity closure (#625): four review findings on the #624 candidate.
 
 A review of the #624 candidate found four bounded defects in how one confirmed fact closes one gap:
 
-- Finding 1: "Used either Python or SQL" must not close a combined "Python and SQL" requirement. An "or" joins alternatives, not
+- Case 1: "Used either Python or SQL" must not close a combined "Python and SQL" requirement. An "or" joins alternatives, not
   objects of one predicate, so the two alternatives do not add up to both components.
-- Finding 2: "Used Python programming to forecast next year's sales" proves a completed use. "Next year's" dates the sales (the object),
+- Case 2: "Used Python programming to forecast next year's sales" proves a completed use. "Next year's" dates the sales (the object),
   not the action, so it must not block the clause as a future plan.
-- Finding 3: "Earned forklift certification in 2025, expiring 2028" is explicitly current. The year the credential expires decides whether
+- Case 3: "Earned forklift certification in 2025, expiring 2028" is explicitly current. The year the credential expires decides whether
   it is current, not the earlier year it was earned.
-- Finding 4: "Trained colleagues in Python programming by pairing with new employees" is the candidate delivering training. The "by" phrase
+- Case 4: "Trained colleagues in Python programming by pairing with new employees" is the candidate delivering training. The "by" phrase
   gives the means of an active verb, not a passive agent, so it must not turn the clause into training the candidate received.
 
 Each fix is bounded to its exact case. The controls below must stay as they were: genuine positives, explicit negatives, coordinated
@@ -38,7 +38,7 @@ def fact(category, statement):
 
 
 class ReviewFindingOneOrAlternatives(unittest.TestCase):
-    """Finding 1: an "or" alternative does not complete a combined requirement."""
+    """Case 1: an "or" alternative does not complete a combined requirement."""
 
     def test_either_or_alternatives_do_not_close_a_combined_requirement(self):
         self.assertEqual(closed_by([fact("Python and SQL", "Used either Python or SQL.")], "Python and SQL"), 0)
@@ -54,7 +54,7 @@ class ReviewFindingOneOrAlternatives(unittest.TestCase):
 
 
 class ReviewFindingTwoDatedObject(unittest.TestCase):
-    """Finding 2: "next year's" dates the object of a completed use, not a future action."""
+    """Case 2: "next year's" dates the object of a completed use, not a future action."""
 
     def test_completed_use_with_a_next_year_object_closes(self):
         self.assertEqual(
@@ -73,7 +73,7 @@ class ReviewFindingTwoDatedObject(unittest.TestCase):
 
 
 class ReviewFindingThreeExpiryYear(unittest.TestCase):
-    """Finding 3: a credential earned in a past year and expiring later is current."""
+    """Case 3: a credential earned in a past year and expiring later is current."""
 
     def test_earned_in_a_past_year_and_expiring_later_is_current(self):
         self.assertEqual(
@@ -92,7 +92,7 @@ class ReviewFindingThreeExpiryYear(unittest.TestCase):
 
 
 class ReviewFindingFourByMeans(unittest.TestCase):
-    """Finding 4: active training delivery with a "by" means phrase is still delivery."""
+    """Case 4: active training delivery with a "by" means phrase is still delivery."""
 
     def test_active_training_delivery_with_a_by_means_phrase_closes(self):
         self.assertEqual(

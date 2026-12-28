@@ -1,8 +1,8 @@
-"""Phase E factual integrity, round #629: the 36-case red/green matrix for the Job Fit qualification corrections on the #627 candidate.
+"""Factual integrity (#629): the 36-case red/green matrix for the Job Fit qualification corrections on the #627 candidate.
 
 Four defect families, each with positive, negative and isolation controls:
 
-- A (#629 Codex P2 finding): linking words inside a credential name ("operation of forklifts certification") hid its expiry, so an expired
+- A (#629 review finding): linking words inside a credential name ("operation of forklifts certification") hid its expiry, so an expired
   credential read as current and an expiry in the same clause was not applied to it.
 - B: "good through" states an expiry, as "valid through" does.
 - C: "valid to" with a year states an expiry. "valid to work" with no year is not an expiry.

@@ -1,7 +1,7 @@
-"""Phase E factual integrity, round three (#622).
+"""Factual integrity follow-up (#622).
 
-Covers the four Codex P2 findings on the #621 candidate (PostGIS and PostgreSQL, C++/C#/R subjects,
-negation scope, training delivered versus observed), Data's five residual Job Fit controls and the eight-control
+Covers four review findings on the #621 candidate (PostGIS and PostgreSQL, C++/C#/R subjects,
+negation scope, training delivered versus observed), five residual Job Fit controls and the eight-control
 replay of the #621 Job Fit path, and the combined specialized tenure rule (each named activity is verified on its own dates).
 
 Synthetic profiles and facts only. The drafting, planning and readability calls are mocked; no provider is called. Job Fit is plain code.
@@ -46,7 +46,7 @@ def fact(category, statement):
 
 
 class CodexFindingsOnJobFit(unittest.TestCase):
-    """Codex P2 findings (C++, C#, R subjects; negation scope; training delivered versus observed)."""
+    """Review findings (C++, C#, R subjects; negation scope; training delivered versus observed)."""
 
     def test_finding_2_a_c_plus_plus_subject_closes_its_requirement(self):
         self.assertEqual(closed_by([fact("C++", "Developed C++ services.")], "C++"), 1)
@@ -128,7 +128,7 @@ class DenialScopeAndPendingWording(unittest.TestCase):
 
 
 class DataResidualsAndReplay(unittest.TestCase):
-    """Data's five residual Job Fit controls and the eight-control replay, reworded here as synthetic
+    """Five residual Job Fit controls and the eight-control replay, reworded here as synthetic
     facts. Each row: requirement, category, statement, closes (1 means the gap is closed)."""
 
     RESIDUALS = [
@@ -188,7 +188,7 @@ PROFILE_WITH_POSTGRESQL = PROFILE_WITH_POSTGIS.replace("PostGIS", "PostgreSQL")
 
 
 class HeadlineToolIdentity(unittest.TestCase):
-    """Codex P2 finding: a PostGIS profile must not substantiate a PostgreSQL headline (five-letter prefixes were compared)."""
+    """Review finding: a PostGIS profile must not substantiate a PostgreSQL headline (five-letter prefixes were compared)."""
 
     def test_postgis_does_not_substantiate_a_postgresql_headline_phrase(self):
         self.assertEqual(resume_quality.headline_name_issues("Data Review PostgreSQL", PROFILE_WITH_POSTGIS), ["PostgreSQL"])
@@ -222,7 +222,7 @@ class HeadlineToolIdentity(unittest.TestCase):
 
 class CombinedTenureIsCheckedPerActivity(unittest.TestCase):
     """A figure over a combined phrase ("customer service and data review") must be supported by each named activity on its own dates.
-    Data's #621 residual 3 and the #622 combined-duration scope."""
+    Residual control 3 from #621 and the #622 combined-duration scope."""
 
     PROFILE_TEXT = (
         "EXPERIENCE:\n"

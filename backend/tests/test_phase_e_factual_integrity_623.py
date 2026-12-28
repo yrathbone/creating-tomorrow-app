@@ -1,7 +1,7 @@
-"""Phase E factual integrity, closure round (#623).
+"""Factual integrity closure (#623).
 
-Covers the four Codex P2 findings on the #622 candidate (denial across coordinated objects, credential words in
-denial scope, passive received training, each subsequent tenure figure), Data's eight new boundary controls and the
+Covers four review findings on the #622 candidate (denial across coordinated objects, credential words in
+denial scope, passive received training, each subsequent tenure figure), eight new boundary controls and the
 correct controls that must stay correct, the rules those controls require (a credential the candidate
 holds in the same clause, currentness, a requirement restated, and coordinated objects that inherit a denial), and the acknowledged skill
 residual in sanitize_skills (a named tool such as PostgreSQL is not traced by PostGIS).
@@ -34,7 +34,7 @@ def fact(category, statement):
 
 
 class CodexP2CoordinatedObjects(unittest.TestCase):
-    """Codex P2 finding: a denial, an observation or an interest reaches the coordinated objects after "and"."""
+    """Review finding: a denial, an observation or an interest reaches the coordinated objects after "and"."""
 
     def test_never_used_python_and_sql_does_not_close_sql(self):
         self.assertEqual(closed_by([fact("SQL", "Never used Python and SQL.")], "SQL"), 0)
@@ -57,7 +57,7 @@ class CodexP2CoordinatedObjects(unittest.TestCase):
 
 
 class CodexP2CredentialDenial(unittest.TestCase):
-    """Codex P2 finding: a denied credential ("without a certification") is not positive evidence of the credential."""
+    """Review finding: a denied credential ("without a certification") is not positive evidence of the credential."""
 
     def test_a_denied_credential_does_not_close_a_forklift_certification_gap(self):
         self.assertEqual(closed_by([fact("Forklift certification", "Used a forklift without a certification.")], "Forklift certification"), 0)
@@ -68,7 +68,7 @@ class CodexP2CredentialDenial(unittest.TestCase):
 
 
 class CodexP2PassiveTraining(unittest.TestCase):
-    """Codex P2 finding: training the candidate received is not training the candidate delivered."""
+    """Review finding: training the candidate received is not training the candidate delivered."""
 
     def test_training_received_from_colleagues_does_not_close_python_programming(self):
         self.assertEqual(closed_by([fact("Python programming", "Was trained by colleagues in Python programming.")], "Python programming"), 0)
@@ -78,7 +78,7 @@ class CodexP2PassiveTraining(unittest.TestCase):
 
 
 class CodexP2TenureClaims(unittest.TestCase):
-    """Codex P2 finding: each subsequent figure is parsed and checked against its own activity, even when a figure repeats."""
+    """Review finding: each subsequent figure is parsed and checked against its own activity, even when a figure repeats."""
 
     PROFILE_TEXT = (
         "EXPERIENCE:\n"
@@ -111,7 +111,7 @@ class CodexP2TenureClaims(unittest.TestCase):
 
 
 class DataBoundaryControls(unittest.TestCase):
-    """Data's eight new boundary controls (false A) and the controls that must stay correct.
+    """Eight new boundary controls (false A) and the controls that must stay correct.
     Each row: name, requirement, statement, closes (1 means the gap is closed)."""
 
     CONTROLS = [

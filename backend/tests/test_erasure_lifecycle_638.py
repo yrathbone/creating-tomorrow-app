@@ -1,10 +1,10 @@
-"""Account deletion under concurrency and stale sign-ins (#638): the two findings of the independent review of the #636 candidate.
+"""Account deletion under concurrency and stale sign-ins (#638): two defects found in the #636 candidate.
 
-P1 (liveness). A request that waited for a person's identity lock had no bound, and the erasure route ran on the event loop, so one
+Liveness. A request that waited for a person's identity lock had no bound, and the erasure route ran on the event loop, so one
 waiting erasure stalled every other request on a single worker. Now the wait is bounded, the erasure route runs in the thread pool,
 and a waiter that runs out of time fails closed: it rolls back, deletes nothing and records nothing.
 
-P2 (stale identity and token). The erasure checked its sign-in before the lock was taken again. A provisioning commit in between
+Stale identity and token. The erasure checked its sign-in before the lock was taken again. A provisioning commit in between
 releases the lock, so an erasure and a fresh re-entry could commit in the gap, and the old request could then record a marker from
 its stale identity and report success. Now the erasure route checks the verified token and the live account again under the lock,
 and refuses a stale sign-in with nothing moved.
@@ -12,7 +12,7 @@ and refuses a stale sign-in with nothing moved.
 Part 1 runs on any database (in-memory SQLite): the lock wrapper, the lock-timeout mapping, the route refusals and the revalidation
 rules. Part 2 runs only against a throwaway PostgreSQL database named in CT_TEST_LOCAL_PG_URL (the same guard as
 tests/test_erasure_serialization_636.py). It uses real sessions and real advisory locks, one event loop shared by every request on
-the same client, and barriers that pause a request at the exact point each finding describes. Without the variable every Part 2
+the same client, and barriers that pause a request at the exact point each defect describes. Without the variable every Part 2
 test reports NOT RUN. Not the C-52 self-hosted gate. No real member data, provider or cloud service is used.
 
 Run from backend/ against a disposable local PostgreSQL database:
@@ -71,7 +71,7 @@ def same_instant(a, b):
 
 def _pause_before_the_routes_lock(barrier):
     """Pause a request at the start of its erasure route. Its sign-in has provisioned the account and released the lock by then,
-    which is the gap P2 describes. The sign-in's own lock is call 1 of the request; the route's is call 2."""
+    which is the gap the stale-identity defect describes. The sign-in's own lock is call 1 of the request; the route's is call 2."""
     real = erasure_mod.lock_identity
 
     def wrapper(db, cognito_sub):
@@ -210,7 +210,7 @@ class BoundedWaitAndRevalidationOnAnyDatabase(OwnershipTestCase):
         self.assertEqual(self.user_rows(sub), 1)
         self.assertEqual(self.marker_rows(sub), 0)
 
-    # -- revalidation under the lock (P2) -----------------------------------------------------------------------------------------------
+    # -- revalidation under the lock -----------------------------------------------------------------------------------------------
 
     def test_a_stale_erasure_in_the_gap_after_provisioning_is_refused_and_moves_nothing(self):
         sub = self.sub()
@@ -409,7 +409,7 @@ class ConcurrentDeletionOnPostgres(unittest.TestCase):
         return Call(lambda: TestClient(app, raise_server_exceptions=False).post(
             "/api/career/account/delete", headers=as_role(headers, "erase"), json=ERASE)).start()
 
-    # -- P1: liveness and bounded waits -------------------------------------------------------------------------------------------------
+    # -- liveness and bounded waits -------------------------------------------------------------------------------------------------
 
     def test_p1_a_the_event_loop_stays_live_while_an_erasure_route_waits_for_the_lock(self):
         """The deletion/provisioning sequence on one shared event loop. The delete's sign-in provisions the account and releases the
@@ -535,7 +535,7 @@ class ConcurrentDeletionOnPostgres(unittest.TestCase):
             s.rollback()
             s.close()
 
-    # -- P2: stale identity and token across erasure and re-entry ---------------------------------------------------------------------
+    # -- stale identity and token across erasure and re-entry ---------------------------------------------------------------------
 
     def test_p2_a_a_stale_erasure_in_the_gap_after_provisioning_is_refused_and_moves_nothing(self):
         sub = self.new_sub()  # no account row yet, so the sign-in provisions one

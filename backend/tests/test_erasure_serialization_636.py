@@ -1,12 +1,11 @@
-"""Serialized sign-in and account erasure for one person (#636, the P1 on the #635 candidate). Fictional identities, real signed tokens.
+"""Serialized sign-in and account erasure for one person (#636, a defect found on the #635 candidate). Fictional identities, real signed tokens.
 
 Part 1 runs on any database (in-memory SQLite): the ordering of the per-person lock, its no-op on SQLite, and the retry after a
 lost insert race. SQLite cannot show the race itself.
 
 Part 2 runs on PostgreSQL with independent sessions, threads and controlled barriers. It runs only against a throwaway database
 named in CT_TEST_LOCAL_PG_URL: a loopback host, a database name that contains "test", and no production marker. Anything else is
-refused. Without the variable every Part 2 test reports NOT RUN. This is not the C-52 self-hosted gate and does not use its founder
-confirmation. No real member data, provider or cloud service is used.
+refused. Without the variable every Part 2 test reports NOT RUN. This is not the C-52 self-hosted gate. No real member data, provider or cloud service is used.
 
 Run from backend/ (for example, against a disposable local PostgreSQL 18 database):
     CT_TEST_LOCAL_PG_URL=postgresql+psycopg://USER:PASSWORD@127.0.0.1:5432/ct_636_test python -m unittest tests.test_erasure_serialization_636 -v
@@ -234,7 +233,7 @@ class Call:
 
 
 def _pause_after_marker(barrier):
-    """Pause right after the marker is read, before the account is looked up (the P1 window)."""
+    """Pause right after the marker is read, before the account is looked up (the race window)."""
     real = deps.active_erasure_time
 
     def wrapper(db, cognito_sub, now=None):

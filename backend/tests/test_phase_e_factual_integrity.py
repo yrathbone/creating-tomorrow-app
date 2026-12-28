@@ -1,9 +1,9 @@
-"""Phase E factual integrity, round two (#621).
+"""Factual integrity follow-up (#621).
 
-Covers the two Codex P2 findings on the review candidate (a supported title-case headline erased by the no-plan name check, and a
-general "16 years of experience" claim narrowed by a later focus clause), Data's six replay controls on the same path, the three
+Covers two review findings on the candidate (a supported title-case headline erased by the no-plan name check, and a
+general "16 years of experience" claim narrowed by a later focus clause), six replay controls on the same path, the three
 supplemental planning-failure cases (an unmentioned tenure, a discussed activity written as implemented, and a lowercase unsupported
-tool), and the Job Fit evidence controls (P01-P03 positive, N09-N11 negative).
+tool), and the Job Fit evidence controls (positive and negative cases).
 
 Synthetic profiles and facts only. The drafting, planning and readability calls are mocked; no provider is called.
 
@@ -55,7 +55,7 @@ def bullets_of(resume):
 
 
 class CodexP2AndReplayControls(unittest.TestCase):
-    """Codex P2 finding on the #620 candidate (headline, tenure) and Data's six replayed controls on the planning-failure path."""
+    """Review finding on the #620 candidate (headline, tenure) and six replayed controls on the planning-failure path."""
 
     def test_c1_supported_title_case_headline_with_a_connector_survives(self):
         self.assertEqual(build(headline="Data Review And Customer Service")["headline"], "Data Review And Customer Service")
@@ -84,7 +84,7 @@ class CodexP2AndReplayControls(unittest.TestCase):
 
 
 class TenureNeedsEvidence(unittest.TestCase):
-    """The general career span does not vouch for an activity the profile never mentions (#621 S1). The same resume passes when the
+    """The general career span does not vouch for an activity the profile never mentions (#621). The same resume passes when the
     claim is general ("10+ years of experience"), which is what the clean-resume fixture in test_resume_quality now says."""
 
     PROFILE_TEXT = "EXPERIENCE:\n- Consultant at Example Bank (2015 - 2025)\n  * Led integrations for clients.\n"
@@ -101,7 +101,7 @@ class TenureNeedsEvidence(unittest.TestCase):
 
 
 class SupplementalPlanningFailure(unittest.TestCase):
-    """Data's supplemental controls: unmentioned tenure, a discussed activity written as implemented, lowercase unsupported tool."""
+    """Supplemental controls: unmentioned tenure, a discussed activity written as implemented, lowercase unsupported tool."""
 
     def test_s1_an_unmentioned_ten_years_of_payment_processing_is_struck(self):
         self.assertNotIn("payment", summary_of(build(summary="Offers 10 years of payment processing.")).lower())
@@ -128,7 +128,7 @@ def closed_by(facts, requirement, importance="required"):
 
 
 class JobFitEvidence(unittest.TestCase):
-    """Job Fit controls (Data #620 comments 8084149381 and 8084443742). Category alone is not verified qualification; no grade formula change."""
+    """Job Fit controls (#620). Category alone is not verified qualification; no grade formula change."""
 
     def test_p01_genuine_catalog_software_use_closes_the_gap(self):
         facts = [{"category": "Catalog software proficiency", "bullet_text": "Used catalog software to manage library records."}]
