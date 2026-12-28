@@ -19,6 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
 const { offlineGuard, printGuardReport } = require("./offline-guard.cjs");
+const { docxXmlText } = require("./docx-text.cjs");
 
 const BASE = process.env.CT_BASE || 'http://127.0.0.1:8765';
 const ORIGIN = new URL(BASE);
@@ -288,8 +289,7 @@ async function runPosting(page, sink, posting, { keyboard = false } = {}) {
 function docxText(file) {
   const { execFileSync } = require('child_process');
   const xml = execFileSync('unzip', ['-p', file, 'word/document.xml'], { maxBuffer: 5 * 1024 * 1024 }).toString('utf8');
-  return xml.replace(/<w:tab\/>/g, ' ').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+  return docxXmlText(xml);
 }
 
 // The app limits AI requests per signed-in account to 10 a minute and 60 an hour (backend/abuse_guard.py, RATE_LIMIT_USER).
