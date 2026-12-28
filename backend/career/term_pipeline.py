@@ -17,7 +17,7 @@ fix-up fails or comes back malformed the step-3 resume is kept.
 import json
 import re
 
-from career import job_match, provenance, resume_quality
+from career import credential_guard, job_match, provenance, resume_quality
 from career.job_match import JobMatchError
 
 MAX_TERMS = 60  # long postings have 40+ distinct terms (one real posting filled 45 of 45); scanners such as Jobscan count them all
@@ -674,20 +674,40 @@ def log_term_summary(terms: list[dict], ats: dict) -> None:
     )
 
 
+# (#623) A token with an inner capital, all capitals, a digit, or "+"/"#" is a named tool or product: PostgreSQL, PostGIS, SQL, C++.
+_TRACE_TOKEN = re.compile(r"[A-Za-z0-9]+(?:\+\+|#)?")
+_NAMED_TOOL = re.compile(r"[a-z][A-Z]|[A-Z]{2,}|\d|[+#]")
+
+
+def _trace_keys(text: str) -> set[str]:
+    """(#623) The keys a skill or the evidence can be traced by. An ordinary word keeps its first five letters, as before. A named tool
+    also keeps its whole name, so a named tool is traced only by that exact tool: PostgreSQL is not traced by PostGIS, which shares
+    the first five letters."""
+    keys: set[str] = set()
+    for token in _TRACE_TOKEN.findall(text or ""):
+        if resume_quality.is_filler(token):
+            continue  # (#624) A filler word such as "of" traces nothing, not even by its exact spelling: "Knowledge of Kubernetes" is not "of"
+        if _NAMED_TOOL.search(token):
+            keys.add("T:" + token.lower())
+        else:
+            keys.update("P:" + r[:5] for r in resume_quality.distinct_roots(token))
+            keys.add("T:" + token.lower())  # a plain spelling of a tool still matches that tool
+    return keys
+
+
 def sanitize_skills(resume_data: dict, terms: list[dict], evidence_text: str) -> tuple[dict, list[str]]:
     """The last, plain-code pass over SKILLS. A skill is removed only when it (a) is a posting term the evidence does not
     establish (support "none", including everything the candidate denied), or (b) shares no distinctive word at all with the
     candidate's evidence, so it cannot be traced to anything they said. Skills that are literal, related or transferable
     terms, and skills traceable to the evidence, stay. Returns (resume, the skills removed)."""
     # Words are compared by their first five letters, so 'resolved' traces to 'resolution' and 'handled' to 'handling': a
-    # genuine skill the candidate describes in different words must not be dropped for a spelling difference.
-    def stems(text):
-        return {r[:5] for r in resume_quality.distinct_roots(text)}
+    # genuine skill the candidate describes in different words must not be dropped for a spelling difference. (#623) A named tool
+    # (PostgreSQL, PostGIS, SQL) is compared by its whole name, so PostGIS evidence does not trace a PostgreSQL skill.
 
     # Traceable means: a distinctive word of the skill appears in what the CANDIDATE said (profile and confirmed facts). Words that
     # only appear in a planned posting term do not count, or a skill like "Stakeholder Collaboration" would pass on the strength
     # of an unrelated term that happens to share the word "collaboration".
-    evidence_roots = stems(evidence_text)
+    evidence_roots = _trace_keys(evidence_text)
     keep_terms = [t for t in terms if t["support"] in SUPPORTED or t["support"] == TRANSFERABLE]
     none_terms = [t["term"] for t in terms if t["support"] == "none" and t.get("kind") != "phrase"]
     removed: list[str] = []
@@ -698,7 +718,7 @@ def sanitize_skills(resume_data: dict, terms: list[dict], evidence_text: str) ->
         kept = []
         for item in _split_top_level(rest if grouped else line):
             item = _clean_item(item)
-            roots = stems(item)
+            roots = _trace_keys(item)
             is_keep_term = any(term_in_text(t["term"], item) or normalize(t["term"]) == normalize(item) for t in keep_terms)
             matches_none = any(normalize(n) == normalize(item) or (len(resume_quality.distinct_roots(n)) >= 2 and term_in_text(n, item)) for n in none_terms)
             untraceable = bool(roots) and not (roots & evidence_roots)
@@ -735,7 +755,7 @@ def invented_figures(text: str, evidence_text: str) -> list[str]:
     return [i["problem"] for i in issues if "figure" in i["problem"]]
 
 
-def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], evidence_text: str = "") -> tuple[dict, list[dict]]:
+def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], evidence_text: str = "", check_names: bool = False) -> tuple[dict, list[dict]]:
     """The last-resort safeguard. After the edit pass (which may be unavailable or may not fix everything), any SENTENCE that still
     (a) states a qualification the evidence does not establish (a posting term marked unsupported, which includes everything the
     candidate denied, written out or paraphrased) or (b) contains a figure that is not in the candidate's evidence is removed by
@@ -744,11 +764,19 @@ def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], e
     substituted. Returns (resume, what was struck, each with its reason)."""
     struck: list[dict] = []
 
-    def reason(text: str) -> str:
+    def reason(text: str, headline_part: bool = False) -> str:
         if unsupported_terms and resume_quality.find_claim_issues({"summary": text, "headline": "", "experience": []}, unsupported_terms, evidence_text):
             return "unsupported claim"
         if invented_figures(text, evidence_text):
             return "figure not in the candidate's evidence"
+        # with no term plan there is no list of unsupported terms: a name, tool or skill the evidence never mentions is checked directly
+        if check_names and headline_part and resume_quality.headline_name_issues(text, evidence_text):
+            return "a name or tool the candidate's evidence does not mention"
+        if check_names and not headline_part and (
+                resume_quality.skill_claim_issues(text, evidence_text)
+                or any("is not in the candidate's profile" in i["problem"]
+                       for i in resume_quality.find_issues({"summary": text, "headline": "", "experience": []}, evidence_text, [], term_in_text))):
+            return "a name or tool the candidate's evidence does not mention"
         return ""
 
     def keep(text: str, where: str) -> str:
@@ -771,7 +799,7 @@ def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], e
         parts = [x.strip() for x in str(out["headline"]).split("|")]
         kept_parts = []
         for x in parts:
-            why = reason(x)
+            why = reason(x, headline_part=True)
             if why:
                 struck.append({"where": "headline", "text": x, "reason": why})
             else:
@@ -789,7 +817,7 @@ def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], e
     return out, struck
 
 
-def truth_notice(struck: list, removed: list, held: list | None = None, restored: list | None = None) -> dict:
+def truth_notice(struck: list, removed: list, held: list | None = None, restored: list | None = None, credentials: list | None = None) -> dict:
     """The one line a candidate sees when statements were left out: how many, and what to do about it. The count is every sentence
     struck from the summary, headline or bullets plus every skill removed; nothing that was kept is counted. One claim is counted
     once: the same sentence struck in two places counts once, and a removed skill that a struck sentence also names counts with
@@ -801,7 +829,7 @@ def truth_notice(struck: list, removed: list, held: list | None = None, restored
         unique.setdefault(text or f"#{i}", item)
     struck_texts = [str((item or {}).get("text", "")) for item in unique.values()]
     skills_alone = [s for s in (removed or []) if not any(term_in_text(s, text) for text in struck_texts)]
-    count = len(unique) + len(set(normalize(s) for s in skills_alone))
+    count = len(unique) + len(set(normalize(s) for s in skills_alone)) + len({normalize(str(c)) for c in credentials or []})  # #631: a removed degree or certification is a statement left out too
     held_lines, seen_held = [], set()
     for h in held or []:  # the same line held in two places is one line
         key = normalize(str(h.get("text", "")))
@@ -858,7 +886,17 @@ def check_verb_wording(result: dict, resume: dict, profile_text: str, confirmed_
     return resume
 
 
-def build_checked_resume(profile_text: str, job_description: str, confirmed_facts: list, name: str, contact: str, denials: list[dict] | None = None, answers_text: str = "", saved_terms: list[dict] | None = None) -> dict:
+def _final_credential_check(resume: dict, credential_records) -> tuple[dict, list[str]]:
+    """#632: the last check on education and certification lines. Every model revision runs before it, and the notice, placement and saved
+    output are built from its result, so a line a revision brought back is removed here. None (direct callers only) checks nothing, as above."""
+    if credential_records is None:
+        return resume, []
+    return credential_guard.filter_credentials(resume, credential_records)
+
+
+def build_checked_resume(profile_text: str, job_description: str, confirmed_facts: list, name: str, contact: str, denials: list[dict] | None = None, answers_text: str = "", saved_terms: list[dict] | None = None, credential_records: list | None = None) -> dict:
+    """credential_records: the member's saved education and certifications (credential_guard.saved_credentials). Given, every education and
+    certification line is checked against them before placement (#631); None skips that check (direct callers only; the route always passes it)."""
     denials = denials or []
     # A confirmed fact that says again what the candidate denied is NOT silently used, and the denial is not silently dropped:
     # the fact is held back and the conflict is reported so the candidate can clarify.
@@ -881,19 +919,29 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
     result = job_match.build_tailored_resume(
         profile_text, job_description, confirmed_facts, name, contact, term_plan=terms, denials=denials
     )
+    # #631: a degree or certification the member did not save is removed before anything reads the resume, placement included.
+    if credential_records is None:
+        result["credentials_removed"] = []
+    else:
+        result["resume_data"], result["credentials_removed"] = credential_guard.filter_credentials(result["resume_data"], credential_records)
     evidence_text = profile_text + "\n" + facts_text
     result["answer_conflicts"] = conflicts
     if not terms:
         resume, quality = improve_readability(dedupe_skills(result["resume_data"]), evidence_text, [])
         resume, removed = sanitize_skills(resume, [], evidence_text)
+        # Without a plan nothing else has checked the prose: the same plain-code check as the planned path removes any sentence that names
+        # a tool or name the evidence does not contain, or a figure it does not contain, and reports it (#620 (b)).
+        resume, struck = strike_unsupported_claims(resume, [], evidence_text, check_names=True)
         result["resume_data"] = resume
         result["quality"] = quality
         result["skills_removed"] = removed
-        result["claims_struck"] = []
+        result["claims_struck"] = struck
         resume = check_verb_wording(result, resume, profile_text, confirmed_facts, answers_text)
         resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, None)
+        resume, late_removed = _final_credential_check(resume, credential_records)  # #632: after the last revision, before the notice
+        result["credentials_removed"] = result["credentials_removed"] + late_removed
         result["resume_data"] = resume
-        result["truth_notice"] = {**truth_notice([], removed, result["lines_held"], result["verbs_restored"]), "provenance": result["provenance"]}
+        result["truth_notice"] = {**truth_notice(struck, removed, result["lines_held"], result["verbs_restored"], result["credentials_removed"]), "provenance": result["provenance"]}
         result["claim_review"] = []
         log_quality(quality)
         result["term_report"] = []
@@ -931,8 +979,10 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
     result["claims_struck"] = struck
     resume = check_verb_wording(result, resume, profile_text, confirmed_facts, answers_text)
     resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, terms)
+    resume, late_removed = _final_credential_check(resume, credential_records)  # #632: after the last revision, before placement and the notice
+    result["credentials_removed"] = result["credentials_removed"] + late_removed
     check_placement(resume, terms)  # statuses and the score follow the resume as finally written
-    result["truth_notice"] = {**truth_notice(struck, removed, result["lines_held"], result["verbs_restored"]), "provenance": result["provenance"]}
+    result["truth_notice"] = {**truth_notice(struck, removed, result["lines_held"], result["verbs_restored"], result["credentials_removed"]), "provenance": result["provenance"]}
     if removed or struck or result["claim_review"] or conflicts:
         print(f"[career.truth] skills_removed={len(removed)} sentences_struck={len(struck)} unsupported_claims_left={len(result['claim_review'])} answer_conflicts={len(conflicts)}")
     result["quality"] = quality

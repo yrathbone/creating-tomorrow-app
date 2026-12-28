@@ -35,10 +35,14 @@ function world({ buildFails = false, noName = false } = {}) {
   let statusText = "";
   Object.defineProperty(els["general-resume-status"], "textContent", { get: () => statusText, set: (v) => { statusText = v; log.status.push(v); } });
   let builds = 0;
+  const tab = new Map(); // this page's tab storage: a browser always has one (#612; the no-storage case is in general_resume_pending.test.js)
   const sandbox = {
     document: { getElementById: (id) => els[id] || null, createElement: () => ({ click() { log.saved.push(this.download); }, remove() {} }), body: { appendChild() {} } },
     URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
+    sessionStorage: { getItem: (k) => (tab.has(k) ? tab.get(k) : null), setItem: (k, v) => tab.set(k, String(v)), removeItem: (k) => tab.delete(k) },
     alert: (m) => log.alerts.push(m),
+    // (#610) The build runs only for a verified page owner; the stand-in page has one account, A.
+    currentPageOwnerSub: () => "sub-a",
     profileBasics: { display_name: noName ? "" : "María José Peña-Núñez", contact_line: "Naperville, IL", links: [] },
     headerContactText: (basics) => basics.contact_line,
     confirmHeaderDetails: () => true, startProcessingState() {}, stopProcessingState() {},
@@ -47,13 +51,16 @@ function world({ buildFails = false, noName = false } = {}) {
       if (/build-general-resume/.test(url)) {
         builds += 1;
         if (buildFails) return { ok: false, status: 503, json: async () => ({ detail: "We couldn't build your resume right now. Please try again." }) };
-        return { ok: true, json: async () => ({ resume_data: { name: "María José Peña-Núñez", skills: ["A"] } }) };
+        // (#610) The real answer of a saved build: HTTP 200, the generated resume and the id of the version the server saved.
+        // (#611) The fixture has the generator's shape, so it is a usable result (generalResumeResult.js).
+        return { ok: true, status: 200, json: async () => ({ resume_data: { name: "María José Peña-Núñez", contact: "Naperville, IL", headline: "Synthetic headline", summary: "Synthetic summary.", skills: ["A"], experience: [], education: [] }, resume_version_id: 7 }) };
       }
       return { ok: true, blob: async () => ({}) };
     },
   };
+  sandbox.window = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(read("js", "resumeDownload.js") + "\n" + read("js", "generalResume.js"), sandbox);
+  vm.runInContext(read("js", "generalResumeResult.js") + "\n" + read("js", "resumeDownload.js") + "\n" + read("js", "generalResume.js"), sandbox);
   return { els, log, builds: () => builds };
 }
 const focused = (w) => w.log.focus.map((f) => f.id);
@@ -104,19 +111,19 @@ test("a successful build: focus goes to the loading panel, then to the card head
   const w = world();
   await w.els["general-resume-build-btn"].fire("click");
   assert.deepStrictEqual(focused(w), ["general-resume-loading", "general-resume-heading"]);
-  assert.deepStrictEqual(w.log.status, ["", "Your general resume is ready."]);
+  assert.deepStrictEqual(w.log.status, ["", "Your resume is ready to review."]);
   assert.strictEqual(w.els["general-resume-done"].hidden, false);
   assert.strictEqual(w.els["general-resume-error"].hidden, true);
   assert.ok(w.log.focus.every((f) => f.options && f.options.preventScroll === true)); // no jump of the page
   assert.deepStrictEqual(w.log.alerts, []);
 });
 
-test("a failed build: the error is shown, focus returns to the Build button, and nothing is announced as ready", async () => {
+test("(#610) a failed build with HTTP 503 is uncertain: the uncertain copy is shown, focus returns to the Build button, and nothing is announced as ready", async () => {
   const w = world({ buildFails: true });
   await w.els["general-resume-build-btn"].fire("click");
   assert.deepStrictEqual(focused(w), ["general-resume-loading", "general-resume-build-btn"]);
   assert.strictEqual(w.els["general-resume-error"].hidden, false);
-  assert.match(w.els["general-resume-error"].textContent, /couldn['’]t build your resume/);
+  assert.strictEqual(w.els["general-resume-error"].textContent, "We couldn’t confirm whether your changes were saved.");
   assert.strictEqual(w.els["general-resume-form"].hidden, false); // what the person typed is still there
   assert.deepStrictEqual(w.log.status, [""]);
 });
@@ -134,7 +141,7 @@ test("later builds announce again: the region is emptied when a build starts and
   await w.els["general-resume-build-btn"].fire("click");
   await w.els["general-resume-again-btn"].fire("click"); // Build again returns to the start
   await w.els["general-resume-build-btn"].fire("click");
-  assert.deepStrictEqual(w.log.status, ["", "Your general resume is ready.", "", "", "Your general resume is ready."]);
+  assert.deepStrictEqual(w.log.status, ["", "Your resume is ready to review.", "", "", "Your resume is ready to review."]);
   assert.strictEqual(w.builds(), 2);
 });
 

@@ -41,6 +41,7 @@ DEFAULTS = {
     "RATE_LIMIT_PUBLIC_IP": "10/60,100/3600,300/86400",
     "RATE_LIMIT_PUBLIC_GLOBAL": "300/3600,1500/86400",       # all visitors together: the ceiling on the AI bill
     "RATE_LIMIT_USER": "10/60,60/3600,300/86400",            # per signed-in account
+    "RATE_LIMIT_SPEECH_GLOBAL": "300/3600,1000/86400",       # optional interview speech (#506): all members together
 }
 DEFAULT_MAX_CONCURRENT_AI = 8
 DEFAULT_MAX_JSON_BYTES = 2 * 1024 * 1024            # 2 MB: JSON bodies here are small

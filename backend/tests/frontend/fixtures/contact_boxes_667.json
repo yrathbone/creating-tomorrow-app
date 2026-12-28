@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "purpose": "Shared #667 and #668 contact-box cases. join_cases: the compatibility contact line is the non-empty boxes joined by ' | ' (empty boxes left out), or null. legacy_cases: a contact line saved before migration 0028 is never split into boxes, whatever its number of parts or spacing (#668); every box stays empty and the line is shown as saved. Read by backend/tests/test_contact_boxes_667.py and backend/tests/frontend/profile_contact_boxes_667.test.js. Synthetic values only.",
+  "sample": {
+    "city": "Synthetic Town",
+    "phone": "555-0100",
+    "email": "synthetic@example.invalid"
+  },
+  "join_cases": [
+    {"id": "none", "boxes": {"city": "", "phone": "", "email": ""}, "line": null},
+    {"id": "city_only", "boxes": {"city": "Synthetic Town", "phone": "", "email": ""}, "line": "Synthetic Town"},
+    {"id": "phone_only", "boxes": {"city": "", "phone": "555-0100", "email": ""}, "line": "555-0100"},
+    {"id": "email_only", "boxes": {"city": "", "phone": "", "email": "synthetic@example.invalid"}, "line": "synthetic@example.invalid"},
+    {"id": "city_phone", "boxes": {"city": "Synthetic Town", "phone": "555-0100", "email": ""}, "line": "Synthetic Town | 555-0100"},
+    {"id": "city_email", "boxes": {"city": "Synthetic Town", "phone": "", "email": "synthetic@example.invalid"}, "line": "Synthetic Town | synthetic@example.invalid"},
+    {"id": "phone_email", "boxes": {"city": "", "phone": "555-0100", "email": "synthetic@example.invalid"}, "line": "555-0100 | synthetic@example.invalid"},
+    {"id": "all_three", "boxes": {"city": "Synthetic Town", "phone": "555-0100", "email": "synthetic@example.invalid"}, "line": "Synthetic Town | 555-0100 | synthetic@example.invalid"},
+    {"id": "separator_inside_city", "boxes": {"city": "Synthetic | Town", "phone": "555-0100", "email": ""}, "line": "Synthetic | Town | 555-0100"},
+    {"id": "spaces_trimmed", "boxes": {"city": "  Synthetic Town  ", "phone": "   ", "email": ""}, "line": "Synthetic Town"}
+  ],
+  "legacy_cases": [
+    {"id": "legacy_three_parts", "line": "Synthetic Town | 555-0100 | synthetic@example.invalid", "boxes_shown": {"city": "", "phone": "", "email": ""}},
+    {"id": "legacy_two_parts", "line": "555-0100 | synthetic@example.invalid", "boxes_shown": {"city": "", "phone": "", "email": ""}},
+    {"id": "legacy_one_part", "line": "555-0100", "boxes_shown": {"city": "", "phone": "", "email": ""}},
+    {"id": "legacy_four_parts", "line": "Synthetic | Town | 555-0100 | synthetic@example.invalid", "boxes_shown": {"city": "", "phone": "", "email": ""}},
+    {"id": "legacy_separator_in_city_phone_omitted", "line": "Synthetic | Town | synthetic@example.invalid", "boxes_shown": {"city": "", "phone": "", "email": ""}},
+    {"id": "legacy_unusual_spacing", "line": "Synthetic Town|555-0100|synthetic@example.invalid", "boxes_shown": {"city": "", "phone": "", "email": ""}}
+  ]
+}

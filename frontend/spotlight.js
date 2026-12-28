@@ -610,7 +610,20 @@ document.getElementById("build-linkedin").addEventListener("click", (e) => {
 // not localStorage, until the tab closes (see career/js/auth.js). Nothing is added to the
 // profile unless the person leaves it ticked and presses the button.
 let compareToken = null;
+let compareScope = null; // opaque owner scope of compareToken (CTOperationKeys.scopeFor); null when no durable record can be kept
 let compareRoles = [];
+// Each sign-in starts a new compare session (#582, P1 account separation). Work begun under an earlier session (a list, a batch of adds
+// or role saves) checks this generation and stops, so a different person's sign-in never receives the earlier person's results or additions.
+let compareGeneration = 0;
+
+function startCompareSession() {
+  compareGeneration += 1;
+  compareToken = null;
+  compareScope = null;
+  compareRoles = [];
+  resetCompare();
+  return compareGeneration;
+}
 
 function resetCompare() {
   document.getElementById("compare-results").hidden = true;
@@ -621,10 +634,10 @@ function resetCompare() {
   document.getElementById("compare-roles-msg").hidden = true;
 }
 
-async function runCompare() {
+async function runCompare(gen, token) {
   const res = await fetch("/api/career/linkedin-skill-compare", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + compareToken },
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
     body: JSON.stringify({ review: lastReviewData }),
   });
   if (!res.ok) {
@@ -632,6 +645,8 @@ async function runCompare() {
     throw new Error(err.detail || `Request failed (${res.status})`);
   }
   const data = await res.json();
+  // A list for an earlier sign-in is not shown to the person who has signed in since (#582).
+  if (gen !== compareGeneration) return;
 
   const linkedinList = document.getElementById("compare-linkedin-list");
   const copyBtn = document.getElementById("compare-copy-btn");
@@ -687,6 +702,29 @@ async function runCompare() {
   document.getElementById("compare-results").hidden = false;
 }
 
+// Shows what the receipt check found for earlier saves from this page (#587). Three results have their own words: the check could not run
+// (shown in the error line), a save is not confirmed (its record is kept, and nothing is sent again), or a save was confirmed. The check
+// sends nothing and changes no typed entry.
+const RECOVERY_MESSAGES = {
+  unableToCheck: "We couldn’t check whether an earlier save from this page was completed. Nothing was sent. Check your Skills list before you add it again.",
+  notConfirmed: "An earlier save from this page has not been confirmed yet. Nothing was sent again. Check your Skills list before you add it again.",
+  saved: "An earlier save from this page was confirmed. Check your Skills list to see it.",
+};
+
+function showRecoveryStatus(outcomes) {
+  const states = new Set(outcomes.map((o) => o.state));
+  if (states.has("unable-to-check")) showError(document.getElementById("compare-error"), RECOVERY_MESSAGES.unableToCheck);
+  const notes = [];
+  // A route mismatch or an unknown answer proves nothing about the save, so it stays unconfirmed (its record is kept).
+  if (states.has("not-confirmed") || states.has("route-mismatch") || states.has("unknown")) notes.push(RECOVERY_MESSAGES.notConfirmed);
+  if (states.has("saved")) notes.push(RECOVERY_MESSAGES.saved);
+  if (notes.length) {
+    const msg = document.getElementById("compare-add-msg");
+    msg.textContent = notes.join(" ");
+    msg.hidden = false;
+  }
+}
+
 document.getElementById("compare-signin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = document.getElementById("compare-signin-btn");
@@ -694,43 +732,73 @@ document.getElementById("compare-signin-form").addEventListener("submit", async 
   errorEl.hidden = true;
   if (!lastReviewData) return;
   btn.disabled = true;
+  // A new sign-in ends the earlier person's session before this one begins: their list is cleared and their batch stops (#582).
+  const gen = startCompareSession();
   try {
     const { accessToken } = await signIn(
       document.getElementById("compare-email").value.trim(),
       document.getElementById("compare-password").value
     );
-    compareToken = accessToken;
     document.getElementById("compare-password").value = "";
-    await runCompare();
+    if (gen !== compareGeneration) return;
+    compareToken = accessToken;
+    compareScope = await CTOperationKeys.scopeFor(accessToken);
+    if (compareScope) {
+      // Keys this tab recorded for this person and never confirmed are checked before the list is built, so a save that landed before a
+      // reload is not offered again. Only a receipt for this person and this operation (200 with route skills.create) is acted on. A 404 means
+      // no receipt yet, not a refusal, so its record is kept (#583). Nothing is re-sent here.
+      const outcomes = await CTOperationKeys.reconcile(compareScope, async (key) => {
+        const r = await fetch("/api/career/operations/" + encodeURIComponent(key), { headers: { Authorization: "Bearer " + accessToken } });
+        if (r.status !== 200) return { status: r.status };
+        const body = await r.json().catch(() => null);
+        return { status: 200, route: body && typeof body.route === "string" ? body.route : null };
+      }, () => "skills.create");
+      if (gen !== compareGeneration) return; // an earlier sign-in's answers are never shown (#582)
+      showRecoveryStatus(outcomes);
+    }
+    await runCompare(gen, accessToken);
   } catch (err) {
+    if (gen !== compareGeneration) return;
     showError(errorEl, (err && err.message) || "Couldn’t sign in or compare. Please try again.");
   } finally {
-    btn.disabled = false;
+    if (gen === compareGeneration) btn.disabled = false;
   }
 });
 
 document.getElementById("compare-roles-add-btn").addEventListener("click", async () => {
   const msg = document.getElementById("compare-roles-msg");
   const btn = document.getElementById("compare-roles-add-btn");
+  // The session and token are the ones this list was built for. Nothing more is sent once a different sign-in has started (#582).
+  const gen = compareGeneration;
+  const token = compareToken;
+  if (!token) return;
   btn.disabled = true;
   let added = 0;
   let failed = 0;
   try {
     for (const box of document.querySelectorAll("#compare-roles-list input[type=checkbox]")) {
+      if (gen !== compareGeneration) break;
       if (!box.checked) continue;
       const role = compareRoles[Number(box.dataset.roleIndex)];
-      const res = await fetch("/api/career/experiences", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + compareToken },
-        body: JSON.stringify({
-          title: role.title,
-          organization: role.organization || "Not stated",
-          location: null,
-          start_date: null,
-          end_date: null,
-          description: role.description || null,
-        }),
-      });
+      let res;
+      try {
+        res = await fetch("/api/career/experiences", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+          body: JSON.stringify({
+            title: role.title,
+            organization: role.organization || "Not stated",
+            location: null,
+            start_date: null,
+            end_date: null,
+            description: role.description || null,
+          }),
+        });
+      } catch (err) {
+        failed += 1;
+        continue;
+      }
+      if (gen !== compareGeneration) break; // this reply belongs to the earlier sign-in: the page shows nothing from it
       if (res.ok) {
         added += 1;
         box.closest("li").remove(); // added roles leave the list
@@ -738,13 +806,14 @@ document.getElementById("compare-roles-add-btn").addEventListener("click", async
         failed += 1;
       }
     }
+    if (gen !== compareGeneration) return;
     const remaining = document.querySelectorAll("#compare-roles-list input[type=checkbox]").length;
     if (added && remaining === 0) btn.hidden = true;
     msg.textContent = added
       ? added + (added === 1 ? " role" : " roles") + " added to your Career Profile. Open " + (added === 1 ? "it" : "them") + " on your dashboard (Roles tile) and add the dates."
       : failed ? "Couldn’t add that role. Please try again." : "Nothing was ticked.";
   } finally {
-    msg.hidden = false;
+    if (gen === compareGeneration) msg.hidden = false;
     btn.disabled = false;
   }
 });
@@ -752,31 +821,60 @@ document.getElementById("compare-roles-add-btn").addEventListener("click", async
 document.getElementById("compare-add-btn").addEventListener("click", async () => {
   const msg = document.getElementById("compare-add-msg");
   const btn = document.getElementById("compare-add-btn");
+  // The session, token and owner scope are the ones this list was built for (#582). Once a different sign-in has started, nothing more
+  // is sent for this person and the page shows nothing from the batch.
+  const gen = compareGeneration;
+  const token = compareToken;
+  const scope = compareScope;
+  if (!token) return;
+  // Without an owner scope no durable record can be kept, so nothing is sent (fail closed, #583).
+  if (!scope) {
+    msg.textContent = "Couldn’t add those skills. Please sign in again.";
+    msg.hidden = false;
+    return;
+  }
   btn.disabled = true;
   let added = 0;
+  let failed = 0;
   try {
     for (const box of document.querySelectorAll("#compare-profile-list input[type=checkbox]")) {
+      if (gen !== compareGeneration) break;
       if (!box.checked) continue;
-      const res = await fetch("/api/career/skills", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + compareToken },
-        body: JSON.stringify({ name: box.dataset.skill, source_text: null, experience_id: null }),
-      });
+      const payload = { name: box.dataset.skill, source_text: null, experience_id: null };
+      // The slot is per owner and per skill, so one person's key is never offered on another person's request (#582).
+      const slot = "compare-skill:" + (scope || "anon") + ":" + box.dataset.skill;
+      let res;
+      try {
+        res = await CTOperationKeys.run(slot, payload, scope, (headers) => fetch("/api/career/skills", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, ...headers },
+          body: JSON.stringify(payload),
+        }));
+      } catch (err) {
+        failed += 1; // not confirmed: its key is kept, so the next press repeats the same request (#580)
+        continue;
+      }
+      if (gen !== compareGeneration) break; // this reply belongs to the earlier sign-in: the page shows nothing from it
       if (res.ok) {
         added += 1;
         // Added skills leave the list so nothing looks unfinished or broken.
         box.closest("li").remove();
+      } else {
+        failed += 1;
       }
     }
+    if (gen !== compareGeneration) return;
     const remaining = document.querySelectorAll("#compare-profile-list input[type=checkbox]").length;
     if (added && remaining === 0) {
       btn.hidden = true;
       msg.textContent = added + (added === 1 ? " skill" : " skills") + " added to your Career Profile. Nothing left to add.";
+    } else if (added) {
+      msg.textContent = added + (added === 1 ? " skill" : " skills") + " added to your Career Profile. The rest are still waiting for your tick.";
     } else {
-      msg.textContent = added ? added + (added === 1 ? " skill" : " skills") + " added to your Career Profile. The rest are still waiting for your tick." : "Nothing was ticked.";
+      msg.textContent = failed ? "Couldn’t add those skills. Please try again." : "Nothing was ticked.";
     }
   } finally {
-    msg.hidden = false;
+    if (gen === compareGeneration) msg.hidden = false;
     btn.disabled = false;
   }
 });

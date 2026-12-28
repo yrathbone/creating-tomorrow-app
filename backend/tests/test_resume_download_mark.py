@@ -68,7 +68,7 @@ class BeforeMigration0012(OwnershipTestCase):
     def test_marking_says_plainly_that_the_upgrade_is_missing(self):
         res = self.call("POST", f"/resume-versions/{self.resume}/downloaded", self.a)
         self.assertEqual(res.status_code, 503, res.text)
-        self.assertIn("migration 0012", res.json()["detail"])
+        self.assertIn("database upgrade has not been applied", res.json()["detail"])
 
     def test_downloads_still_work(self):
         res = self.call("GET", f"/resume-versions/{self.resume}/download", self.a)

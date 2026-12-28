@@ -25,12 +25,16 @@ MAX_BULLET_WORDS = 30
 MAX_TERMS_PER_SUMMARY_SENTENCE = 3
 MAX_TERMS_PER_BULLET = 4
 
-_TOKEN = re.compile(r"[A-Za-z0-9]+")
+# (#622) "C++" and "C#" are words of their own, so a headline "C++ Developer" is not supported by a profile that says only "C".
+_TOKEN = re.compile(r"[A-Za-z0-9]+(?:\+\+|#)?")
 _NUMBER = re.compile(r"(?<![A-Za-z0-9])\$?(\d[\d,]*(?:\.\d+)?)(\+?)(\s*(?:years?|yrs?)\b)?", re.I)
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 _YEAR = re.compile(r"\b(19[6-9]\d|20[0-4]\d)\b")
 _DASHES = re.compile(r"—|–|(?<=\s)-(?=\s)")
 _MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"}
+# Glue words a Title Case phrase keeps ("Data Review And Customer Service"). They are not names the profile must mention (#621 P2).
+_NAME_CONNECTORS = {"and", "or", "of", "the", "a", "an", "for", "with", "in", "on", "at", "to", "by", "from", "as", "into", "via", "per",
+                    "vs", "nor", "but"}
 
 
 def _stem(word: str) -> str:
@@ -81,6 +85,111 @@ def prose_units(resume: dict) -> list[dict]:
     return units
 
 
+# A tenure figure ("10+ years of software engineering") is checked against the dates of the activity its words name, when the profile
+# mentions that activity (#620 (c)). The words stop at the first clause boundary: a focus clause after a comma is not the subject of the
+# figure, so "16 years of experience, with a focus on data review" is a general career claim (#621 P2).
+_TENURE_PHRASE = re.compile(r"(?<![A-Za-z0-9])(\d[\d,]*(?:\.\d+)?)\+?\s*(?:years?|yrs?)\b\s*(?:(?:of|in|with|as)\s+(?:an?\s+)?)?((?:(?!\d[\d,]*(?:\.\d+)?\+?\s*(?:years?|yrs?)\b)[^.;:!?])*)", re.I)  # (#623) stops before the next figure, so it is matched too
+# (#622) A figure's words also stop where the next figure starts: "16 years of customer service and 1 year of data review" is two claims.
+_CLAUSE_END = re.compile(r"[,;:()—–]|\s-\s|\bwith\s+(?:an?\s+|the\s+)?(?:focus|emphasis)\b|\bfocus(?:ed|ing)?\s+on\b|\bemphasi[sz](?:e|es|ed|ing)\b"
+                         r"|(?<![A-Za-z0-9])\d[\d,]*(?:\.\d+)?\+?\s*(?:years?|yrs?)\b", re.I)
+# Words that name a whole career rather than an activity: "16 years of experience" is the general career.
+_GENERAL_WORDS = {"career", "careers", "professional", "industry", "field", "background", "history", "overall", "total", "combined",
+                  "employment", "tenure", "practice"}
+
+
+def _clause_object(words: str) -> str:
+    """The words a figure is about, up to the first clause boundary."""
+    found = _CLAUSE_END.search(words or "")
+    return (words or "")[: found.start()] if found else (words or "")
+
+
+def _tenure_phrases(text: str) -> list[tuple[str, str]]:
+    """(normalised number, the words the figure is about) for each 'N years' phrase in the text."""
+    return [(_number_key(m.group(1)), _clause_object(m.group(2))) for m in _TENURE_PHRASE.finditer(text or "")]
+
+
+def _role_blocks(evidence_text: str, year: int) -> list[tuple[int | None, set[str]]]:
+    """Each top-level profile entry, a role header such as "- Role at Company (2021 - 2025)" or a skills line, with the earliest year in
+    its header (None when undated) and the roots of the header and the indented bullets under it. Any other line ends the entry."""
+    entries: list[list[str]] = []
+    current: list[str] | None = None
+    for line in (evidence_text or "").splitlines():
+        if not line.strip():
+            continue
+        if line.startswith("-"):
+            current = [line]
+            entries.append(current)
+        elif line[:1].isspace() and current is not None and line.lstrip().startswith(("-", "*")):
+            current.append(line)
+        else:
+            current = None
+    blocks = []
+    for lines in entries:
+        years = [int(y) for y in _YEAR.findall(lines[0])]
+        blocks.append((min(years) if years else None, distinct_roots(" ".join(lines))))
+    return blocks
+
+
+def _activity_roots(words: str) -> set[str]:
+    """The roots of the activity a figure is about: its content words, without the words that name a whole career."""
+    return {r for r in distinct_roots(words) if r not in _GENERAL_ROOTS}
+
+
+# Nouns that end in "-er" but are not a verb plus "-er" ("customer" is not "custom"), so they are not merged with a verb's root.
+_ER_NOT_AGENT = {"customer", "computer", "member", "answer", "paper", "number", "order", "server", "printer", "letter", "offer", "other",
+                 "partner", "register", "layer", "water", "power", "tower", "lower", "cover", "driver", "river", "silver", "banner", "poster"}
+
+
+def _identity(root: str) -> str:
+    """(#622) The identity of a content root, for the headline, skill and tenure checks: an agent noun shares its verb's root, so
+    "teacher" and "teaching" meet at "teach", and "reviewer" and "review" at "review". Nothing else is merged."""
+    if root.endswith("er") and root not in _ER_NOT_AGENT and len(root) - 2 >= 4:
+        return root[:-2]
+    return root
+
+
+def _identities(words) -> set[str]:
+    """(#622) Words compared by identity: the same word, or the same word with a justified inflection ("reviewed", "reviewer" and
+    "review"). A shared prefix is not identity: "PostGIS" and "PostgreSQL" share five letters and are different tools (Codex P2 finding)."""
+    return {_identity(_root(w)) for w in words}
+
+
+_ACTIVITY_JOIN = re.compile(r"\s*(?:&|/|\band\b|\bor\b)\s*", re.I)
+
+
+def _activity_parts(words: str) -> list[set[str]]:
+    """(#622) The activities a figure is about, one per named activity: "customer service and data review" names two. Each must be
+    verified on its own dates, so one recent activity cannot borrow the earliest date of another."""
+    return [roots for roots in (_activity_roots(piece) for piece in _ACTIVITY_JOIN.split(words or "")) if roots]
+
+
+def _tenure_limit(number: str, phrases: list[tuple[str, str]], blocks, evidence_roots: set[str], year: int, global_max: int | None) -> int | None:
+    """The most years a figure may claim: the smallest limit over every phrase with that figure, and over every activity a phrase names.
+    A general career figure may use the profile-wide span. A figure about an activity is counted from the earliest dated entry that
+    mentions that activity (0 when no dated entry does), and is 0 when the profile never mentions it (#620 (c), #621 S1). Activities are
+    compared by their words, not by a shared prefix (#622). None means it cannot be verified."""
+    limits: list[int | None] = []
+    evidence_ids = {_identity(r) for r in evidence_roots}
+    for key, words in phrases:
+        if key != number:
+            continue
+        parts = _activity_parts(words)
+        if not parts:
+            limits.append(global_max)
+        for activity in parts:
+            ids = {_identity(r) for r in activity}
+            if not ids <= evidence_ids:
+                limits.append(0)
+            else:
+                starts = [start for start, roots in blocks if start is not None and ids & {_identity(r) for r in roots}]
+                limits.append((year - min(starts)) if starts else 0)
+    if not limits:
+        return global_max
+    if any(limit is None for limit in limits):
+        return None
+    return min(limits)
+
+
 def find_issues(resume: dict, evidence_text: str, term_names: list[str], present, extra_allowed_text: str = "", today_year: int | None = None) -> list[dict]:
     """Every truth or readability problem in the resume's prose, as [{where, problem, text}].
 
@@ -94,6 +203,8 @@ def find_issues(resume: dict, evidence_text: str, term_names: list[str], present
     evidence_tokens = _token_set(evidence_text) | _token_set(extra_allowed_text) | _MONTHS
     years_seen = [int(y) for y in _YEAR.findall(evidence_text or "")]
     max_years = (year - min(years_seen)) if years_seen else None
+    tenure_blocks = _role_blocks(evidence_text or "", year)
+    evidence_roots = distinct_roots(evidence_text or "")
 
     units = prose_units(resume)
     summary_count = units[0]["count"] if units and units[0]["kind"] == "summary" else 0
@@ -106,10 +217,12 @@ def find_issues(resume: dict, evidence_text: str, term_names: list[str], present
         texts.append(("headline", resume["headline"], "headline"))
 
     for where, text, kind in texts:
+        phrases = _tenure_phrases(text)
         for number, plus, is_years in _numbers(text):
-            if is_years and max_years is not None:
+            if is_years:
+                limit = _tenure_limit(number, phrases, tenure_blocks, evidence_roots, year, max_years)
                 try:
-                    if float(number) <= max_years:
+                    if limit is not None and float(number) <= limit:
                         continue
                 except ValueError:
                     pass
@@ -125,7 +238,7 @@ def find_issues(resume: dict, evidence_text: str, term_names: list[str], present
                 word = match.group(0)
                 before = text[: match.start()].rstrip()
                 # the first word of a sentence or clause is capitalised for grammar, not because it is a name
-                if not before or before[-1] in ".!?:;—–-(" or not word[:1].isupper():
+                if not before or before[-1] in ".!?:;—–-(" or not word[:1].isupper() or word.lower() in _NAME_CONNECTORS:
                     continue
                 if _stem(word) not in evidence_tokens and not word.isdigit():
                     issues.append({"where": where, "problem": f"\"{word}\" is not in the candidate's profile (a name, tool or product they never mentioned); remove it", "text": text})
@@ -150,6 +263,39 @@ def find_issues(resume: dict, evidence_text: str, term_names: list[str], present
         if repeated:
             issues.append({"where": where, "problem": f"the word \"{repeated[0]}\" is repeated three times in one sentence", "text": text})
     return issues
+
+
+# A skill claim: "Experienced in python", "proficient with data review". Its object's content words must be in the evidence (#621 S3).
+_SKILL_CLAIM = re.compile(r"\b(?:experienced|experience|proficient|skilled|expertise|knowledge|knowledgeable|fluent|familiar|specialized|specialised)\s+(?:in|with|of|using)\b(.*)", re.I)
+_GENERIC_CLAIM_WORDS = {"field", "fields", "industry", "industries", "sector", "area", "areas", "setting", "settings", "environment",
+                        "environments", "team", "teams", "people", "general", "various", "different", "many", "wide", "range", "variety",
+                        "multiple", "others", "other", "task", "tasks", "tool", "tools", "professional"}
+
+
+def headline_name_issues(headline_part: str, evidence_text: str) -> list[str]:
+    """(#621 P2, S3) The words of one headline phrase the evidence never mentions. A headline is Title Case throughout, so its first word
+    is checked too ("Python Specialist" names Python); glue words such as "And" are not names."""
+    known = _token_set(evidence_text) | _MONTHS
+    known_ids = _identities(_TOKEN.findall(evidence_text or "")) | _identities(_MONTHS)
+    return [w for w in _TOKEN.findall(headline_part or "")
+            if w[:1].isupper() and not w.isdigit() and w.lower() not in _NAME_CONNECTORS
+            and not (_stem(w) in known or _identity(_root(w)) in known_ids)]
+
+
+def skill_claim_issues(text: str, evidence_text: str) -> list[str]:
+    """(#621 S3) The first content word of each skill claim in a sentence that the evidence never mentions ("Experienced in python").
+    Plain code, used when there is no term plan. Glue and generic words are not skills."""
+    known = _token_set(evidence_text) | _MONTHS
+    known_ids = _identities(_TOKEN.findall(evidence_text or "")) | _identities(_MONTHS)
+    skip = _STOP_WORDS | _NAME_CONNECTORS | _GENERIC_CLAIM_WORDS
+    problems: list[str] = []
+    for match in _SKILL_CLAIM.finditer(text or ""):
+        for word in _TOKEN.findall(_clause_object(match.group(1))):
+            if word.lower() in skip or word.isdigit() or _stem(word) in known or _identity(_root(word)) in known_ids:
+                continue
+            problems.append(word)
+            break
+    return problems
 
 
 def drop_unsourced_bullets(resume: dict, sources: list[dict]) -> tuple[dict, list[str]]:
@@ -206,11 +352,17 @@ def _root(word: str) -> str:
 
 
 _STOP_ROOTS = {_root(w) for w in _STOP_WORDS} | _STOP_WORDS
+_GENERAL_ROOTS = {_root(w) for w in _GENERAL_WORDS}
 
 
 def distinct_roots(text: str) -> set[str]:
     """The roots of the words in a text that say something (glue words, filler and one-letter tokens are dropped)."""
     return {r for r in (_root(w) for w in _TOKEN.findall((text or "").lower())) if len(r) > 1 and r not in _STOP_ROOTS}
+
+
+def is_filler(word: str) -> bool:
+    """(#624) A glue, filler or stop word such as "of" or "the". It names nothing, so it may not trace anything, not even by its exact spelling."""
+    return (word or "").lower() in _STOP_WORDS
 
 
 def _scope_text(text: str) -> str:
@@ -337,6 +489,10 @@ _STRONG_VERBS = {
     # responsibility and relationship verbs: doing the work, or supervising / guiding / mentoring people, is more than helping or working beside them
     "performed": ("perform",), "executed": ("execut",), "supervised": ("supervis",), "guided": ("guid",), "mentored": ("mentor",),
     "coordinated": ("coordinat",), "administered": ("administ",),
+    # hands-on setup of systems: discussing, observing, training on or assisting with them is not configuring them (#620 (a))
+    "configured": ("configur",),
+    # building a working system: discussing, planning or observing it is not having implemented it (#621 S2)
+    "implemented": ("implement",),
 }
 _WEAK_STEMS = {
     "produced": ("record", "film"),
@@ -353,6 +509,8 @@ _WEAK_STEMS = {
     "supervised": ("assist", "help", "support", "contribut", "coordinat", "collaborat", "alongside"),
     "guided": ("assist", "help", "support", "contribut", "coordinat", "collaborat", "alongside"),
     "mentored": ("assist", "help", "support", "contribut", "coordinat", "collaborat", "alongside"),
+    "configured": ("discuss", "observ", "shadow", "particip", "train", "introduc", "overview", "exposure", "familiar", "assist", "help", "support", "contribut"),
+    "implemented": ("discuss", "observ", "shadow", "particip", "train", "introduc", "overview", "exposure", "familiar", "assist", "help", "support", "contribut", "plan", "propos"),
 }
 _WORD = re.compile(r"[a-z][a-z'-]*")
 

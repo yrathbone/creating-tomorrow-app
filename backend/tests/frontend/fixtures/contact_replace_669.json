@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "purpose": "#669: the question a save asks before it replaces a saved legacy contact line, and the message shown after Cancel. These are the suggested wording for Data to reconcile; the tests read them from here, so a wording change is one edit. Read by backend/tests/frontend/profile_contact_boxes_667.test.js. Synthetic values only.",
+  "replace_question": "Saving these boxes replaces your saved contact line. Any information you leave out will be removed. Continue?",
+  "remove_question": "This will remove your saved contact line. Continue?",
+  "cancelled_message": "Not saved. Your saved contact line is unchanged. What you typed is still in the boxes."
+}

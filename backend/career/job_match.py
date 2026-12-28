@@ -28,6 +28,7 @@ import os
 import anthropic
 
 from llm_utils import describe_provider_error, log_usage, with_untrusted_rule
+from question_ids import check_question_batch
 
 MODEL = os.environ.get("CT_MODEL", "claude-sonnet-5")
 MAX_TOKENS = 16000
@@ -338,6 +339,9 @@ def _extract_tool_input(response, tool_name: str, required_keys: tuple) -> dict:
         raise ValueError("invalid_json")
 
     data = tool_blocks[0].input
+    if not isinstance(data, dict):
+        # (#654) A tool input that is not an object is a failed attempt, not a TypeError from the key check.
+        raise ValueError("invalid_json")
     missing = [k for k in required_keys if k not in data]
     if missing:
         raise ValueError("missing_required_field")
@@ -434,6 +438,15 @@ def _call_with_retry(label: str, system_prompt: str, user_prompt: str, tool: dic
     raise JobMatchError("We couldn’t complete this comparison right now. Please try again.")
 
 
+def _extract_checked_comparison_input(response) -> dict:
+    """(#653) The first targeted-job question batch is checked at the provider boundary: each question ID is a safe string, unique in the
+    batch. A refused batch is a failed attempt (ValueError), so _call_with_retry retries once and then raises JobMatchError. An empty
+    batch is valid, as before. The follow-up rounds are checked in elevate.discover (check_question_ids=True)."""
+    data = _extract_tool_input(response, "submit_job_comparison", ("job_title", "match_report", "categories", "questions"))
+    check_question_batch(data["questions"])
+    return data
+
+
 def compare_to_job(profile_text: str, job_description: str) -> dict:
     user_prompt = COMPARE_USER_PROMPT_TEMPLATE.format(profile_text=profile_text, job_description=job_description)
     return _call_with_retry(
@@ -441,7 +454,7 @@ def compare_to_job(profile_text: str, job_description: str) -> dict:
         COMPARE_SYSTEM_PROMPT,
         user_prompt,
         COMPARE_TOOL,
-        extract=lambda r: _extract_tool_input(r, "submit_job_comparison", ("job_title", "match_report", "categories", "questions")),
+        extract=_extract_checked_comparison_input,
     )
 
 

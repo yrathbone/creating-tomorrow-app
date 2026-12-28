@@ -113,7 +113,7 @@ function loadAuth(fakeUserBehaviour) {
   const session = { getAccessToken: () => ({ getJwtToken: () => "ACCESS" }), getIdToken: () => ({ getJwtToken: () => "ID" }) };
   const store = {};
   const sandbox = {
-    window: { localStorage: { length: 0, key: () => null, removeItem() {} }, sessionStorage: { setItem(k, v) { store[k] = v; }, removeItem(k) { delete store[k]; }, getItem: (k) => store[k] || null, length: 0, key: () => null } },
+    window: { location: { origin: "https://creatingtomorrow.net" }, localStorage: { length: 0, key: () => null, removeItem() {} }, sessionStorage: { setItem(k, v) { store[k] = v; }, removeItem(k) { delete store[k]; }, getItem: (k) => store[k] || null, length: 0, key: () => null } },
     AmazonCognitoIdentity: {
       CognitoUserPool: class { constructor() {} },
       CognitoUser: FakeUser,
