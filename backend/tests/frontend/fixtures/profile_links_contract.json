@@ -1,0 +1,118 @@
+{
+  "_about": "Synthetic cases for the resume-header link rules (#564). backend/tests/test_profile_link_contract.py checks each case against clean_profile_links in backend/career/routes.py. backend/tests/frontend/profile_links_contract.test.js checks that frontend/career/js/profileBasics.js stores the same list and confirms a reply that returns it. A case with \"stored\" is a save the server accepts; a case with \"refused\" is a save it answers with a 400 and that message.",
+  "cases": [
+    {
+      "name": "a scheme-less address gets https, the kind is lower-cased, and blank rows are dropped",
+      "sent": [
+        { "kind": " GitHub ", "label": "", "url": " github.com/ada " },
+        { "kind": "linkedin", "label": "", "url": "   " },
+        { "kind": "website", "label": "", "url": "" }
+      ],
+      "stored": [
+        { "kind": "github", "label": null, "url": "https://github.com/ada" }
+      ]
+    },
+    {
+      "name": "an address that already starts with http keeps its text, and a label on a link that is not Other is dropped",
+      "sent": [
+        { "kind": "website", "label": "Ignored", "url": "HTTP://Site.Example.Test/Ada" }
+      ],
+      "stored": [
+        { "kind": "website", "label": null, "url": "HTTP://Site.Example.Test/Ada" }
+      ]
+    },
+    {
+      "name": "Other keeps its trimmed label",
+      "sent": [
+        { "kind": "OTHER", "label": "  Portfolio  ", "url": "ada.dev" }
+      ],
+      "stored": [
+        { "kind": "other", "label": "Portfolio", "url": "https://ada.dev" }
+      ]
+    },
+    {
+      "name": "exact duplicate addresses keep the first row only",
+      "sent": [
+        { "kind": "github", "label": "", "url": "https://github.com/ada" },
+        { "kind": "github", "label": "", "url": "github.com/ada" },
+        { "kind": "website", "label": "", "url": "https://site.example.test" }
+      ],
+      "stored": [
+        { "kind": "github", "label": null, "url": "https://github.com/ada" },
+        { "kind": "website", "label": null, "url": "https://site.example.test" }
+      ]
+    },
+    {
+      "name": "addresses that differ only in case are not duplicates",
+      "sent": [
+        { "kind": "github", "label": "", "url": "https://github.com/Ada" },
+        { "kind": "github", "label": "", "url": "https://github.com/ada" }
+      ],
+      "stored": [
+        { "kind": "github", "label": null, "url": "https://github.com/Ada" },
+        { "kind": "github", "label": null, "url": "https://github.com/ada" }
+      ]
+    },
+    {
+      "name": "two Other rows with the same address keep the first row and its label",
+      "sent": [
+        { "kind": "other", "label": "Portfolio", "url": "ada.dev" },
+        { "kind": "other", "label": "Blog", "url": "https://ada.dev" }
+      ],
+      "stored": [
+        { "kind": "other", "label": "Portfolio", "url": "https://ada.dev" }
+      ]
+    },
+    {
+      "name": "the order the person gave is kept",
+      "sent": [
+        { "kind": "website", "label": "", "url": "https://b.example.test" },
+        { "kind": "github", "label": "", "url": "https://github.com/ada" }
+      ],
+      "stored": [
+        { "kind": "website", "label": null, "url": "https://b.example.test" },
+        { "kind": "github", "label": null, "url": "https://github.com/ada" }
+      ]
+    },
+    {
+      "name": "an empty list is a valid clear and stores none",
+      "sent": [],
+      "stored": []
+    },
+    {
+      "name": "rows that are all blank store none",
+      "sent": [
+        { "kind": "github", "label": "", "url": "  " }
+      ],
+      "stored": []
+    },
+    {
+      "name": "a link with no kind the server knows is refused",
+      "sent": [
+        { "kind": "twitter", "label": "", "url": "x.example.test/ada" }
+      ],
+      "refused": "Choose LinkedIn, GitHub, Website or Other for each link."
+    },
+    {
+      "name": "a link that is not a web address is refused",
+      "sent": [
+        { "kind": "website", "label": "", "url": "javascript:alert(1)" }
+      ],
+      "refused": "That link does not look like a web address. Paste the full address."
+    },
+    {
+      "name": "a host with no dot is refused as not a web address",
+      "sent": [
+        { "kind": "github", "label": "", "url": "github" }
+      ],
+      "refused": "That link does not look like a web address. Paste the full address."
+    },
+    {
+      "name": "Other with a blank label is refused",
+      "sent": [
+        { "kind": "other", "label": " ", "url": "ada.dev" }
+      ],
+      "refused": "Name the other link, for example Portfolio."
+    }
+  ]
+}

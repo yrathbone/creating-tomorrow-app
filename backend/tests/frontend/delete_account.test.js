@@ -18,6 +18,7 @@ function element(extra = {}) {
     addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
     setAttribute(k, v) { this.attrs[k] = v; },
     focus() { this.focused = true; },
+    querySelectorAll: () => [], // (#515) the old dashboard's open dialogs; none in these fixtures
     click() { this.clicks += 1; return this.fire("click"); },
     fire(type, event = {}) { return Promise.all((handlers[type] || []).map((fn) => fn(event))); },
   }, extra);
@@ -26,13 +27,15 @@ function element(extra = {}) {
 // opts: server -> async () => response, cognito -> "ok" | "fail"
 function world(opts = {}) {
   const ids = ["delete-account-start-btn", "delete-account-panel", "delete-confirm-input", "delete-confirm-btn", "delete-cancel-btn", "delete-error",
-    "delete-backup-btn", "delete-readable-btn", "export-profile-btn", "export-readable-btn", "step-profile", "nav-signout", "deleted-message", "step-deleted"];
+    "delete-backup-btn", "delete-readable-btn", "export-profile-btn", "export-readable-btn", "step-profile", "nav-signout", "deleted-message", "step-deleted", "step-deleting"];
   const els = Object.fromEntries(ids.map((id) => [id, element()]));
   els["delete-account-panel"].hidden = true;
   els["delete-confirm-btn"].disabled = true;
   els["delete-error"].hidden = true;
   els["step-deleted"].hidden = true;
+  els["step-deleting"].hidden = true; // (#515) the progress line is hidden until the erasure is confirmed
   const log = [];
+  const state = { locked: false };
   const sandbox = {
     document: { getElementById: (id) => els[id] || null },
     window: { scrollTo: () => log.push("scrolled") },
@@ -40,16 +43,29 @@ function world(opts = {}) {
       log.push({ fetch: url, method: options.method, body: JSON.parse(options.body) });
       return (opts.server || (async () => ({ ok: true, status: 200, json: async () => ({ deleted: true }) })))();
     },
-    deleteCurrentCognitoUser: async () => {
+    // The account this page belongs to and its sign-in name (login.js). opts.owner = null means the page could not say.
+    currentPageOwner: () => (opts.owner === undefined ? OWNER_PAGE : opts.owner),
+    deleteCurrentCognitoUser: async (ownerSub, ownerUsername) => {
       log.push("cognito-delete");
+      state.removedAccountOf = ownerSub;
+      state.removedAccountName = ownerUsername;
       if (opts.cognito === "fail") throw new Error("NotAuthorizedException");
+      if (opts.cognito === "other") throw Object.assign(new Error("A different account is signed in here."), { code: "ACCOUNT_CHANGED" });
     },
-    clearCognitoSessionKeys: () => log.push("keys-cleared"),
+    // Key clearing is per account and lives in auth.js (#512). The page itself never clears keys, so no stand-in is needed.
+    clearCognitoSessionKeys: () => log.push("keys-cleared-by-page"),
+    lockPageWithoutReload: () => { state.locked = true; },
+    // The browser always provides timers; the bounded sign-in wait (#513) needs them. Real timers, cleared once the answer arrives.
+    setTimeout, clearTimeout,
   };
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox);
-  return { els, log, sandbox };
+  return { els, log, sandbox, state };
 }
+
+const OWNER = "aaaaaaaa-0000-4000-8000-00000000000a"; // fictional member A, the account the page belongs to
+const OWNER_NAME = "member-a@example.invalid"; // fictional sign-in name of member A (#518)
+const OWNER_PAGE = { sub: OWNER, username: OWNER_NAME };
 
 const typeWord = (w, word) => { w.els["delete-confirm-input"].value = word; return w.els["delete-confirm-input"].fire("input"); };
 
@@ -121,7 +137,8 @@ test("happy path: server first, then the sign-in account, then a plain confirmat
   await w.els["delete-confirm-btn"].click();
   const steps = w.log.filter((x) => typeof x !== "string" || x !== "scrolled");
   assert.deepStrictEqual(steps[0], { fetch: "/api/career/account/delete", method: "POST", body: { confirm: "DELETE" } });
-  assert.deepStrictEqual(steps.slice(1), ["cognito-delete", "keys-cleared"], "our data first, then the sign-in account, then the browser is cleaned");
+  assert.deepStrictEqual(steps.slice(1), ["cognito-delete"], "our data first, then the sign-in account (its keys are cleared by auth.js, #512)");
+  assert.ok(!w.log.includes("keys-cleared-by-page"), "the page never clears the whole tab");
   assert.strictEqual(w.els["step-profile"].hidden, true);
   assert.strictEqual(w.els["nav-signout"].hidden, true);
   assert.strictEqual(w.els["step-deleted"].hidden, false);
@@ -137,7 +154,7 @@ test("if only the sign-in account could not be removed, we say so plainly and gi
   assert.match(w.els["deleted-message"].textContent, /saved data has been permanently deleted/);
   assert.match(w.els["deleted-message"].textContent, /couldn['’]t remove your sign-in account/);
   assert.match(w.els["deleted-message"].textContent, /yovanarathbone@creatingtomorrow\.net/);
-  assert.ok(w.log.includes("keys-cleared"), "signed out either way");
+  assert.ok(!w.log.includes("keys-cleared-by-page"), "the page leaves key clearing to auth.js, which clears this account only (#512)");
 });
 
 test("if the server refuses, nothing is deleted: the sign-in account is untouched and the person is told", async () => {
@@ -145,7 +162,7 @@ test("if the server refuses, nothing is deleted: the sign-in account is untouche
   await typeWord(w, "DELETE");
   await w.els["delete-confirm-btn"].click();
   assert.ok(!w.log.includes("cognito-delete"), "never touch the sign-in account if the data was not erased");
-  assert.ok(!w.log.includes("keys-cleared"));
+  assert.ok(!w.log.includes("keys-cleared-by-page"));
   assert.strictEqual(w.els["step-profile"].hidden, false);
   assert.strictEqual(w.els["step-deleted"].hidden, true);
   assert.strictEqual(w.els["delete-error"].hidden, false);
@@ -161,8 +178,20 @@ test("if the connection drops mid-request we do not claim either outcome", async
   await w.els["delete-confirm-btn"].click();
   assert.ok(!w.log.includes("cognito-delete"));
   const msg = w.els["delete-error"].textContent;
-  assert.match(msg, /couldn['’]t confirm that the deletion finished/);
+  assert.match(msg, /couldn['’]t confirm whether the deletion finished/);
+  assert.match(msg, /may or may not have been deleted/);
+  assert.match(msg, /check your Career Profile/);
   assert.doesNotMatch(msg, /Nothing was deleted/);
+  assert.doesNotMatch(msg, /if it asks you to sign in again/, "a sign-in prompt is not presented as proof (#518)");
+});
+
+test("no sign-in name captured for the page: nothing is sent and no sign-in account is touched (#518)", async () => {
+  const w = world({ owner: { sub: OWNER, username: null } });
+  await typeWord(w, "DELETE");
+  await w.els["delete-confirm-btn"].click();
+  assert.strictEqual(w.log.filter((x) => x && x.fetch).length, 0, "no request was sent without the sign-in name");
+  assert.ok(!w.log.includes("cognito-delete"));
+  assert.match(w.els["delete-error"].textContent, /couldn’t confirm which account this page belongs to, so nothing was deleted/);
 });
 
 test("a double click sends one request", async () => {
@@ -179,6 +208,40 @@ test("a double click sends one request", async () => {
   assert.strictEqual(w.els["delete-confirm-btn"].textContent, "Deleting...");
 });
 
+// ---- the account this page belongs to (#510): only that account's sign-in is ever removed -------------------------------
+test("the sign-in removal is for the account the page belongs to, captured before the data was erased", async () => {
+  const w = world();
+  await typeWord(w, "DELETE");
+  await w.els["delete-confirm-btn"].click();
+  assert.strictEqual(w.state.removedAccountOf, OWNER);
+  assert.strictEqual(w.state.removedAccountName, OWNER_NAME, "the sign-in name the page captured is the one removed");
+  assert.strictEqual(w.state.locked, true, "nothing more is sent from this page after deletion");
+});
+
+test("no verified account on the page: nothing is sent to the server and no sign-in account is touched", async () => {
+  const w = world({ owner: null });
+  await typeWord(w, "DELETE");
+  await w.els["delete-confirm-btn"].click();
+  assert.strictEqual(w.log.filter((x) => x && x.fetch).length, 0, "no request was sent");
+  assert.ok(!w.log.includes("cognito-delete"));
+  assert.strictEqual(w.els["step-deleted"].hidden, true);
+  assert.match(w.els["delete-error"].textContent, /couldn’t confirm which account this page belongs to, so nothing was deleted/);
+  assert.strictEqual(w.els["delete-confirm-btn"].disabled, false, "they can reload and try again");
+});
+
+test("another sign-in is active in this tab: the data is deleted, that other account and its keys are left alone, and the page locks", async () => {
+  const w = world({ cognito: "other" });
+  await typeWord(w, "DELETE");
+  await w.els["delete-confirm-btn"].click();
+  assert.ok(w.log.includes("cognito-delete"), "the removal was attempted for the account the page belongs to");
+  assert.ok(!w.log.includes("keys-cleared-by-page"), "another sign-in's keys are not cleared");
+  assert.strictEqual(w.state.locked, true);
+  assert.strictEqual(w.els["step-deleted"].hidden, false);
+  assert.match(w.els["deleted-message"].textContent, /saved data has been permanently deleted/);
+  assert.match(w.els["deleted-message"].textContent, /a different sign-in was active on this page/);
+  assert.doesNotMatch(w.els["deleted-message"].textContent, /you have been signed out/);
+});
+
 // ---- the page itself ----
 test("the dashboard has the Your Data card, the confirmation panel, the final screen and loads the script last", () => {
   const html = read("login.html");
@@ -190,7 +253,7 @@ test("the dashboard has the Your Data card, the confirmation panel, the final sc
   assert.match(html, /<section class="card" id="step-deleted" hidden/);
   assert.ok(html.indexOf("js/deleteAccount.js") > html.indexOf('src="login.js"'), "needs authedFetch from login.js");
   assert.ok(html.indexOf("js/deleteAccount.js") > html.indexOf("js/auth.js"));
-  assert.match(read("js", "auth.js"), /function deleteCurrentCognitoUser\(\)/);
+  assert.match(read("js", "auth.js"), /function deleteCurrentCognitoUser\(ownerSub, ownerUsername\)/);
 });
 
 test("the hero has one button and no links row, and every id the other scripts bind to is still there", () => {

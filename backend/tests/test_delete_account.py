@@ -82,11 +82,13 @@ class DeleteAccount(OwnershipTestCase):
         self.assertEqual(len(self.call("GET", "/experiences", self.b).json()), 1)
         self.assertEqual(self.call("GET", "/experiences", self.b).json()[0]["title"], "Role B")
 
-    def test_an_old_token_after_deletion_finds_an_empty_account_not_the_old_data(self):
+    def test_an_old_token_after_deletion_is_refused_and_finds_none_of_the_old_data(self):
+        # #635: a sign-in from before the erasure is refused. It creates no account row, so nothing of the old data is reachable.
         self.world()
         self.assertEqual(self.delete(self.a).status_code, 200)
         res = self.call("GET", "/experiences", self.a)
-        self.assertEqual(res.status_code, 404)  # a fresh person with no Career Profile: consent is needed first
+        self.assertEqual(res.status_code, 401)
+        self.assertEqual(self.user_count(SUB_A), 0)
         with self.Session() as s:
             self.assertEqual(s.query(Experience).filter(Experience.title == "Role A").count(), 0)
 
@@ -97,11 +99,13 @@ class DeleteAccount(OwnershipTestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(self.user_count(SUB_A), 0)
 
-    def test_calling_it_twice_is_harmless(self):
+    def test_calling_it_again_with_the_same_old_token_is_refused_and_harmless(self):
+        # #635: the token that erased is now older than that erasure, so a second call is refused and changes nothing.
         self.world()
         self.assertEqual(self.delete(self.a).status_code, 200)
-        self.assertEqual(self.delete(self.a).status_code, 200)
+        self.assertEqual(self.delete(self.a).status_code, 401)
         self.assertEqual(self.rows_for("B", SUB_B)["experiences"], 1)
+        self.assertEqual(self.user_count(SUB_A), 0)
 
     def test_it_works_before_every_migration_is_applied(self):
         self.world()

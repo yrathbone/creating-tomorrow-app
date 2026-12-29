@@ -9,12 +9,18 @@ Coverage:
 - removing the approval, then deleting, succeeds once the guard no longer applies;
 - both transaction orderings of delete versus approve, forced deterministically by pausing the real request code at its lock point;
 - both transaction orderings of delete versus unapprove (the unapprove-first order is forced; the delete-first order is forced too);
+- #644: a delete that waits behind an in-flight unapprove fails closed with 503 after the bounded identity-lock wait, with no mutation;
+  a committed approval is a 409 business conflict, distinct from that timeout; the delete succeeds only after the committed release;
 - barrier-started concurrent rounds for approve/delete and unapprove/delete, asserting invariants on each round;
 - cross-member ownership: member B cannot delete or approve member A's resume or saved link.
 
 Deterministic ordering uses threading.Event hooks around one call in the real code path. The hook records its own backend pid and runs while the request
 holds its row lock. Before the hook is released, the competing request's backend is verified to be waiting on a lock
 (pg_stat_activity wait_event_type = 'Lock') whose pg_blocking_pids() includes that paused backend. Barrier rounds are timing-dependent: they assert invariants, not a particular order.
+
+Execution bound (#646): run this module only through the external process bound, from backend/:
+    python -m tests.harness.bounded_run --timeout-seconds 1500 -- python -m unittest -v tests.test_postgres_delete_guard
+The waits and the post-return elapsed checks in this module are in-process. They do not bound a hung request; only the process-level bound does.
 """
 import os
 import sys
@@ -46,6 +52,7 @@ if VERIFIED is not None:
     from sqlalchemy.orm import sessionmaker
 
     import auth.dependencies as deps
+    from auth.erasure import IDENTITY_LOCK_TIMEOUT_MS
     import career.opportunities as opportunities_module
     import career.routes as routes_module
     from career.opportunities import router as opportunities_router
@@ -54,6 +61,8 @@ if VERIFIED is not None:
     from models import CareerProfile, ResumeVersion, User
     from tests.test_signed_in_harness import CLIENT, POOL, REGION, _jwk, _new_key, access_token
 
+# In-process waits only: thread joins, hook releases and post-return elapsed checks (#646). None of them bounds a hung request, because a
+# synchronous call that never returns never reaches the assertion after it. The process-level bound is tests/harness/bounded_run.py.
 WAIT_SECONDS = 20
 
 
@@ -320,8 +329,8 @@ class PostgresResumeDeleteGuard(unittest.TestCase):
         self.assertIsNone(self._approval_of(oid))
         self.assertEqual(self._doc_count(oid), 0)
 
-    # ------------------------------------------------------------------ ordering: unapprove first, delete reads the committed approval (forced)
-    def test_unapprove_then_delete_ordering_never_deletes_while_approval_is_still_committed(self):
+    # ------------------------------------------------------------------ ordering: unapprove in flight, delete fails closed (forced, #644)
+    def test_unapprove_in_flight_makes_delete_fail_closed_with_503_and_no_mutation(self):
         vid = self._new_version(self.a_sub, "Unapprove-first resume")
         oid = self._new_opportunity()
         self.assertEqual(self._approve(oid, vid).status_code, 200)
@@ -331,20 +340,75 @@ class PostgresResumeDeleteGuard(unittest.TestCase):
             unapprove_t, unapprove_box = self._start(lambda c: c.put(f"/api/career/opportunities/{oid}/approval", headers=self.a, json={"approved_resume_version_id": None}))
             try:
                 self.assertTrue(paused.wait(WAIT_SECONDS), "unapprove never reached its hook")
-                # The approval is not yet committed, so the delete reads the approved state and is refused (the safe side of this order).
-                delete_box = {"r": self._delete_version(vid)}
-                release.set()
+                # The paused unapprove holds this person's identity lock, which the delete must take first (#636). The wait is bounded (#638),
+                # so the delete gives up, rolls back and answers 503. That is a timeout, not a business conflict, so it is not 409.
+                started = time.monotonic()
+                delete_r = self._delete_version(vid)
+                waited = time.monotonic() - started
+                self.assertEqual(_code(delete_r), 503, delete_r.text)
+                self.assertNotEqual(delete_r.json().get("detail"), APPROVED_VERSION_LOCKED)
+                self.assertGreaterEqual(waited, IDENTITY_LOCK_TIMEOUT_MS / 1000 - 0.5, "the wait was not the bounded lock wait")
+                # Post-return sanity bound only (#646): it runs after the response and cannot end a hung request. See WAIT_SECONDS.
+                self.assertLess(waited, WAIT_SECONDS)
+                # Nothing is mutated while the unapprove is uncommitted: the resume, the approval and the stored document are unchanged.
+                self.assertTrue(self._version_exists(vid))
+                self.assertEqual(self._approval_of(oid), vid)
+                self.assertEqual(self._doc_count(oid), 1)
             finally:
                 release.set()
                 unapprove_t.join(WAIT_SECONDS)
         self.assertEqual(_code(unapprove_box["r"]), 200, unapprove_box)
-        self.assertEqual(_code(delete_box["r"]), 409, delete_box)
-        self.assertTrue(self._version_exists(vid))
+        # Once the unapprove has committed and released the lock, the same delete is eligible and succeeds.
         self.assertIsNone(self._approval_of(oid))
         self.assertEqual(self._doc_count(oid), 0)
-        # After the unapprove commits, the same delete is allowed.
         self.assertEqual(self._delete_version(vid).status_code, 200)
         self.assertFalse(self._version_exists(vid))
+
+    def test_delete_waiting_behind_unapprove_proceeds_only_after_the_committed_release(self):
+        vid = self._new_version(self.a_sub, "Waiting-delete resume")
+        oid = self._new_opportunity()
+        self.assertEqual(self._approve(oid, vid).status_code, 200)
+        paused, release, paused_pid = threading.Event(), threading.Event(), {}
+        original = opportunities_module._drop_approved_documents
+        with mock.patch.object(opportunities_module, "_drop_approved_documents", self._pausing(original, paused, release, paused_pid)):
+            unapprove_t, unapprove_box = self._start(lambda c: c.put(f"/api/career/opportunities/{oid}/approval", headers=self.a, json={"approved_resume_version_id": None}))
+            delete_t = delete_box = None
+            try:
+                self.assertTrue(paused.wait(WAIT_SECONDS), "unapprove never reached its hook")
+                delete_t, delete_box = self._start(lambda c: c.delete(f"/api/career/resume-versions/{vid}", headers=self.a))
+                # The delete's own backend waits, inside the bound, on the paused unapprove's lock. Releasing the unapprove lets it through.
+                waiter_pid = self._wait_for_blocked_by(paused_pid["pid"])
+                self.assertNotEqual(waiter_pid, paused_pid["pid"])
+                release.set()
+            finally:
+                release.set()
+                unapprove_t.join(WAIT_SECONDS)
+                if delete_t is not None:
+                    delete_t.join(WAIT_SECONDS)
+        self.assertEqual(_code(unapprove_box["r"]), 200, unapprove_box)
+        self.assertEqual(_code(delete_box["r"]), 200, delete_box)
+        self.assertFalse(self._version_exists(vid))
+        self.assertIsNone(self._approval_of(oid))
+        self.assertEqual(self._doc_count(oid), 0)
+
+    def test_committed_approval_conflict_is_a_409_not_a_lock_timeout(self):
+        vid = self._new_version(self.a_sub, "Committed conflict resume")
+        oid = self._new_opportunity()
+        self.assertEqual(self._approve(oid, vid).status_code, 200)
+        started = time.monotonic()
+        r = self._delete_version(vid)
+        waited = time.monotonic() - started
+        # No other request holds the lock, so the committed approval is the answer: a business conflict, never the lock timeout.
+        self.assertEqual(_code(r), 409, r.text)
+        self.assertEqual(r.json()["detail"], APPROVED_VERSION_LOCKED)
+        # Post-return elapsed sanity check only (#645, relabelled in #646). It runs after the response returns, so it cannot end a request that
+        # hangs, and it is not an execution timeout. The elapsed time includes client startup, authentication and database round trips, not the lock.
+        # A hung run is bounded by tests/harness/bounded_run.py (process level) and the 30-minute CI job timeout. The business-conflict evidence is
+        # the 409 with APPROVED_VERSION_LOCKED, which a lock timeout (503) never produces.
+        self.assertLess(waited, WAIT_SECONDS)
+        self.assertTrue(self._version_exists(vid))
+        self.assertEqual(self._approval_of(oid), vid)
+        self.assertEqual(self._doc_count(oid), 1)
 
     # ------------------------------------------------------------------ barrier rounds: approve versus delete
     def test_concurrent_approve_and_delete_rounds_leave_exactly_one_winner(self):

@@ -5,6 +5,7 @@ The feature switch CT_OPPORTUNITIES_ENABLED is set only inside these tests and i
 """
 import os
 import socket
+import time
 import unittest
 from unittest import mock
 
@@ -14,7 +15,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from auth.dependencies import get_current_user
+from auth.dependencies import get_current_user, get_verified_claims
 from career.opportunities import router as opportunities_router
 from career.routes import router as career_router
 from db import Base, get_db_session
@@ -80,8 +81,16 @@ class OpportunityRoutes(unittest.TestCase):
             s.close()
             return u
 
+        def verified_claims():
+            # #638: the erasure route re-checks its sign-in. The login is replaced here, so the claims match the fake user, signed in now.
+            s = self.Session()
+            sub = s.get(User, self.current_id).cognito_sub
+            s.close()
+            return {"sub": sub, "auth_time": int(time.time())}
+
         app.dependency_overrides[get_db_session] = session
         app.dependency_overrides[get_current_user] = user
+        app.dependency_overrides[get_verified_claims] = verified_claims
         self.client = TestClient(app, raise_server_exceptions=False)
 
     def create(self, **overrides):

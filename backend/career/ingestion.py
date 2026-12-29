@@ -31,6 +31,7 @@ import anthropic
 
 from elevate import discover, ElevateError  # noqa: F401 - re-exported for career/routes.py
 from llm_utils import describe_provider_error, log_usage, with_untrusted_rule
+from question_ids import check_question_batch
 
 MODEL = os.environ.get("CT_MODEL", "claude-sonnet-5")
 MAX_TOKENS = 16000
@@ -188,17 +189,27 @@ def _extract_tool_input(response) -> dict:
         raise ValueError("invalid_json")
 
     data = tool_blocks[0].input
+    if not isinstance(data, dict):
+        # (#654) A tool input that is not an object is a failed attempt, not an AttributeError or TypeError.
+        raise ValueError("invalid_json")
     required = ("roles", "education", "certifications", "analysis_summary", "categories", "questions")
     missing = [k for k in required if k not in data]
     if missing:
         raise ValueError("missing_required_field")
+
+    # (#653) The first résumé question batch is checked here, at the provider boundary: each ID is a safe string, unique in the batch.
+    # A refused batch is a failed attempt (ValueError): start_resume_review retries once, then raises IngestionError. An empty batch is
+    # still valid, as before. The follow-up rounds are checked in elevate.discover (check_question_ids=True).
+    # (#654) The shape is checked before anything counts the batch, so a value that is not a list (a number, a boolean) is a refused attempt
+    # rather than a TypeError from len(). The minimum below then applies to a list only.
+    check_question_batch(data["questions"])
 
     # The prompt instructs at least 4 questions whenever there's a role to
     # ask about; enforce it in code too rather than trusting the model to
     # always follow the instruction (schema minItems alone isn't a
     # guarantee) - a candidate with real work history should never land on
     # an empty interview.
-    if data.get("roles") and len(data.get("questions") or []) < 3:
+    if data.get("roles") and len(data["questions"]) < 3:
         raise ValueError("too_few_questions")
 
     return data

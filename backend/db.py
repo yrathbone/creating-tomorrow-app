@@ -50,7 +50,9 @@ def _get_engine():
         # Deliberately conservative pool size (Deliverable D) - a single
         # low-tier Postgres instance has a real, limited max connection
         # count, and this app runs as a single Uvicorn worker.
-        _engine = create_engine(url, pool_pre_ping=True, pool_size=3, max_overflow=2)
+        # hide_parameters (#661): a database error message otherwise carries the statement's values, which include member text
+        # (unsent interview answers among them), into the server log, where the 24-hour deletion cannot reach it.
+        _engine = create_engine(url, pool_pre_ping=True, pool_size=3, max_overflow=2, hide_parameters=True)
     return _engine
 
 

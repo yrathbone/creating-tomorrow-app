@@ -59,6 +59,13 @@ function renderProfileStatus() {
   const contactEl = document.getElementById("cp-contact");
   contactEl.textContent = contact || "Add a contact line";
   contactEl.classList.toggle("is-empty", !contact);
+  // the saved professional headline sits under the contact line (the summary is shown in the editor)
+  const headlineEl = document.getElementById("cp-headline");
+  if (headlineEl) {
+    const headline = typeof profileBasics !== "undefined" ? profileBasics.headline : null;
+    headlineEl.textContent = headline || "";
+    headlineEl.hidden = !headline;
+  }
   // the saved links sit under the contact line as small links (the server only keeps web addresses)
   const linksEl = document.getElementById("cp-links");
   if (linksEl) {
@@ -92,6 +99,9 @@ function setProfileEditorOpen(open) {
   const btn = document.getElementById("edit-profile-btn");
   if (!form || !btn) return;
   form.hidden = !open;
+  // the headline and summary form opens and closes with the editor, but its typed text is never reset by opening it
+  const summaryForm = document.getElementById("profile-summary-form");
+  if (summaryForm) summaryForm.hidden = !open;
   btn.setAttribute("aria-expanded", open ? "true" : "false");
   if (open) {
     if (typeof renderProfileBasicsForm === "function") renderProfileBasicsForm();

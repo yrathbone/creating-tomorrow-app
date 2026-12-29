@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Interview question speech: synthetic test harness (not served by the app)</title>
+  <link rel="stylesheet" href="/frontend/style.css">
+  <style>body { margin: 0; padding: 1rem; } .question-list { max-width: 44rem; }</style>
+</head>
+<body>
+  <main id="main">
+    <h1>Synthetic harness: question speech</h1>
+    <div id="list" class="question-list"></div>
+    <p><button type="button" id="leave-btn">Leave question list</button></p>
+  </main>
+  <!-- The real module, unchanged. The fetch below stands in for the server: it returns a synthetic tone, no provider. -->
+  <script src="/frontend/career/js/questionSpeech.js"></script>
+  <script>
+    (function () {
+      window.__fetches = [];
+      window.__started = 0;
+      window.__delayMs = 0;
+
+      // Count every source the page starts, so the test can tell whether anything actually played.
+      var nativeCreate = AudioContext.prototype.createBufferSource;
+      AudioContext.prototype.createBufferSource = function () {
+        var node = nativeCreate.call(this);
+        var nativeStart = node.start.bind(node);
+        node.start = function (when) { window.__started += 1; return nativeStart(when); };
+        return node;
+      };
+
+      // A 0.4-second, 440 Hz, 8 kHz, 16-bit mono WAV, made in the page. Synthetic; not speech.
+      function toneWav() {
+        var rate = 8000;
+        var samples = Math.floor(rate * 0.4);
+        var buffer = new ArrayBuffer(44 + samples * 2);
+        var view = new DataView(buffer);
+        function text(offset, s) { for (var i = 0; i < s.length; i += 1) view.setUint8(offset + i, s.charCodeAt(i)); }
+        text(0, "RIFF"); view.setUint32(4, 36 + samples * 2, true); text(8, "WAVE");
+        text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+        view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+        text(36, "data"); view.setUint32(40, samples * 2, true);
+        for (var i = 0; i < samples; i += 1) view.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * 440 * i / rate) * 3000), true);
+        return buffer;
+      }
+
+      var registry = QuestionSpeech.createSpeechRegistry({
+        createContext: QuestionSpeech.createAudioContext,
+        fetchAudio: function (questionId) {
+          window.__fetches.push(questionId);
+          return new Promise(function (resolve) { setTimeout(function () { resolve(toneWav()); }, window.__delayMs); });
+        },
+      });
+
+      var QUESTIONS = [
+        { id: "q1", question: "Tell me about a time you handled a difficult request calmly." },
+        { id: "q2", question: "How did you keep your work accurate when the day was busy?" },
+        { id: "q3", question: "Which part of a process did you enjoy most, and why?" },
+      ];
+
+      window.renderQuestions = function () {
+        registry.disposeAll();
+        var list = document.getElementById("list");
+        list.innerHTML = "";
+        QUESTIONS.forEach(function (q) {
+          var card = document.createElement("div");
+          card.className = "question-card";
+          var p = document.createElement("p");
+          p.textContent = q.question;
+          card.appendChild(p);
+          var label = document.createElement("label");
+          label.className = "field";
+          var textarea = document.createElement("textarea");
+          textarea.rows = 3;
+          textarea.dataset.qid = q.id;
+          textarea.placeholder = "Your answer, in your own words...";
+          label.appendChild(textarea);
+          card.appendChild(label);
+          list.appendChild(card);
+          p.insertAdjacentElement("afterend", QuestionSpeech.createSpeechControls(registry, q.id, document));
+        });
+      };
+
+      document.getElementById("leave-btn").addEventListener("click", function () { registry.cancelAll(); });
+      window.renderQuestions();
+    })();
+  </script>
+</body>
+</html>

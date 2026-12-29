@@ -1,0 +1,22 @@
+/* A1 (issue 605): the skip link on every login.html state (sign-in and dashboard). It stays off screen until it receives
+   keyboard focus, then shows at the top left with a visible outline. Brand blue and gold come from the shared chrome tokens;
+   the label is white. */
+body.chrome-v6 .skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: -4rem;
+  z-index: 1000;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background: var(--c6-blue);
+  color: #ffffff;
+  font: 600 1rem/1.25 var(--font-sans);
+  text-decoration: none;
+}
+body.chrome-v6 .skip-link:focus {
+  top: 0.75rem;
+  outline: 3px solid var(--c6-gold);
+  outline-offset: 2px;
+}

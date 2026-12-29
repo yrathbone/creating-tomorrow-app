@@ -16,11 +16,12 @@ document.getElementById("skill-quick-add-form").addEventListener("submit", async
     msg.textContent = "Keep a skill to a short keyword (up to 4 words). Put longer detail in the skill’s edit form.";
     return;
   }
-  const res = await authedFetch("/api/career/skills", {
+  const payload = { name, source_text: null, experience_id: null };
+  const res = await CTOperationKeys.run("tidy-skill:" + name, payload, null, (headers) => authedFetch("/api/career/skills", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, source_text: null, experience_id: null }),
-  });
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(payload),
+  }));
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     msg.textContent = formatErrorDetail(err.detail, "Couldn’t save that skill.");

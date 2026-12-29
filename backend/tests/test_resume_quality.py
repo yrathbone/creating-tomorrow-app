@@ -37,7 +37,7 @@ def problems(res, **kw):
 
 class TruthChecks(unittest.TestCase):
     def test_a_clean_resume_has_no_problems(self):
-        res = resume("Treasury consultant with 10+ years in payments. Led 400+ integrations for SAP clients.",
+        res = resume("Treasury consultant with 10+ years of experience. Led 400+ integrations for SAP clients.",
                      ["Managed a portfolio of 40+ corporate accounts above $500MM in annual revenue."])
         self.assertEqual(problems(res), [])
 
