@@ -1,7 +1,7 @@
 // Runs frontend/pdf-intake.js and frontend/guide.js against a fake browser, to prove the pilot pause on PDF intake as the pages
 // show it: a page starts in the pilot state (Word and text only) and gets PDF options back only when the server says PDF is on;
-// a PDF picked while paused is refused on the spot, with the server's own message, and the page never receives it; a Word or
-// text file is not refused. Also checks the static pages for the same markup, and the homepage guide's wording.
+// a PDF picked while paused is refused on the spot, with the server's own message; the page never receives the file and is left
+// with nothing chosen, even if a file was picked before; a Word or text file is not refused. Also checks the static pages for the same markup, and the homepage guide's wording.
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");
@@ -201,8 +201,8 @@ test("while paused, a PDF picked in a résumé field is cleared at once, and the
   const pageSaw = [];
   f.input.addEventListener("change", () => pageSaw.push(f.input.files.map((file) => file.name)));
   const event = pick(env, f.input, PDF);
-  assert.strictEqual(event.stopped, true, "the event is stopped before the page's own handler");
-  assert.deepStrictEqual(pageSaw, [], "the page never receives the PDF");
+  assert.strictEqual(event.stopped, false, "the page's own handler still runs, so it can forget an earlier file");
+  assert.deepStrictEqual(pageSaw, [[]], "the page sees an empty field and never the PDF");
   assert.strictEqual(f.input.files.length, 0, "the selection is cleared");
   const note = f.label.nextElementSibling;
   assert.strictEqual(note.getAttribute("role"), "alert", "the refusal is announced");
@@ -222,8 +222,70 @@ test("while paused, a Word or text file reaches the page, and an earlier refusal
   pick(env, f.input, DOCX);
   assert.strictEqual(note.hidden, true, "the old refusal goes once a usable file is chosen");
   pick(env, f.input, TXT);
-  assert.deepStrictEqual(pageSaw, [["resume.docx"], ["resume.txt"]]);
+  assert.deepStrictEqual(pageSaw, [[], ["resume.docx"], ["resume.txt"]]);
 });
+
+// The real page scripts beside pdf-intake.js: a refused replacement must not leave an earlier file behind to be sent.
+// Any element a script asks for is created on demand; the file field sits in a label, as it does on the pages.
+async function loadPageScript(file, inputId) {
+  const body = new Element("body");
+  const label = new Element("label", { class: "field" });
+  const input = new Element("input", { type: "file", id: inputId, "data-pdf-input": "" });
+  body.append(label.append(input));
+  const env = makeEnvironment(body);
+  const byId = { [inputId]: input };
+  env.doc.getElementById = (id) => (byId[id] = byId[id] || new Element("div", { id }));
+  const matching = env.doc.querySelectorAll;
+  env.doc.querySelectorAll = (selector) => (/^(\[[a-zA-Z-]+\])+$/.test(selector) ? matching(selector) : []);
+  const sent = [];
+  class FormData {
+    constructor() { this.parts = []; }
+    append(name, value) { this.parts.push([name, value && value.name ? value.name : value]); }
+  }
+  const fetch = (url, options) => {
+    if (String(url) === "/api/pdf-intake-config") return offline();
+    sent.push({ url: String(url), parts: options.body.parts });
+    return new Promise(() => {});
+  };
+  const window = { addEventListener() {} }; // a page may also listen for leaving and returning
+  const ctx = { document: env.doc, window, fetch, FormData, startProcessingState() {}, stopProcessingState() {}, Promise, console };
+  vm.createContext(ctx);
+  vm.runInContext(PDF_INTAKE_JS, ctx);
+  vm.runInContext(read(file), ctx);
+  await tick();
+  return { env, input, byId, sent };
+}
+
+const PAGES_THAT_KEEP_THE_CHOSEN_FILE = [
+  {
+    page: "Prepare", script: "prepare.js", inputId: "resume-file", selectedName: "resume-selected-name",
+    submit: (f) => {
+      f.byId["job-description"].value = "Customer service associate. Greet guests and solve problems.";
+      f.byId["prepare-form"].listeners.submit[0]({ preventDefault() {} });
+    },
+  },
+  {
+    page: "Spotlight", script: "spotlight.js", inputId: "resume-input", selectedName: "resume-selected-name",
+    submit: (f) => {
+      for (const id of ["paste-headline", "paste-about", "paste-experience", "paste-skills", "paste-additional"]) f.byId[id].value = "Cashier";
+      f.byId["review-btn"].listeners.click[0]();
+    },
+  },
+];
+
+for (const { page, script, inputId, selectedName, submit } of PAGES_THAT_KEEP_THE_CHOSEN_FILE) {
+  test(`${page}: a PDF that replaces a chosen Word file does not leave the Word file to be sent`, async () => {
+    const f = await loadPageScript(script, inputId);
+    pick(f.env, f.input, DOCX);
+    assert.strictEqual(f.byId[selectedName].hidden, false, "the Word file is shown as chosen");
+    pick(f.env, f.input, PDF);
+    assert.strictEqual(f.byId[selectedName].hidden, true, "the earlier file name is no longer shown as chosen");
+    submit(f);
+    await tick();
+    assert.strictEqual(f.sent.length, 1, "the page still submits the rest of the form");
+    assert.deepStrictEqual(f.sent[0].parts.filter(([name]) => name === "resume_file"), [], "no file is sent from an empty picker");
+  });
+}
 
 test("when PDF intake is on, a PDF picked in a résumé field goes to the page untouched, with no refusal", async () => {
   const f = resumeForm();
