@@ -55,6 +55,10 @@ class AlgorithmConfusionTests(unittest.TestCase):
         self.claims = {"sub": "attacker", "iss": ISSUER, "token_use": "access", "client_id": CLIENT, "exp": int(time.time()) + 600}
         for p in (
             mock.patch.object(deps, "COGNITO_REGION", REGION),
+            # #635: this file tests the signature with a stand-in session; the erasure marker is tested in test_erasure_lifecycle_635
+            mock.patch.object(deps, "active_erasure_time", lambda db, sub, now=None: None),
+            # #636: the stand-in session has no database to lock (the identity lock is tested in test_erasure_serialization_636)
+            mock.patch("auth.erasure.lock_identity", lambda db, sub: None),
             mock.patch.object(deps, "COGNITO_USER_POOL_ID", POOL),
             mock.patch.object(deps, "COGNITO_APP_CLIENT_ID", CLIENT),
             mock.patch.object(deps, "_get_signing_key", lambda kid: self.public_jwk),

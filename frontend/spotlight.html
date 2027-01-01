@@ -80,7 +80,7 @@
           <label><input type="radio" name="build-source" value="resume" /> My Career Profile and a resume I upload</label>
         </fieldset>
         <div id="build-resume-panel" hidden>
-          <label class="field"><span>Resume (.docx, .pdf, or .txt, 5 MB max). It is used for this draft only.</span><input type="file" id="build-resume-input" accept=".docx,.pdf,.txt" /></label>
+          <label class="field"><span data-pdf-enabled-text="Resume (.docx, .pdf, or .txt, 5 MB max). It is used for this draft only.">Resume (.docx or .txt, 5 MB max). It is used for this draft only.</span><input type="file" id="build-resume-input" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" /></label>
         </div>
         <button type="button" id="build-run-btn" class="btn-primary">Build my LinkedIn draft</button>
       </div>
@@ -124,7 +124,7 @@
         <p>Guide can review the information you choose to share and help you see what’s already working, what could be clearer, and where your experience may be getting overlooked.</p>
       </div>
 
-      <p class="hint">Want what’s on your LinkedIn added to your Career Profile too? Use <a href="career/login.html"><strong>Manage Your Experience</strong></a> on your dashboard and upload your LinkedIn PDF. It adds only what’s new: roles, schools, certifications, and skills you don’t already have.</p>
+      <p class="hint">Want what’s on your LinkedIn added to your Career Profile too? Use <a href="career/login.html"><strong>Manage Your Experience</strong></a> on your dashboard and <span data-pdf-enabled-text="upload your LinkedIn PDF">paste your LinkedIn profile text</span>. It adds only what’s new: roles, schools, certifications, and skills you don’t already have.</p>
 
       <p class="hint privacy-note">Your profile belongs to you. Only upload your own profile or information you have permission to use. You can remove personal information you don’t want analyzed. We don’t save your screenshots, PDF, or profile text — they’re sent securely to our AI provider to generate your review, and are typically deleted from their systems within 30 days.</p>
 
@@ -164,7 +164,8 @@
         </div>
         </div>
 
-        <div class="input-option">
+        <p class="hint" data-pdf-paused-only>PDF uploads are paused right now. You can paste your profile text or add screenshots instead.</p>
+        <div class="input-option" data-pdf-only hidden>
         <button type="button" class="mode-btn input-option-toggle" data-target="pdf-panel" aria-expanded="false" aria-controls="pdf-panel">
           <strong>Upload profile PDF</strong>
           <span>Have a PDF copy of your profile? Upload it here.</span>
@@ -187,8 +188,8 @@
         </button>
         <div class="input-option-panel" id="resume-panel" hidden>
           <label class="field">
-            <span>Resume (.docx, .pdf, or .txt)</span>
-            <input type="file" id="resume-input" accept=".docx,.pdf,.txt" />
+            <span data-pdf-enabled-text="Resume (.docx, .pdf, or .txt)">Resume (.docx or .txt)</span>
+            <input type="file" id="resume-input" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" />
           </label>
           <p class="hint" id="resume-selected-name" hidden></p>
         </div>
@@ -196,7 +197,7 @@
       </div>
 
       <button type="button" id="review-btn" disabled class="btn-green">Review my profile →</button>
-      <div id="input-error" class="error" hidden></div>
+      <div id="input-error" class="error" role="alert" hidden></div>
     </section>
 
     <section class="card" id="step-loading" hidden>
@@ -326,7 +327,9 @@
 
         <div class="report-block" id="profile-compare-block">
           <h3>Compare with your Creating Tomorrow profile</h3>
-          <p class="hint">Sign in to see which skills in your Career Profile your LinkedIn doesn’t show yet, and which skills your LinkedIn shows that aren’t in your Career Profile. Your review isn’t saved, and nothing is added without your tick.</p>
+          <p class="hint" id="compare-hint-out">Sign in to see which skills in your Career Profile your LinkedIn doesn’t show yet, and which skills your LinkedIn shows that aren’t in your Career Profile. Your review isn’t saved, and nothing is added without your tick.</p>
+          <p class="hint" id="compare-hint-in" hidden>Press Compare with my Career Profile to see which skills in your Career Profile your LinkedIn doesn’t show yet, and which skills your LinkedIn shows that aren’t in your Career Profile. Your review isn’t saved, and nothing is added without your tick.</p>
+          <button type="button" id="compare-run-btn" class="btn-green" hidden>Compare with my Career Profile</button>
           <form id="compare-signin-form">
             <label class="field"><span>Email</span><input type="email" id="compare-email" autocomplete="username" required /></label>
             <label class="field"><span>Password</span><input type="password" id="compare-password" autocomplete="current-password" required /></label>
@@ -379,6 +382,8 @@
   <script src="https://cdn.jsdelivr.net/npm/amazon-cognito-identity-js@6.3.20/dist/amazon-cognito-identity.min.js" integrity="sha384-SVW/JUAWuaFjpcvT65qqpCfy5aD/6+mTPt046MJYXaNbaI70H1WE4fvhVc0iKOvi" crossorigin="anonymous"></script>
   <script src="career/js/auth.js"></script>
   <script src="loading.js"></script>
+  <script src="career/js/operationKeys.js"></script>
+  <script src="pdf-intake.js"></script>
   <script src="spotlight.js"></script>
 </body>
 </html>

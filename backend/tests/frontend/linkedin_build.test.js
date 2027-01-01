@@ -22,7 +22,7 @@ test("the page has a Review tab and a Build my LinkedIn tab, with the build sect
 test("the build section offers the two sources: the Career Profile alone (the default), or with a resume", () => {
   assert.match(html, /<input type="radio" name="build-source" value="profile" checked \/>/);
   assert.match(html, /<input type="radio" name="build-source" value="resume" \/>/);
-  assert.match(html, /<div id="build-resume-panel" hidden>[\s\S]*?id="build-resume-input" accept="\.docx,\.pdf,\.txt"/);
+  assert.match(html, /<div id="build-resume-panel" hidden>[\s\S]*?id="build-resume-input" accept="\.docx,\.txt" data-pdf-input data-pdf-enabled-accept="\.docx,\.pdf,\.txt"/);
 });
 
 test("the build section signs in first, then shows the options and the build button", () => {
@@ -34,15 +34,15 @@ test("the build section signs in first, then shows the options and the build but
   }
 });
 
-test("the draft is requested from the new endpoint with the in-memory token, and a resume is sent only when chosen", () => {
-  assert.match(buildPart, /fetch\("\/api\/career\/linkedin-build", \{\s*method: "POST",\s*headers: \{ Authorization: "Bearer " \+ buildToken \},\s*body,/);
+test("the draft is requested from the new endpoint with the session checked at that click, and a resume is sent only when chosen", () => {
+  assert.match(buildPart, /fetch\("\/api\/career\/linkedin-build", \{\s*method: "POST",\s*headers: \{ Authorization: "Bearer " \+ session\.token \},\s*body,/);
   assert.match(buildPart, /body\.append\("use_resume", useResume \? "true" : "false"\);/);
   assert.match(buildPart, /if \(useResume\) body\.append\("resume_file", file\);/);
   assert.ok(!/headers:\s*\{[^}]*Content-Type/.test(buildPart), "no JSON content type on the form upload");
 });
 
-test("the token and the draft are kept in memory only: nothing about the build is written to browser storage", () => {
-  assert.match(buildPart, /let buildToken = null;/);
+test("no token is kept on the page, and nothing about the build is written to browser storage", () => {
+  assert.ok(!/buildToken/.test(buildPart), "no page-level build token");
   assert.ok(!/localStorage|sessionStorage|document\.cookie/.test(buildPart), "no browser storage in the build tab");
   assert.ok(!/innerHTML|insertAdjacentHTML/.test(buildPart), "the draft is written as text, never as markup");
 });

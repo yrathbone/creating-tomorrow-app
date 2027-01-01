@@ -26,6 +26,7 @@ import os
 import anthropic
 
 from llm_utils import describe_provider_error, log_usage, with_untrusted_rule
+from question_ids import check_question_batch
 
 MODEL = os.environ.get("CT_MODEL", "claude-sonnet-5")
 MAX_TOKENS = 16000
@@ -104,6 +105,8 @@ def _extract_tool_input(response) -> dict:
     if missing:
         raise ValueError("missing_required_field")
 
+    # (#651) The question IDs must be usable before the page sees them. A QuestionIdError is a ValueError: this attempt is retried once.
+    check_question_batch(data["questions"])
     return data
 
 

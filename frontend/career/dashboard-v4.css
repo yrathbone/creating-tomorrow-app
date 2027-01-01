@@ -967,6 +967,10 @@ body.dashboard-v4 #skill-detail-list.vis-grid,
 body.dashboard-v4 #language-detail-list.vis-grid { margin-top: 0.4rem; }
 /* a card being edited uses the whole row so its fields have room */
 body.dashboard-v4 .vcard.vcard-editing { grid-column: 1 / -1; transform: none; }
+/* Roles that need confirmation (#406): the status and reason selects have long option labels. Without this the
+   longest label sets the card's minimum width and the edit card runs past the phone edge. */
+body.dashboard-v4 .vcard.vcard-editing select,
+body.dashboard-v4 #role-add-form select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
 body.dashboard-v4 .vcard .application-status { width: 100%; margin-top: 0.15rem; }
 body.dashboard-v4 .vcard .application-notes { width: 100%; margin-top: 0.15rem; }
 
@@ -1137,6 +1141,10 @@ body.dashboard-v4 .dashboard-grid > .profile-card .dashboard-card-header h2::bef
 body.dashboard-v4 .dashboard-grid > .activity-card .dashboard-card-header h2::before { box-shadow: none; }
 body.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card::before { background-image: var(--tile-icon); background-color: var(--v4-sky); background-position: center; background-size: 60%; background-repeat: no-repeat; box-shadow: none; }
 body.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card { box-shadow: none; transition: border-color 0.15s ease; }
+/* (#597, F2) The border colour change is the only motion here; people who ask the system for reduced motion get it without the transition. */
+@media (prefers-reduced-motion: reduce) {
+  body.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card { transition: none; }
+}
 body.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card:hover { transform: none; box-shadow: none; border-color: #b9cdf7; }
 body.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-card.active { box-shadow: 0 0 0 3px var(--v4-blue-ring); }
 body.dashboard-v4 .dashboard-grid > .snapshot-card .stat-row .stat-linkedin { background: #ffffff; }

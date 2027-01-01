@@ -14,21 +14,115 @@ const read = (...p) => fs.readFileSync(path.join(CAREER, ...p), "utf8");
 const PANELS = ["job-target-empty", "job-input-state", "job-loading-state", "job-match-state", "job-questions-state", "job-build-form-state",
   "job-keywords-state", "job-build-loading-state", "job-build-done-state"];
 
+// ---- browser-like elements for the question cards ----------------------------------------------------------------------------------
+// The page builds each card with createElement and appendChild, or with innerHTML, and reads the answer back with card.querySelector.
+// So an element keeps its children in order, innerHTML replaces them with the markup the page writes, and a query searches its subtree.
+const NO_HOOKS = {};
+const VOID_TAGS = ["input", "br", "img", "hr"];
+const SIMPLE_SELECTOR = /^([a-zA-Z][\w-]*)?((?:\[[^\]]+\]|\.[\w-]+|:checked)*)$/;
+const descendants = (node) => (node.children || []).flatMap((c) => [c, ...descendants(c)]);
+function attrValue(node, name) {
+  if (name.startsWith("data-")) return node.dataset[name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())];
+  return name in node.attrs ? node.attrs[name] : undefined;
+}
+// Only the selectors the page's cards use: a tag, [attr="value"] or [attr], .class and :checked. Anything else fails loudly.
+function matchesSimple(node, selector) {
+  const m = SIMPLE_SELECTOR.exec(selector);
+  if (!m) throw new Error("stub: unsupported selector " + selector);
+  if (m[1] && String(node.tagName).toLowerCase() !== m[1].toLowerCase()) return false;
+  const parts = m[2].match(/\[[^\]]+\]|\.[\w-]+|:checked/g) || [];
+  return parts.every((part) => {
+    if (part === ":checked") return node.checked === true;
+    if (part[0] === ".") return String(node.className).split(/\s+/).includes(part.slice(1));
+    const [, name, , raw] = /^\[([\w-]+)(=(.*))?\]$/.exec(part);
+    return raw === undefined ? attrValue(node, name) !== undefined : attrValue(node, name) === raw.replace(/^["']|["']$/g, "");
+  });
+}
+function parseAttributes(text) {
+  const attrs = Object.create(null);
+  const re = /([a-zA-Z_:][-\w:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+  let m;
+  while ((m = re.exec(text)) !== null) attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? "";
+  return attrs;
+}
+// Reads innerHTML markup into child elements (tags, attributes, nesting). Text is not needed by the stub.
+function parseMarkup(markup, makeChild) {
+  const roots = [];
+  const open = [];
+  const tagRe = /<(\/?)([a-zA-Z][\w-]*)([^>]*)>/g;
+  let m;
+  while ((m = tagRe.exec(markup)) !== null) {
+    const [, closing, name, rest] = m;
+    const tag = name.toLowerCase();
+    if (closing) {
+      const at = open.map((n) => n.tagName).lastIndexOf(tag);
+      if (at >= 0) open.length = at;
+      continue;
+    }
+    const el = makeChild(tag);
+    el.attrs = parseAttributes(rest.replace(/\/\s*$/, ""));
+    if ("class" in el.attrs) el.className = el.attrs.class;
+    if ("value" in el.attrs) el.value = el.attrs.value;
+    el.checked = "checked" in el.attrs;
+    if (open.length) open[open.length - 1].appendChild(el); else roots.push(el);
+    if (!(/\/\s*$/.test(rest) || VOID_TAGS.includes(tag))) open.push(el);
+  }
+  return roots;
+}
+// Gives an element the tree behavior the page relies on: children kept in order, innerHTML, and subtree queries.
+function attachTree(node, hooks) {
+  let markup = "";
+  node.tagName = String(node.tagName || "").toLowerCase();
+  node.attrs = Object.create(null);
+  node.parent = null;
+  node.checked = false;
+  node.children = node.children || [];
+  const place = (child) => {
+    if (child && child.parent && Array.isArray(child.parent.children)) child.parent.removeChild(child);
+    if (child && typeof child === "object") child.parent = node;
+    return child;
+  };
+  Object.assign(node, {
+    appendChild(child) { node.children.push(place(child)); return child; },
+    append(...items) { items.forEach((c) => node.appendChild(c)); },
+    replaceChildren(...items) { node.children.forEach((c) => { if (c) c.parent = null; }); node.children.length = 0; items.forEach((c) => node.appendChild(c)); },
+    removeChild(child) { const at = node.children.indexOf(child); if (at >= 0) node.children.splice(at, 1); if (child) child.parent = null; return child; },
+    remove() { if (node.parent) node.parent.removeChild(node); },
+    querySelectorAll(selector) { if (hooks.onCardRead) hooks.onCardRead(node); return descendants(node).filter((c) => matchesSimple(c, selector)); },
+    querySelector(selector) { return node.querySelectorAll(selector)[0] || null; },
+  });
+  Object.defineProperty(node, "innerHTML", {
+    configurable: true,
+    enumerable: true,
+    get: () => markup,
+    set: (html) => {
+      markup = String(html);
+      node.replaceChildren(...parseMarkup(markup, (tag) => attachTree(plainNode(tag), hooks)));
+    },
+  });
+  return node;
+}
+const plainNode = (tag) => ({
+  id: "", tagName: tag, className: "", value: "", textContent: "", hidden: false, disabled: false, dataset: {}, style: {}, children: [],
+  classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+  addEventListener() {}, focus() {}, setAttribute() {}, getAttribute: () => null,
+});
+
 function world({ failing = [], keywordTerms = [{ term: "SQL" }], covered = {}, suggestions = { suggestions: [], applied: [] } } = {}) {
   const log = { focus: [], status: [], alerts: [], saved: [], fetches: [], bodies: {} };
   const els = {};
-  const make = (id) => {
+  const make = (id, tag = "") => {
     const handlers = {};
     const base = {
-      id, hidden: PANELS.includes(id) && id !== "job-target-empty", disabled: false, value: "", textContent: "", innerHTML: "", className: "", dataset: {}, style: {}, children: [],
+      id, tagName: tag, hidden: PANELS.includes(id) && id !== "job-target-empty", disabled: false, value: "", textContent: "", className: "", dataset: {}, style: {}, children: [],
       classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
-      scrollIntoView() {}, appendChild() {}, setAttribute() {}, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [],
+      scrollIntoView() {}, setAttribute() {}, getAttribute: () => null,
       addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
       focus(options) { log.focus.push({ id, options }); },
       matches: () => false,
       fire(type, event = {}) { return Promise.all((handlers[type] || []).map((fn) => fn(event))); },
     };
-    return base;
+    return attachTree(base, NO_HOOKS);
   };
   const getEl = (id) => (els[id] = els[id] || make(id));
   let statusText = "";
@@ -41,13 +135,13 @@ function world({ failing = [], keywordTerms = [{ term: "SQL" }], covered = {}, s
   getEl("job-resume-template").value = "classic";
 
   const reply = (key, okBody) => (failing.includes(key)
-    ? { ok: false, status: 503, json: async () => ({ detail: `The ${key} step failed. Please try again.` }) }
-    : { ok: true, json: async () => okBody, blob: async () => ({}) });
+    ? { ok: false, status: 400, json: async () => ({ detail: `The ${key} step failed. Please try again.` }) } // (#619) a refusal the server answered; a 503 is an uncertain save (founder decision 2)
+    : { ok: true, status: 200, json: async () => okBody, blob: async () => ({}) }); // (#617) a real response always has its status
   const sandbox = {
     window: { confirm: () => true },
     document: {
       getElementById: getEl,
-      createElement: () => make("created"), createTextNode: () => make("text"), querySelector: () => null, querySelectorAll: () => [],
+      createElement: (tag) => make("created", tag), createTextNode: () => make("text"), querySelector: () => null, querySelectorAll: () => [],
       body: { appendChild() {} },
     },
     URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
@@ -58,6 +152,8 @@ function world({ failing = [], keywordTerms = [{ term: "SQL" }], covered = {}, s
     loadScanHistory: async () => {}, loadResumeVersions: async () => {}, loadSkills: async () => {}, revealCareerProfileSections() {},
     allScanHistory: [],
     formatErrorDetail: (detail, fallback) => (typeof detail === "string" && detail ? detail : fallback),
+    // login.js binds the page to its signed-in account before the build that loads suggestions; the suggestions are shown only for that account (#509).
+    currentPageOwnerSub: () => "fictional-owner",
     authedFetch: async (url, init) => {
       log.fetches.push(url);
       if (init && init.body) log.bodies[url] = init.body;
@@ -65,13 +161,14 @@ function world({ failing = [], keywordTerms = [{ term: "SQL" }], covered = {}, s
         categories: [], questions: [{ id: "q1", category: "c", question: "Did you?", type: "yes_no" }], job_title: "Senior Operations Analyst", scan_history_id: 77, job_fit: null });
       if (/job-discover$/.test(url)) return reply("discover", { stage: "confirm", discovered_facts: [] });
       if (/job-keyword-check$/.test(url)) return reply("keywords", { terms: keywordTerms, already_covered: 0, ...covered });
-      if (/job-build-resume$/.test(url)) return reply("build", { resume_data: { name: "María José Peña-Núñez" }, role_selection: [], term_report: [], ats_match: null, resume_version_id: 5 });
+      if (/job-build-resume$/.test(url)) return reply("build", { resume_data: { name: "María José Peña-Núñez", summary: "Fictional summary." }, role_selection: [], term_report: [], ats_match: null, resume_version_id: 5 });
       if (/resume-versions\/\d+\/suggestions$/.test(url)) return reply("suggestions", suggestions);
       if (/scan-history\/\d+\/skip$/.test(url)) return reply("skip", {});
       return reply("other", {});
     },
   };
   vm.createContext(sandbox);
+  require("./operation_keys_support").load(sandbox);
   vm.runInContext(read("js", "resumeDownload.js") + "\n" + read("js", "evidenceView.js") + "\n" + read("js", "jobMatch.js") + "\nthis.__jobState = jobState; this.__setQuestions = (q) => { currentJobQuestions = q; };", sandbox);
   const visible = () => PANELS.filter((id) => !els[id].hidden);
   return { els, log, sandbox, getEl, visible, builds: () => log.fetches.filter((u) => /job-build-resume/.test(u)).length };
@@ -171,11 +268,11 @@ test("the interview: Explore and Skip announce the next step; a failed Continue 
   assert.deepStrictEqual(good.visible(), ["job-build-form-state"]);
 });
 
-test("building: progress card, then heading and 'Your tailored resume is ready.'; failure keeps the typed details and focuses Build; later builds announce again", async () => {
+test("building: progress card, then heading and 'Your resume is ready to review.'; failure keeps the typed details and focuses Build; later builds announce again", async () => {
   const w = world();
   await w.els["job-build-btn"].fire("click");
   assert.deepStrictEqual(focused(w), ["job-build-loading-state", "job-card-heading"]);
-  assert.deepStrictEqual(w.log.status, ["", "Your tailored resume is ready."]);
+  assert.deepStrictEqual(w.log.status, ["", "Your resume is ready to review."]);
   assert.deepStrictEqual(w.visible(), ["job-build-done-state"]);
   await w.els["job-start-over-btn"].fire("click"); // Compare another job
   assert.deepStrictEqual(focused(w).slice(-1), ["job-target-add-btn"]);
@@ -183,7 +280,7 @@ test("building: progress card, then heading and 'Your tailored resume is ready.'
   w.els["job-build-name"].value = "María José Peña-Núñez";
   w.els["job-build-contact"].value = "Naperville, IL | mj@example.com";
   await w.els["job-build-btn"].fire("click");
-  assert.deepStrictEqual(w.log.status.filter((t) => t), ["Your tailored resume is ready.", "Your tailored resume is ready."]);
+  assert.deepStrictEqual(w.log.status.filter((t) => t), ["Your resume is ready to review.", "Your resume is ready to review."]);
   assert.ok(w.log.status.includes("")); // emptied between builds, so the second one is announced again
 
   const bad = world({ failing: ["build"] });
@@ -292,7 +389,8 @@ test("history lists: Delete, Bring back and Make default return focus to a headi
   const scanDelete = src.slice(src.indexOf('"/api/career/scan-history/" + entry.id, { method: "DELETE" }'));
   assert.match(scanDelete.slice(0, 200), /await loadScanHistory\(\);\s*focusHistoryHeading\("panel-history-heading"\);/);
   assert.match(src, /restoreCurrentJobTarget\(\);\s*focusHistoryHeading\("panel-history-heading"\);/);
-  assert.match(src, /if \(result\.ok\) \{\s*focusHistoryHeading\("panel-resumes-heading"\);[^\n]*\n\s*\} else \{\s*syncDefault\(\);\s*layout\.focus\(\{ preventScroll: true \}\);/);
+  // #556: a reply that a newer default overtook is not a confirmed success, so it stays on the card's own control (Make default if it can take focus, else the menu)
+  assert.match(src, /if \(superseded \|\| !focusIsLost\(\)\) return;\s*if \(result\.ok && !unconfirmed\) \{\s*focusHistoryHeading\("panel-resumes-heading"\);[^\n]*\n\s*\} else if \(live\) \{[^}]*const target = unconfirmed && !live\.makeDefault\.disabled \? live\.makeDefault : live\.layout;\s*target\.focus\(\{ preventScroll: true \}\);/);
   assert.match(src, /chip\.dataset\.filter = value;/);
   assert.match(src, /bar\.querySelector\('\[data-filter="' \+ value \+ '"\]'\)/);
 });
@@ -301,6 +399,7 @@ test("focusHistoryHeading focuses the named heading without scrolling and ignore
   const calls = [];
   const sandbox = { document: { getElementById: (id) => (id === "h" ? { focus: (o) => calls.push(o) } : null) } };
   vm.createContext(sandbox);
+  require("./operation_keys_support").load(sandbox);
   vm.runInContext(read("js", "history.js").slice(read("js", "history.js").indexOf("function focusHistoryHeading"), read("js", "history.js").indexOf("// ---- pure helpers")), sandbox);
   sandbox.focusHistoryHeading("h");
   sandbox.focusHistoryHeading("nothing");
@@ -321,14 +420,17 @@ test("Make this my default gives the button its focus back after saving, and onl
     // a disabled button loses focus, as in the browser: mimic it
     Object.defineProperty(button, "disabled", { get: () => false, set: (v) => { if (v) doc.activeElement = {}; } });
     vm.createContext(sandbox);
+    require("./operation_keys_support").load(sandbox);
     vm.runInContext(read("js", "resumeLayout.js"), sandbox);
+    vm.runInContext("preferredLayoutRevision = 0; // a page that has loaded the saved layout and its revision (#580)", sandbox);
     await handler();
     return calls.focus;
   }
   assert.strictEqual(await press(), 1);
   const src = read("js", "resumeLayout.js");
   assert.match(src, /const hadFocus = document\.activeElement === btn;/); // only when the button had focus before it was disabled
-  assert.match(src, /if \(hadFocus && typeof btn\.focus === "function"\) btn\.focus\(\{ preventScroll: true \}\);/);
+  // (#576) A late answer (one that arrives after the tap said "not confirmed yet") does not move focus: the focus line also checks !late.
+  assert.match(src, /if \(!late && hadFocus && typeof btn\.focus === "function"\) btn\.focus\(\{ preventScroll: true \}\);/);
 });
 
 test("the Continue button says Continue comparison; the job is named for screen readers and on hover", () => {

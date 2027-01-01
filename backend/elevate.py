@@ -48,6 +48,7 @@ import os
 import anthropic
 
 from llm_utils import describe_provider_error, log_usage
+from question_ids import check_question_batch
 
 MODEL = os.environ.get("CT_MODEL", "claude-sonnet-5")
 
@@ -385,7 +386,24 @@ def _format_history(history: list) -> str:
     return "\n".join(lines)
 
 
-def discover(resume_data: dict, categories: list, history: list, force_finish: bool, round_number: int = 1) -> dict:
+def _extract_checked_discover_input(response, history: list) -> dict:
+    """(#651) Skill-scan follow-ups only. A question batch must use safe, unique IDs, must not repeat an earlier round, and each
+    follow_up_to must name exactly one earlier question. A refused batch is a failed attempt (ValueError), so _call_with_retry retries
+    once and then raises ElevateError. Other callers of discover() use _extract_discover_input unchanged."""
+    result = _extract_discover_input(response)
+    if result["stage"] == "questions":
+        check_question_batch(result["questions"], history)
+    return result
+
+
+def discover(
+    resume_data: dict,
+    categories: list,
+    history: list,
+    force_finish: bool,
+    round_number: int = 1,
+    check_question_ids: bool = False,
+) -> dict:
     user_prompt = DISCOVER_USER_PROMPT_TEMPLATE.format(
         resume_json=json.dumps(resume_data, indent=2),
         categories=", ".join(categories) if categories else "(none identified)",
@@ -393,13 +411,17 @@ def discover(resume_data: dict, categories: list, history: list, force_finish: b
         history_text=_format_history(history),
         force_finish="true" if force_finish else "false",
     )
+    # The skill-scan page is the only sender of skill_scan: true (#651). The job-comparison and résumé interview routes pass
+    # check_question_ids=True (#653). Their question IDs are checked here, at the provider boundary. Other callers are unchanged.
+    checks_question_ids = check_question_ids or (isinstance(resume_data, dict) and resume_data.get("skill_scan") is True)
+    extract = (lambda response: _extract_checked_discover_input(response, history)) if checks_question_ids else _extract_discover_input
     return _call_with_retry(
         "elevate_discover",
         DISCOVER_SYSTEM_PROMPT,
         user_prompt,
         tools=[DISCOVER_QUESTIONS_TOOL, DISCOVER_CONFIRM_TOOL],
         tool_choice={"type": "any"},
-        extract=_extract_discover_input,
+        extract=extract,
     )
 
 

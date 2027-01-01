@@ -25,12 +25,16 @@ MAX_BULLET_WORDS = 30
 MAX_TERMS_PER_SUMMARY_SENTENCE = 3
 MAX_TERMS_PER_BULLET = 4
 
-_TOKEN = re.compile(r"[A-Za-z0-9]+")
+# (#622) "C++" and "C#" are words of their own, so a headline "C++ Developer" is not supported by a profile that says only "C".
+_TOKEN = re.compile(r"[A-Za-z0-9]+(?:\+\+|#)?")
 _NUMBER = re.compile(r"(?<![A-Za-z0-9])\$?(\d[\d,]*(?:\.\d+)?)(\+?)(\s*(?:years?|yrs?)\b)?", re.I)
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 _YEAR = re.compile(r"\b(19[6-9]\d|20[0-4]\d)\b")
 _DASHES = re.compile(r"—|–|(?<=\s)-(?=\s)")
 _MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"}
+# Glue words a Title Case phrase keeps ("Data Review And Customer Service"). They are not names the profile must mention (#621).
+_NAME_CONNECTORS = {"and", "or", "of", "the", "a", "an", "for", "with", "in", "on", "at", "to", "by", "from", "as", "into", "via", "per",
+                    "vs", "nor", "but"}
 
 
 def _stem(word: str) -> str:
@@ -81,6 +85,111 @@ def prose_units(resume: dict) -> list[dict]:
     return units
 
 
+# A tenure figure ("10+ years of software engineering") is checked against the dates of the activity its words name, when the profile
+# mentions that activity (#620). The words stop at the first clause boundary: a focus clause after a comma is not the subject of the
+# figure, so "16 years of experience, with a focus on data review" is a general career claim (#621).
+_TENURE_PHRASE = re.compile(r"(?<![A-Za-z0-9])(\d[\d,]*(?:\.\d+)?)\+?\s*(?:years?|yrs?)\b\s*(?:(?:of|in|with|as)\s+(?:an?\s+)?)?((?:(?!\d[\d,]*(?:\.\d+)?\+?\s*(?:years?|yrs?)\b)[^.;:!?])*)", re.I)  # (#623) stops before the next figure, so it is matched too
+# (#622) A figure's words also stop where the next figure starts: "16 years of customer service and 1 year of data review" is two claims.
+_CLAUSE_END = re.compile(r"[,;:()—–]|\s-\s|\bwith\s+(?:an?\s+|the\s+)?(?:focus|emphasis)\b|\bfocus(?:ed|ing)?\s+on\b|\bemphasi[sz](?:e|es|ed|ing)\b"
+                         r"|(?<![A-Za-z0-9])\d[\d,]*(?:\.\d+)?\+?\s*(?:years?|yrs?)\b", re.I)
+# Words that name a whole career rather than an activity: "16 years of experience" is the general career.
+_GENERAL_WORDS = {"career", "careers", "professional", "industry", "field", "background", "history", "overall", "total", "combined",
+                  "employment", "tenure", "practice"}
+
+
+def _clause_object(words: str) -> str:
+    """The words a figure is about, up to the first clause boundary."""
+    found = _CLAUSE_END.search(words or "")
+    return (words or "")[: found.start()] if found else (words or "")
+
+
+def _tenure_phrases(text: str) -> list[tuple[str, str]]:
+    """(normalised number, the words the figure is about) for each 'N years' phrase in the text."""
+    return [(_number_key(m.group(1)), _clause_object(m.group(2))) for m in _TENURE_PHRASE.finditer(text or "")]
+
+
+def _role_blocks(evidence_text: str, year: int) -> list[tuple[int | None, set[str]]]:
+    """Each top-level profile entry, a role header such as "- Role at Company (2021 - 2025)" or a skills line, with the earliest year in
+    its header (None when undated) and the roots of the header and the indented bullets under it. Any other line ends the entry."""
+    entries: list[list[str]] = []
+    current: list[str] | None = None
+    for line in (evidence_text or "").splitlines():
+        if not line.strip():
+            continue
+        if line.startswith("-"):
+            current = [line]
+            entries.append(current)
+        elif line[:1].isspace() and current is not None and line.lstrip().startswith(("-", "*")):
+            current.append(line)
+        else:
+            current = None
+    blocks = []
+    for lines in entries:
+        years = [int(y) for y in _YEAR.findall(lines[0])]
+        blocks.append((min(years) if years else None, distinct_roots(" ".join(lines))))
+    return blocks
+
+
+def _activity_roots(words: str) -> set[str]:
+    """The roots of the activity a figure is about: its content words, without the words that name a whole career."""
+    return {r for r in distinct_roots(words) if r not in _GENERAL_ROOTS}
+
+
+# Nouns that end in "-er" but are not a verb plus "-er" ("customer" is not "custom"), so they are not merged with a verb's root.
+_ER_NOT_AGENT = {"customer", "computer", "member", "answer", "paper", "number", "order", "server", "printer", "letter", "offer", "other",
+                 "partner", "register", "layer", "water", "power", "tower", "lower", "cover", "driver", "river", "silver", "banner", "poster"}
+
+
+def _identity(root: str) -> str:
+    """(#622) The identity of a content root, for the headline, skill and tenure checks: an agent noun shares its verb's root, so
+    "teacher" and "teaching" meet at "teach", and "reviewer" and "review" at "review". Nothing else is merged."""
+    if root.endswith("er") and root not in _ER_NOT_AGENT and len(root) - 2 >= 4:
+        return root[:-2]
+    return root
+
+
+def _identities(words) -> set[str]:
+    """(#622) Words compared by identity: the same word, or the same word with a justified inflection ("reviewed", "reviewer" and
+    "review"). A shared prefix is not identity: "PostGIS" and "PostgreSQL" share five letters and are different tools."""
+    return {_identity(_root(w)) for w in words}
+
+
+_ACTIVITY_JOIN = re.compile(r"\s*(?:&|/|\band\b|\bor\b)\s*", re.I)
+
+
+def _activity_parts(words: str) -> list[set[str]]:
+    """(#622) The activities a figure is about, one per named activity: "customer service and data review" names two. Each must be
+    verified on its own dates, so one recent activity cannot borrow the earliest date of another."""
+    return [roots for roots in (_activity_roots(piece) for piece in _ACTIVITY_JOIN.split(words or "")) if roots]
+
+
+def _tenure_limit(number: str, phrases: list[tuple[str, str]], blocks, evidence_roots: set[str], year: int, global_max: int | None) -> int | None:
+    """The most years a figure may claim: the smallest limit over every phrase with that figure, and over every activity a phrase names.
+    A general career figure may use the profile-wide span. A figure about an activity is counted from the earliest dated entry that
+    mentions that activity (0 when no dated entry does), and is 0 when the profile never mentions it (#620, #621). Activities are
+    compared by their words, not by a shared prefix (#622). None means it cannot be verified."""
+    limits: list[int | None] = []
+    evidence_ids = {_identity(r) for r in evidence_roots}
+    for key, words in phrases:
+        if key != number:
+            continue
+        parts = _activity_parts(words)
+        if not parts:
+            limits.append(global_max)
+        for activity in parts:
+            ids = {_identity(r) for r in activity}
+            if not ids <= evidence_ids:
+                limits.append(0)
+            else:
+                starts = [start for start, roots in blocks if start is not None and ids & {_identity(r) for r in roots}]
+                limits.append((year - min(starts)) if starts else 0)
+    if not limits:
+        return global_max
+    if any(limit is None for limit in limits):
+        return None
+    return min(limits)
+
+
 def find_issues(resume: dict, evidence_text: str, term_names: list[str], present, extra_allowed_text: str = "", today_year: int | None = None) -> list[dict]:
     """Every truth or readability problem in the resume's prose, as [{where, problem, text}].
 
@@ -94,6 +203,8 @@ def find_issues(resume: dict, evidence_text: str, term_names: list[str], present
     evidence_tokens = _token_set(evidence_text) | _token_set(extra_allowed_text) | _MONTHS
     years_seen = [int(y) for y in _YEAR.findall(evidence_text or "")]
     max_years = (year - min(years_seen)) if years_seen else None
+    tenure_blocks = _role_blocks(evidence_text or "", year)
+    evidence_roots = distinct_roots(evidence_text or "")
 
     units = prose_units(resume)
     summary_count = units[0]["count"] if units and units[0]["kind"] == "summary" else 0
@@ -106,10 +217,12 @@ def find_issues(resume: dict, evidence_text: str, term_names: list[str], present
         texts.append(("headline", resume["headline"], "headline"))
 
     for where, text, kind in texts:
+        phrases = _tenure_phrases(text)
         for number, plus, is_years in _numbers(text):
-            if is_years and max_years is not None:
+            if is_years:
+                limit = _tenure_limit(number, phrases, tenure_blocks, evidence_roots, year, max_years)
                 try:
-                    if float(number) <= max_years:
+                    if limit is not None and float(number) <= limit:
                         continue
                 except ValueError:
                     pass
@@ -125,7 +238,7 @@ def find_issues(resume: dict, evidence_text: str, term_names: list[str], present
                 word = match.group(0)
                 before = text[: match.start()].rstrip()
                 # the first word of a sentence or clause is capitalised for grammar, not because it is a name
-                if not before or before[-1] in ".!?:;—–-(" or not word[:1].isupper():
+                if not before or before[-1] in ".!?:;—–-(" or not word[:1].isupper() or word.lower() in _NAME_CONNECTORS:
                     continue
                 if _stem(word) not in evidence_tokens and not word.isdigit():
                     issues.append({"where": where, "problem": f"\"{word}\" is not in the candidate's profile (a name, tool or product they never mentioned); remove it", "text": text})
@@ -152,6 +265,39 @@ def find_issues(resume: dict, evidence_text: str, term_names: list[str], present
     return issues
 
 
+# A skill claim: "Experienced in python", "proficient with data review". Its object's content words must be in the evidence (#621).
+_SKILL_CLAIM = re.compile(r"\b(?:experienced|experience|proficient|skilled|expertise|knowledge|knowledgeable|fluent|familiar|specialized|specialised)\s+(?:in|with|of|using)\b(.*)", re.I)
+_GENERIC_CLAIM_WORDS = {"field", "fields", "industry", "industries", "sector", "area", "areas", "setting", "settings", "environment",
+                        "environments", "team", "teams", "people", "general", "various", "different", "many", "wide", "range", "variety",
+                        "multiple", "others", "other", "task", "tasks", "tool", "tools", "professional"}
+
+
+def headline_name_issues(headline_part: str, evidence_text: str) -> list[str]:
+    """(#621) The words of one headline phrase the evidence never mentions. A headline is Title Case throughout, so its first word
+    is checked too ("Python Specialist" names Python); glue words such as "And" are not names."""
+    known = _token_set(evidence_text) | _MONTHS
+    known_ids = _identities(_TOKEN.findall(evidence_text or "")) | _identities(_MONTHS)
+    return [w for w in _TOKEN.findall(headline_part or "")
+            if w[:1].isupper() and not w.isdigit() and w.lower() not in _NAME_CONNECTORS
+            and not (_stem(w) in known or _identity(_root(w)) in known_ids)]
+
+
+def skill_claim_issues(text: str, evidence_text: str) -> list[str]:
+    """(#621) The first content word of each skill claim in a sentence that the evidence never mentions ("Experienced in python").
+    Plain code, used when there is no term plan. Glue and generic words are not skills."""
+    known = _token_set(evidence_text) | _MONTHS
+    known_ids = _identities(_TOKEN.findall(evidence_text or "")) | _identities(_MONTHS)
+    skip = _STOP_WORDS | _NAME_CONNECTORS | _GENERIC_CLAIM_WORDS
+    problems: list[str] = []
+    for match in _SKILL_CLAIM.finditer(text or ""):
+        for word in _TOKEN.findall(_clause_object(match.group(1))):
+            if word.lower() in skip or word.isdigit() or _stem(word) in known or _identity(_root(word)) in known_ids:
+                continue
+            problems.append(word)
+            break
+    return problems
+
+
 def drop_unsourced_bullets(resume: dict, sources: list[dict]) -> tuple[dict, list[str]]:
     """A role the candidate gave no description (and no skills) for may not carry bullets: any the AI wrote are invented duties.
 
@@ -172,7 +318,7 @@ def drop_unsourced_bullets(resume: dict, sources: list[dict]) -> tuple[dict, lis
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Evidence, denials and unsupported claims (Finding 2, Phase 02 Checkpoint B).
+# Evidence, denials and unsupported claims.
 #
 # Principle: discover the value, preserve the truth, communicate the potential. A posting is a source of RELEVANCE, never of
 # facts about the candidate. These checks are plain code (no AI). They trace a claim back to the candidate's own evidence,
@@ -206,11 +352,17 @@ def _root(word: str) -> str:
 
 
 _STOP_ROOTS = {_root(w) for w in _STOP_WORDS} | _STOP_WORDS
+_GENERAL_ROOTS = {_root(w) for w in _GENERAL_WORDS}
 
 
 def distinct_roots(text: str) -> set[str]:
     """The roots of the words in a text that say something (glue words, filler and one-letter tokens are dropped)."""
     return {r for r in (_root(w) for w in _TOKEN.findall((text or "").lower())) if len(r) > 1 and r not in _STOP_ROOTS}
+
+
+def is_filler(word: str) -> bool:
+    """(#624) A glue, filler or stop word such as "of" or "the". It names nothing, so it may not trace anything, not even by its exact spelling."""
+    return (word or "").lower() in _STOP_WORDS
 
 
 def _scope_text(text: str) -> str:
@@ -263,22 +415,125 @@ def find_conflicts(denials: list[dict], confirmed_facts: list) -> list[dict]:
     The comparison is against the SUBJECT of the denial (the gap it was named for, such as "Video editing"), the same scope
     denied_by uses, and needs two shared distinctive words (one when the subject has only one). Comparing a fact with the whole
     question wrongly flagged a true fact about assessments tracked in Google Sheets as conflicting with a No about "other software
-    to build digital learning content", because they shared the incidental words "based", "google" and "learn". When a denial has
-    no gap name, its question stands in for it and three shared words are needed, as before."""
+    to build digital learning content", because they shared the incidental words "based", "google" and "learn".
+
+    (#677) A denial with no gap name is compared by its question's subject (denial_subject), and needs as many shared words as that
+    subject has, up to three. The old fixed three could never be met by a one- or two-word subject, so such a conflict was missed.
+    A one-word subject, such as a gap name "Photoshop" or a capitalized question word, conflicts on that word. A denial that names no
+    specific qualification (denial_review) is not compared."""
     conflicts = []
     for fact in confirmed_facts or []:
         text = str((fact or {}).get("bullet_text", ""))
         fact_roots = distinct_roots(text)
         for denial in denials or []:
-            subject = distinct_roots(_scope_text(denial.get("category", "")))
-            need = min(2, len(subject)) if subject else 3
-            if not subject:
-                subject = distinct_roots(_scope_text(denial["question"]))
+            found = denial_subject(denial)
+            if found["mode"] not in ("word", "phrase"):
+                continue
+            subject = distinct_roots(found["subject"])
+            need = min(2, len(subject)) if found["kind"] == "gap" else min(3, len(subject))
             shared = fact_roots & subject
             if shared and len(shared) >= need:
-                conflicts.append({"fact": text, "denied_question": denial["question"], "shared": sorted(shared)})
+                conflicts.append({"fact": text, "denied_question": str(denial.get("question") or denial.get("category") or ""),
+                                  "shared": sorted(shared)})
                 break
     return conflicts
+
+
+# (#677) The words that frame a question and say nothing about its subject: "Have you ever done ...?", "Do you have any experience with ...?"
+_QUESTION_FRAME = {
+    "have", "has", "had", "do", "does", "did", "you", "your", "ever", "any", "done", "doing", "been", "be", "are", "is", "were", "was",
+    "experience", "experienced", "worked", "working", "work", "use", "used", "using", "with", "of", "in", "for", "a", "an", "the", "some",
+    "familiar", "knowledge", "skill", "skills", "kind", "kinds", "type", "types", "sort", "this", "that", "these", "those",
+}
+# (#677) Gap names that name no qualification. A denial whose gap name holds only these words is matched by its question instead.
+_AMBIGUOUS_SUBJECT_ROOTS = _GENERAL_ROOTS | {_root(w) for w in (
+    "general", "other", "others", "misc", "miscellaneous", "various", "additional", "more", "none", "unknown", "anything", "items",
+    "skills", "skill", "experience", "tools", "tool", "software", "technology", "technologies", "knowledge", "concepts", "methods",
+    "processes", "areas", "topics")}
+
+
+def denial_subject(denial: dict) -> dict:
+    """(#677) What a No answer is about, as {"subject", "kind", "mode"}.
+
+    kind "gap": the gap name names something ("Video editing (preferred)" gives "Video editing"). A generic label such as "Other"
+    does not, and falls through to the question. kind "question": the question's subject, without its framing ("Have you ever done
+    video editing?" gives "video editing").
+
+    mode "word": one distinctive word, matched as a whole word. A gap name, or a question's word that is capitalized inside the
+    question ("Photoshop"), is matched this way. mode "phrase": several words, matched as the phrase or by a paraphrase that
+    covers every distinctive word. mode "review": nothing names a qualification, or a question's only word is lowercase and could be
+    ordinary wording ("taught"). A review denial is not matched against the résumé; it is listed for the member to check (denial_review)."""
+    gap = " ".join(_TOKEN.findall(_scope_text(str(denial.get("category") or ""))))
+    if any(root not in _AMBIGUOUS_SUBJECT_ROOTS for root in distinct_roots(gap)):
+        return {"subject": gap, "kind": "gap", "mode": "word" if len(distinct_roots(gap)) == 1 else "phrase"}
+    words = _TOKEN.findall(_scope_text(str(denial.get("question") or "")))
+    start, end = 0, len(words)
+    while start < end and words[start].lower() in _QUESTION_FRAME:
+        start += 1
+    while end > start and words[end - 1].lower() in _QUESTION_FRAME:
+        end -= 1
+    subject = " ".join(words[start:end])
+    roots = distinct_roots(subject)
+    if not roots:
+        return {"subject": "", "kind": "question", "mode": "review"}
+    if len(roots) > 1:
+        return {"subject": subject, "kind": "question", "mode": "phrase"}
+    capitalized = start > 0 and words[start][:1].isupper()  # the first word of a question is capitalized whatever it is
+    return {"subject": subject, "kind": "question", "mode": "word" if capitalized else "review"}
+
+
+def denied_subjects(denials: list[dict] | None) -> list[dict]:
+    """(#677) The subjects the candidate's No answers name, each once, in the order asked. The résumé is checked against these on both
+    the planned and the unavailable-plan paths. Denials that name nothing specific are left to denial_review."""
+    subjects: list[dict] = []
+    seen: set[str] = set()
+    for denial in denials or []:
+        found = denial_subject(denial)
+        if found["mode"] in ("word", "phrase") and found["subject"].lower() not in seen:
+            seen.add(found["subject"].lower())
+            subjects.append(found)
+    return subjects
+
+
+def denial_review(denials: list[dict] | None) -> list[dict]:
+    """(#677) The No answers that name no specific qualification. They are not matched, so they are listed in claim_review for the member
+    to check by hand, instead of being struck on a guess or passed silently. Returned in the shape find_claim_issues uses."""
+    return [
+        {"where": "denied answer",
+         "problem": "a No answer names no specific qualification, so the résumé was not checked against it; check the résumé for it by hand",
+         "text": str(denial.get("question") or denial.get("category") or "")}
+        for denial in denials or [] if denial_subject(denial)["mode"] == "review"
+    ]
+
+
+def sentence_names_denial(text: str, found: dict, evidence_stems: set[str]) -> bool:
+    """(#677) Does this text (a sentence, a headline part or a skill) name a denied subject? A single word matches as a whole word. A
+    gap-name phrase matches as sentence_claims_term does. A question phrase matches when its words appear in a row, or when the text
+    holds every one of its distinctive words, one of them not in the candidate's evidence."""
+    subject = found["subject"]
+    if found["mode"] == "word":
+        root = next(iter(distinct_roots(subject)))
+        return any(_root(w) == root for w in _TOKEN.findall((text or "").lower()))
+    if found["kind"] == "gap":
+        return sentence_claims_term(text, subject, evidence_stems)
+    phrase = [_root(w) for w in _TOKEN.findall(subject.lower())]
+    words = [_root(w) for w in _TOKEN.findall((text or "").lower())]
+    if any(words[i:i + len(phrase)] == phrase for i in range(len(words) - len(phrase) + 1)):
+        return True
+    stems = _stems(subject)
+    return stems <= _stems(text or "") and bool(stems - evidence_stems)
+
+
+def find_denied_issues(resume: dict, subjects: list[dict], evidence_text: str = "") -> list[dict]:
+    """(#677) Every résumé unit (summary, headline, bullet) that names a denied subject, in the shape find_claim_issues uses."""
+    issues: list[dict] = []
+    evidence_stems = _stems(evidence_text)
+    for where, text in _claim_units(resume):
+        for found in subjects:
+            if sentence_names_denial(text, found, evidence_stems):
+                issues.append({"where": where, "problem": f"denied qualification: \"{found['subject']}\" was answered No; remove it, or say only what the evidence says", "text": text})
+                break
+    return issues
 
 
 def _claim_units(resume: dict) -> list[tuple[str, str]]:
@@ -337,6 +592,10 @@ _STRONG_VERBS = {
     # responsibility and relationship verbs: doing the work, or supervising / guiding / mentoring people, is more than helping or working beside them
     "performed": ("perform",), "executed": ("execut",), "supervised": ("supervis",), "guided": ("guid",), "mentored": ("mentor",),
     "coordinated": ("coordinat",), "administered": ("administ",),
+    # hands-on setup of systems: discussing, observing, training on or assisting with them is not configuring them (#620)
+    "configured": ("configur",),
+    # building a working system: discussing, planning or observing it is not having implemented it (#621)
+    "implemented": ("implement",),
 }
 _WEAK_STEMS = {
     "produced": ("record", "film"),
@@ -353,6 +612,8 @@ _WEAK_STEMS = {
     "supervised": ("assist", "help", "support", "contribut", "coordinat", "collaborat", "alongside"),
     "guided": ("assist", "help", "support", "contribut", "coordinat", "collaborat", "alongside"),
     "mentored": ("assist", "help", "support", "contribut", "coordinat", "collaborat", "alongside"),
+    "configured": ("discuss", "observ", "shadow", "particip", "train", "introduc", "overview", "exposure", "familiar", "assist", "help", "support", "contribut"),
+    "implemented": ("discuss", "observ", "shadow", "particip", "train", "introduc", "overview", "exposure", "familiar", "assist", "help", "support", "contribut", "plan", "propos"),
 }
 _WORD = re.compile(r"[a-z][a-z'-]*")
 

@@ -27,6 +27,8 @@ AI_ROUTES = {
     "/build-general-resume": ({"json": {"name": "N", "contact": "c@example.com"}}, "build_general_resume"),
     "/skill-scan": ({}, "start_skill_scan"),
     "/linkedin-build": ({"data": {"use_resume": "false"}}, "build_linkedin_draft"),
+    # #506, optional interview speech (off by default). A refused member still gets the consent answer, not the flag answer.
+    "/resume-question-speech": ({"json": {"question_id": "q1", "state_token": "x"}}, "synthesize_speech"),
 }
 
 

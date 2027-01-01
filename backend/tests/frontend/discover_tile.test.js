@@ -18,7 +18,8 @@ test("the Discover card starts hidden, with a Close button, and sits right under
 
 test("the Discover tile's button opens the card before pressing the real button, and Close hides it again", () => {
   assert.match(loginJs, /const card = target && \(target\.closest\("\.job-card"\) \|\| target\.closest\("\.resume-card"\)\);\s*if \(card\) \{ card\.hidden = false;/);
-  assert.match(loginJs, /getElementById\("job-close-btn"\)\.addEventListener\("click", \(\) => \{ document\.getElementById\("job-card"\)\.hidden = true; \}\)/);
+  // (#36) Close stops any dictation before it hides the card, so it is no longer a one-line handler. Pin the order instead.
+  assert.match(loginJs, /getElementById\("job-close-btn"\)\.addEventListener\("click", \(\) => \{\s*(\/\/[^\n]*\n\s*)?if \(typeof cancelJobVoiceInput === "function"\) cancelJobVoiceInput\(\{ quiet: true \}\);\s*(if \(typeof retireJobComparison === "function"\) retireJobComparison\(\);[^\n]*\n\s*)?document\.getElementById\("job-card"\)\.hidden = true;\s*\}\)/);
   assert.match(html, /data-tool-target="job-target-add-btn">\+ Add a job<\/button>/);
   assert.match(css, /\.job-card\[hidden\] \{ display: none; \}/);
 });
