@@ -129,7 +129,7 @@
         <li>The Career Profile pilot is for adults. By continuing you confirm that you are 18 or older.</li>
         <li>Read every line of any resume we build before you use it. If something is wrong or missing, tell us through the Contact page.</li>
         <li>When you use an AI feature, we send our AI provider, Anthropic, what that feature needs. That can be text you type or paste, the text we read from a resume you upload, details from your Career Profile, and your name and contact line when you build a resume. If you import a resume PDF and we can’t read any text from it, such as a scan, we send the whole PDF file. Please don’t enter ID numbers, bank details, or other people’s private information.</li>
-        <li><strong>If you delete your account.</strong> Your saved information is removed from our live database, and then your sign-in account is removed. This doesn’t cover any backups, or information already sent to Anthropic.</li>
+        <li><strong>If you delete your account.</strong> Your saved information is removed from our live database, and then your sign-in account is removed. If that last step doesn’t go through, email us for help. This doesn’t cover any backups, or information already sent to Anthropic.</li>
       </ul>
       <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
         <button type="button" id="consent-btn">I understand — create my Career Profile</button>
@@ -995,7 +995,7 @@
           <p class="hint">Download your information or delete your account anytime.</p>
           <button type="button" id="delete-account-start-btn" class="btn-secondary btn-danger-outline" aria-expanded="false" aria-controls="delete-account-panel">Delete my data and account</button>
           <section id="delete-account-panel" class="delete-panel" hidden aria-labelledby="delete-account-heading">
-            <h3 id="delete-account-heading">Delete everything?</h3>
+            <h3 id="delete-account-heading">Delete your data and account?</h3>
             <p>We remove the following from our live database, then delete your sign-in account.</p>
             <ul>
               <li>Your Career Profile: name, contact line, roles, education, certifications, skills, and languages</li>
@@ -1014,7 +1014,7 @@
               <input type="text" id="delete-confirm-input" name="delete-confirm" autocomplete="off" autocapitalize="characters" spellcheck="false" />
             </label>
             <div class="delete-actions">
-              <button type="button" id="delete-confirm-btn" class="btn-danger" disabled>Permanently delete everything</button>
+              <button type="button" id="delete-confirm-btn" class="btn-danger" disabled>Delete my data and account now</button>
               <button type="button" id="delete-cancel-btn" class="btn-secondary">Keep my account</button>
             </div>
             <p class="error" id="delete-error" role="alert" hidden></p>

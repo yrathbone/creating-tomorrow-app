@@ -152,7 +152,7 @@ test("if the server refuses, nothing is deleted: the sign-in account is untouche
   assert.match(w.els["delete-error"].textContent, /The database is busy\. Nothing was deleted/);
   assert.strictEqual(w.els["delete-confirm-btn"].disabled, false, "they can try again");
   assert.strictEqual(w.els["delete-cancel-btn"].disabled, false);
-  assert.strictEqual(w.els["delete-confirm-btn"].textContent, "Permanently delete everything");
+  assert.strictEqual(w.els["delete-confirm-btn"].textContent, "Delete my data and account now");
 });
 
 test("if the connection drops mid-request we do not claim either outcome", async () => {

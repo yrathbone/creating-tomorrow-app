@@ -68,15 +68,14 @@ test("no page on the site makes a retention, storage or anonymity promise that t
   const pages = htmlPages();
   assert.ok(pages.length > 15, "the whole site is checked");
   for (const p of pages) {
-    assert.doesNotMatch(text(read(p)), /(delete|deleted|deletes)[^.]*30 days|securely|free tools don’t keep|We do not keep your|fully anonymous|anonymous tools|not retained|straight away/i, p);
+    assert.doesNotMatch(text(read(p)), /(delete|deleted|deletes)[^.]*30 days|securely|free tools don’t keep|We do not keep your|fully anonymous|anonymous tools|not retained|straight away|permanently delete|delete everything/i, p);
   }
 });
 
 test("the consent screen and the Privacy page describe account deletion, resume drafts and the PDF case in the same words", () => {
   const consent = text(read("career/login.html"));
   for (const same of [
-    "If you delete your account. Your saved information is removed from our live database, and then your sign-in account is removed.",
-    "This doesn’t cover any backups, or information already sent to Anthropic.",
+    "If you delete your account. Your saved information is removed from our live database, and then your sign-in account is removed. If that last step doesn’t go through, email us for help. This doesn’t cover any backups, or information already sent to Anthropic.",
     "When you import a resume, we keep a draft of the details we find in it and your answers, before you confirm them, so you can come back to it.",
   ]) {
     assert.ok(privacy.includes(same), "Privacy: " + same);

@@ -79,7 +79,7 @@ function wireDeleteAccount() {
     const stop = (message) => {
       working = false;
       cancelBtn.disabled = false;
-      confirmBtn.textContent = "Permanently delete everything";
+      confirmBtn.textContent = "Delete my data and account now";
       showError(message);
       sync();
     };

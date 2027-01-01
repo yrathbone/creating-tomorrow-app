@@ -21,7 +21,7 @@ test("the consent screen has a pilot notice with the age line, the read-every-li
   assert.match(notice, /tell us through the Contact page/);
   assert.match(notice, /we send our AI provider, Anthropic, what that feature needs/);
   assert.match(notice, /ID numbers, bank details, or other people’s private information/);
-  assert.match(notice, /Your saved information is removed from our live database, and then your sign-in account is removed\. This doesn’t cover any backups, or information already sent to Anthropic\./);
+  assert.match(notice, /Your saved information is removed from our live database, and then your sign-in account is removed\. If that last step doesn’t go through, email us for help\. This doesn’t cover any backups, or information already sent to Anthropic\./);
   assert.strictEqual((notice.match(/backup/gi) || []).length, 1, "backups are named once, only to say that deletion does not cover them");
 });
 
