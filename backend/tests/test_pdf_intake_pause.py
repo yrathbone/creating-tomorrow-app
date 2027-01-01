@@ -234,6 +234,38 @@ class PausedAtTheRoutes(unittest.TestCase):
         self.assertEqual(res.headers.get("cache-control"), "no-store")
 
 
+class MessagesDoNotOfferAPdfWhilePaused(unittest.TestCase):
+    """Other refusals must not send a member to a file type that is refused. With the switch on, each message reads as it did."""
+
+    def setUp(self):
+        set_switch(self, None)
+        abuse_guard.reset()
+        self.addCleanup(abuse_guard.reset)
+        turnstile = mock.patch("turnstile.enabled", return_value=False)
+        turnstile.start()
+        self.addCleanup(turnstile.stop)
+        self.client = TestClient(main.app, raise_server_exceptions=False)
+        self.review = patch(self, main, "review_profile")
+
+    def test_an_unsupported_file_type_names_only_the_types_that_are_accepted(self):
+        res = self.client.post("/api/refine", files={"resume_file": ("resume.doc", b"synthetic", "application/msword")})
+        self.assertEqual(res.status_code, 400, res.text)
+        self.assertEqual(res.json()["detail"], "Unsupported file type: .doc (expected .docx or .txt)")
+
+    def test_an_empty_profile_review_does_not_ask_for_a_profile_pdf(self):
+        res = self.client.post("/api/profile-review", data={"headline": " "})
+        self.assertEqual(res.status_code, 400, res.text)
+        self.assertEqual(res.json()["detail"], "I need at least one screenshot or some pasted profile text before I can give you a useful review.")
+        self.review.assert_not_called()
+
+    def test_with_the_switch_on_both_messages_are_unchanged(self):
+        with mock.patch.dict(os.environ, {SWITCH: "1"}):
+            unsupported = self.client.post("/api/refine", files={"resume_file": ("resume.doc", b"synthetic", "application/msword")})
+            empty = self.client.post("/api/profile-review", data={"headline": " "})
+        self.assertEqual(unsupported.json()["detail"], "Unsupported file type: .doc (expected .docx, .pdf, or .txt)")
+        self.assertEqual(empty.json()["detail"], "I need at least one screenshot, some pasted profile text, or a profile PDF before I can give you a useful review.")
+
+
 class PausedAtTheCareerRoutes(OwnershipTestCase):
     """The signed-in résumé and LinkedIn routes refuse a PDF before extraction, the reader or the AI."""
 
@@ -277,6 +309,13 @@ class PausedAtTheCareerRoutes(OwnershipTestCase):
         self.assertEqual(res.json()["detail"], PAUSED_MESSAGE)
         self.reader.assert_not_called()
         build.assert_not_called()
+
+    def test_an_oversized_word_file_is_not_told_about_the_pdf_limit(self):
+        too_big = b"x" * (career_routes.MAX_UPLOAD_BYTES + 1)
+        res = self.call("POST", "/resume-start", self.a, files={"resume_file": ("resume.docx", too_big, "application/octet-stream")})
+        self.assertEqual(res.status_code, 413, res.text)
+        self.assertEqual(res.json()["detail"], "File too large (5 MB max).")
+        self.reader.assert_not_called()
 
     def test_resume_start_still_reads_a_word_file_while_paused(self):
         self.reader.side_effect = extractor.extract_text_async  # the real reader, so the Word file is actually read
