@@ -1,0 +1,113 @@
+/*
+ * Pilot pause on PDF intake, as the pages show it.
+ *
+ * The server decides. GET /api/pdf-intake-config says whether PDF intake is on (CT_PDF_INTAKE_ENABLED). The pages start in the
+ * pilot state, which is what the HTML already shows: Word and plain text only, with the PDF-only options hidden. Only an answer
+ * of "on" brings the PDF options back. If the answer cannot be read, the pages stay in the pilot state.
+ *
+ * A PDF picked while the pilot state is showing is cleared at once, and a plain message appears beside the field. The server
+ * refuses PDFs whatever a page shows, so this script helps the visitor; it is not the control.
+ *
+ * Markup this script reads (the HTML carries the pilot state, and this script adds the PDF options back when the server allows):
+ *   data-pdf-input                 a file input that takes a PDF when intake is on
+ *   data-pdf-enabled-accept="..."  the accept list to use when intake is on
+ *   data-pdf-enabled-text="..."    text to show when intake is on, in place of the element's own text
+ *   data-pdf-only                  hidden in the pilot state; shown when intake is on
+ *   data-pdf-paused-only           shown in the pilot state; hidden when intake is on
+ *
+ * The root element's data-pdf-intake attribute ("on" or "paused") is also read by guide.js.
+ */
+(function () {
+  "use strict";
+
+  var CONFIG_URL = "/api/pdf-intake-config";
+  var REFUSAL = "We can’t accept PDF files right now. Upload a Word (.docx) or plain text (.txt) file instead, or enter the information by hand.";
+
+  function each(selector, fn) {
+    Array.prototype.forEach.call(document.querySelectorAll(selector), fn);
+  }
+
+  function pdfIntakeOn() {
+    return document.documentElement.getAttribute("data-pdf-intake") === "on";
+  }
+
+  function looksLikePdf(file) {
+    var name = String(file.name || "").trim().toLowerCase();
+    var type = String(file.type || "").split(";")[0].trim().toLowerCase();
+    return name.slice(-4) === ".pdf" || type === "application/pdf";
+  }
+
+  function applyState(enabled) {
+    document.documentElement.setAttribute("data-pdf-intake", enabled ? "on" : "paused");
+    if (enabled) {
+      each("[data-pdf-input][data-pdf-enabled-accept]", function (input) {
+        input.setAttribute("accept", input.getAttribute("data-pdf-enabled-accept"));
+      });
+      each("[data-pdf-enabled-text]", function (el) {
+        el.textContent = el.getAttribute("data-pdf-enabled-text");
+      });
+      each("[data-pdf-only]", function (el) {
+        el.hidden = false;
+      });
+    }
+    each("[data-pdf-paused-only]", function (el) {
+      el.hidden = enabled;
+    });
+  }
+
+  function findNote(input) {
+    var anchor = input.closest("label") || input;
+    var next = anchor.nextElementSibling;
+    return next && next.hasAttribute("data-pdf-note") ? next : null;
+  }
+
+  function noteFor(input) {
+    var existing = findNote(input);
+    if (existing) return existing;
+    var anchor = input.closest("label") || input;
+    var note = document.createElement("p");
+    note.className = "error";
+    note.setAttribute("role", "alert");
+    note.setAttribute("data-pdf-note", "");
+    note.hidden = true;
+    anchor.insertAdjacentElement("afterend", note);
+    return note;
+  }
+
+  document.addEventListener("change", function (event) {
+    var input = event.target;
+    if (!input || input.type !== "file" || !input.hasAttribute("data-pdf-input")) return;
+    var file = input.files && input.files[0];
+    if (!pdfIntakeOn() && file && looksLikePdf(file)) {
+      event.stopImmediatePropagation(); // the page's own handler never sees the file
+      input.value = "";
+      var note = noteFor(input);
+      note.textContent = REFUSAL;
+      note.hidden = false;
+      return;
+    }
+    var shown = findNote(input);
+    if (shown) shown.hidden = true;
+  }, true);
+
+  function start() {
+    applyState(false); // the pilot state until the server says otherwise; the HTML already shows it
+    if (typeof fetch !== "function") return;
+    fetch(CONFIG_URL, { cache: "no-store", credentials: "same-origin" })
+      .then(function (response) {
+        return response.ok ? response.json() : null;
+      })
+      .then(function (config) {
+        applyState(!!config && config.pdf_intake_enabled === true);
+      })
+      .catch(function () {
+        applyState(false);
+      });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
