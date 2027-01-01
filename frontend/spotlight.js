@@ -12,6 +12,7 @@ const state = {
 let lastReviewData = null; // the most recent completed review, for the download button and for Compare
 let reviewEpoch = 0; // goes up when the review is cleared, so a late review reply is dropped
 let heldForSignIn = false; // what was typed or chosen is kept, out of sight, until the same account signs in again
+let heldAfterReview = false; // a finished review was on the page when the input was hidden: it is removed and does not come back
 let buildRunOwner = null; // the Build run that holds the Build button, from before its session check until its request settles
 
 function showError(el, message) {
@@ -146,6 +147,7 @@ const stepInput = document.getElementById("step-input");
 const stepLoading = document.getElementById("step-loading");
 const stepResults = document.getElementById("step-results");
 const inputError = document.getElementById("input-error");
+const restoreStatus = document.getElementById("restore-status"); // says once that hidden input is back
 
 const PROCESSING_MESSAGES = [
   "Got it. Let me look at how your profile tells your story.",
@@ -157,6 +159,7 @@ const PROCESSING_MESSAGES = [
 
 reviewBtn.addEventListener("click", async () => {
   inputError.hidden = true;
+  restoreStatus.textContent = "";
   reviewBtn.disabled = true; // before the account check below, so a second press cannot start a second review
 
   // Note the account in this tab before the review starts (a check of the session in this tab; nothing is sent), so a change
@@ -473,6 +476,12 @@ const ACCOUNT_CHANGED_MESSAGE = "The signed-in account changed, so the earlier r
 // The two sign-in sentences approved on #454. The second is only for a request that was certainly stopped before it was sent.
 const SIGN_IN_TO_CONTINUE_MESSAGE = "Sign in again to continue.";
 const NOTHING_SENT_MESSAGE = "We couldn’t verify your sign-in, so nothing was sent. Sign in again to continue.";
+// What the card adds under those sentences, and what the page says when the same account is back. The "unfinished review"
+// wording is used only when no finished review was on the page, so nothing suggests a removed review is coming back.
+const HIDDEN_UNFINISHED_DETAIL = "Your unfinished review is hidden. Sign in to the same account to continue. You’ll need to select Review again.";
+const HIDDEN_ENTERED_DETAIL = "What you entered for your review is hidden. Sign in to the same account to continue. You’ll need to select Review again.";
+const BACK_UNFINISHED_MESSAGE = "Your unfinished review is back. Check your details, then select Review.";
+const BACK_ENTERED_MESSAGE = "What you entered is back. Check your details, then select Review.";
 let knownAccount = null; // the last signed-in account this page has seen. It survives sign-out, so a switch to another account is still noticed
 let privateEpoch = 0; // goes up whenever private output is cleared, so a late response from before that is dropped
 
@@ -557,6 +566,7 @@ function clearReviewPage() {
   clearReview();
   heldForSignIn = false;
   hideSignInCard();
+  restoreStatus.textContent = "";
   state.screenshots = [];
   state.pdfFile = null;
   state.resumeFile = null;
@@ -579,6 +589,11 @@ function clearReviewPage() {
   setReviewBlock("step-input", false);
   inputError.hidden = true;
   inputError.textContent = "";
+}
+
+// Whether a review block is on the page, or would be when the person returns from the Build tab.
+function isReviewBlockShown(id) {
+  return reviewBlockState !== null && id in reviewBlockState ? !reviewBlockState[id] : !document.getElementById(id).hidden;
 }
 
 // Shows or hides a review block, or records the choice when the Build tab is open (its blocks are hidden and put back later).
@@ -616,10 +631,14 @@ function hasReviewInput() {
 
 // Puts the sign-in card where the review was. knownAccount stays, so the next sign-in is checked against it.
 function holdForSignIn(message) {
+  const reviewWasOnPage = isReviewBlockShown("step-results"); // read before the review is removed below
   clearPrivateOutput();
   clearReview();
   if (heldForSignIn) return; // the card is already there: its message, and anything being typed into it, stay
   heldForSignIn = true;
+  heldAfterReview = reviewWasOnPage;
+  document.getElementById("held-detail").textContent = heldAfterReview ? HIDDEN_ENTERED_DETAIL : HIDDEN_UNFINISHED_DETAIL;
+  restoreStatus.textContent = "";
   document.getElementById("build-email").value = ""; // the earlier account's email is not left on the page
   document.getElementById("compare-email").value = "";
   inputError.hidden = true;
@@ -650,6 +669,7 @@ function releaseHeldInput() {
   hideSignInCard();
   setReviewBlock("step-input", false);
   updateReviewButtonState();
+  restoreStatus.textContent = heldAfterReview ? BACK_ENTERED_MESSAGE : BACK_UNFINISHED_MESSAGE;
   if (focusWasOnCard && reviewBlockState === null) reviewBtn.focus();
 }
 
@@ -690,7 +710,7 @@ document.getElementById("held-start-over-btn").addEventListener("click", () => {
 // A second tab on this page. It drafts LinkedIn section wording from the signed-in person's saved Career Profile, and
 // optionally from one resume for this request only. Nothing is saved or posted. No token is kept on this page: each request
 // uses the session checked at that click. The review sections are hidden while this tab is open and put back as they were.
-const REVIEW_BLOCKS = ["step-input", "step-signin", "step-loading", "step-results", "profile-compare-block"];
+const REVIEW_BLOCKS = ["step-input", "restore-status", "step-signin", "step-loading", "step-results", "profile-compare-block"];
 let reviewBlockState = null;
 
 function showSpotlightTab(tab) {

@@ -23,6 +23,10 @@ const SESSION_ENDED = "Your session has ended. Please sign in again.";
 const ACCOUNT_CHANGED_PREFIX = "The signed-in account changed";
 const SIGN_IN_TO_CONTINUE = "Sign in again to continue.";
 const NOTHING_SENT = "We couldn’t verify your sign-in, so nothing was sent. Sign in again to continue.";
+const HIDDEN_UNFINISHED = "Your unfinished review is hidden. Sign in to the same account to continue. You’ll need to select Review again.";
+const HIDDEN_ENTERED = "What you entered for your review is hidden. Sign in to the same account to continue. You’ll need to select Review again.";
+const BACK_UNFINISHED = "Your unfinished review is back. Check your details, then select Review.";
+const BACK_ENTERED = "What you entered is back. Check your details, then select Review.";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function settle() {
@@ -176,6 +180,7 @@ function makeHarness({ store = new Map() } = {}) {
     },
   };
   el("step-signin").hidden = true;
+  el("step-results").hidden = true; // as in spotlight.html: no review is on the page at first
   vm.createContext(context);
   operationKeys.load(context); // spotlight.html loads career/js/operationKeys.js before spotlight.js
   vm.runInContext(source, context);
@@ -1024,4 +1029,79 @@ test("a page clear while Build is still checking the session means nothing is se
   await settle();
   assert.equal(builds(h).length, 0);
   assert.equal(h.el("build-run-btn").disabled, false);
+});
+
+// --- What the card and the restored page say (#712 wording) ---------------------------------------------------------------
+
+test("an unfinished review that is hidden for sign-in is described, and the approved sentence stays as it was", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  assert.equal(h.el("held-message").textContent, NOTHING_SENT);
+  assert.equal(h.el("held-detail").textContent, HIDDEN_UNFINISHED);
+  assert.equal(h.el("restore-status").textContent, "", "nothing is announced as restored while it is still hidden");
+});
+
+test("the same account is told its unfinished review is back, until Review is selected", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  await signInOnTheCard(h, USER_A);
+  assert.equal(h.el("restore-status").textContent, BACK_UNFINISHED);
+  h.fire("review-btn");
+  assert.equal(h.el("restore-status").textContent, "", "cleared as soon as Review is selected");
+  await settle();
+});
+
+test("when a finished review was on the page, neither message says that a review is coming back", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.auth.session = null;
+  h.fire("tab-build"); // the session check there notices the expired sign-in
+  await settle();
+  h.fire("tab-review");
+  await settle();
+  assert.equal(h.el("held-message").textContent, SIGN_IN_TO_CONTINUE);
+  assert.equal(h.el("held-detail").textContent, HIDDEN_ENTERED);
+  await signInOnTheCard(h, USER_A);
+  assert.equal(h.el("restore-status").textContent, BACK_ENTERED);
+  assert.ok(!visible(h, "step-results"), "the finished review is not back");
+});
+
+test("nothing is announced as restored for a different account or after Start a new review", async () => {
+  const other = makeHarness();
+  await typedThenExpired(other);
+  await pressReview(other);
+  await signInOnTheCard(other, USER_B);
+  assert.equal(other.el("restore-status").textContent, "");
+
+  const dropped = makeHarness();
+  await typedThenExpired(dropped);
+  await pressReview(dropped);
+  dropped.fire("held-start-over-btn");
+  await settle();
+  assert.equal(dropped.el("restore-status").textContent, "");
+  assert.equal(dropped.el("paste-about").value, "");
+});
+
+test("a sign-in that expires again removes the earlier restored message", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  await signInOnTheCard(h, USER_A);
+  h.auth.session = null;
+  h.fire("tab-build");
+  await settle();
+  assert.equal(h.el("restore-status").textContent, "");
+});
+
+test("the card warns before Start a new review, and both new messages are wired for screen readers", () => {
+  const html = fs.readFileSync(path.join(FRONTEND, "spotlight.html"), "utf8");
+  assert.match(html, /id="held-message"[^>]*aria-describedby="held-detail"/);
+  assert.match(html, /<p class="hint" id="held-detail"><\/p>/);
+  assert.match(html, /id="held-start-over-btn"[^>]*aria-describedby="held-start-over-note"/);
+  assert.match(html, /<p class="hint" id="held-start-over-note">Starting a new review clears your unfinished text and files from this page\.<\/p>/);
+  // The status sits outside the cards, so it is on the page (and can be announced) when the input card comes back.
+  assert.match(html, /<\/section>\s*(?:<!--[^>]*-->\s*)?<p class="hint" id="restore-status" role="status"><\/p>/);
 });

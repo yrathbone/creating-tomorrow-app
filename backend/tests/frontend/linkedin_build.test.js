@@ -48,7 +48,7 @@ test("no token is kept on the page, and nothing about the build is written to br
 });
 
 test("the review sections are put away while the build tab is open, and back as they were when the review tab returns", () => {
-  assert.match(js, /const REVIEW_BLOCKS = \["step-input", "step-signin", "step-loading", "step-results", "profile-compare-block"\];/);
+  assert.match(js, /const REVIEW_BLOCKS = \["step-input", "restore-status", "step-signin", "step-loading", "step-results", "profile-compare-block"\];/);
   assert.match(buildPart, /reviewBlockState\[id\] = el\.hidden;\s*el\.hidden = true;/);
   assert.match(buildPart, /el\.hidden = reviewBlockState\[id\];/);
 });
