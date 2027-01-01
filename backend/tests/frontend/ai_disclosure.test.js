@@ -60,3 +60,27 @@ test("neither page makes a blanket storage, deletion-timing or anonymity claim",
   assert.match(privacy, /This doesn’t cover any backups, or information already sent to Anthropic\./);
   assert.match(privacy, /We don’t promise when Anthropic deletes it\./);
 });
+
+const htmlPages = (dir = FE) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+  e.isDirectory() ? htmlPages(path.join(dir, e.name)) : e.name.endsWith(".html") ? [path.relative(FE, path.join(dir, e.name))] : []);
+
+test("no page on the site makes a retention, storage or anonymity promise that the Privacy page does not make", () => {
+  const pages = htmlPages();
+  assert.ok(pages.length > 15, "the whole site is checked");
+  for (const p of pages) {
+    assert.doesNotMatch(text(read(p)), /(delete|deleted|deletes)[^.]*30 days|securely|free tools don’t keep|We do not keep your|fully anonymous|anonymous tools|not retained|straight away/i, p);
+  }
+});
+
+test("the consent screen and the Privacy page describe account deletion, resume drafts and the PDF case in the same words", () => {
+  const consent = text(read("career/login.html"));
+  for (const same of [
+    "If you delete your account. Your saved information is removed from our live database, and then your sign-in account is removed.",
+    "This doesn’t cover any backups, or information already sent to Anthropic.",
+    "When you import a resume, we keep a draft of the details we find in it and your answers, before you confirm them, so you can come back to it.",
+  ]) {
+    assert.ok(privacy.includes(same), "Privacy: " + same);
+    assert.ok(consent.includes(same), "consent: " + same);
+  }
+  assert.match(consent, /If you import a resume PDF and we can’t read any text from it, such as a scan, we send the whole PDF file\./);
+});

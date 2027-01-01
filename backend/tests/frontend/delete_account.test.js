@@ -125,7 +125,7 @@ test("happy path: server first, then the sign-in account, then a plain confirmat
   assert.strictEqual(w.els["step-profile"].hidden, true);
   assert.strictEqual(w.els["nav-signout"].hidden, true);
   assert.strictEqual(w.els["step-deleted"].hidden, false);
-  assert.match(w.els["deleted-message"].textContent, /sign-in account have been permanently deleted/);
+  assert.match(w.els["deleted-message"].textContent, /removed from our live database, and your sign-in account has been removed/);
 });
 
 test("if only the sign-in account could not be removed, we say so plainly and give the way to finish", async () => {
@@ -134,7 +134,7 @@ test("if only the sign-in account could not be removed, we say so plainly and gi
   await w.els["delete-confirm-btn"].click();
   assert.strictEqual(w.els["step-deleted"].hidden, false);
   assert.strictEqual(w.els["step-profile"].hidden, true);
-  assert.match(w.els["deleted-message"].textContent, /saved data has been permanently deleted/);
+  assert.match(w.els["deleted-message"].textContent, /saved information has been removed from our live database, and you have been signed out/);
   assert.match(w.els["deleted-message"].textContent, /couldn['’]t remove your sign-in account/);
   assert.match(w.els["deleted-message"].textContent, /yovanarathbone@creatingtomorrow\.net/);
   assert.ok(w.log.includes("keys-cleared"), "signed out either way");
