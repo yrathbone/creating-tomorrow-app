@@ -94,7 +94,14 @@ test("every footer has Terms first in its legal row, one Privacy link under the 
     if (!m) continue;
     if (name.startsWith("career/")) { assert.match(m[1], /Career Profile is an early, invite-only preview/); continue; }
     assert.match(m[1], /^<span class="h5-nosave">(?:We (?:don’t store|do not keep) your [a-z ]+|Our free tools (?:don’t keep|do not keep) your [a-z ]+)<\/span>/, name + " opens with the underlined promise");
-    assert.match(m[1], /deletes (them|it) within 30 days\.$/, name + " says when the provider deletes it");
+    if (name === "spotlight") {
+      // Draft privacy wording (#714): the My LinkedIn footer names the provider and promises no deletion time, because the
+      // account's own retention terms are not verified. The other pages keep the older sentence until the owner decides.
+      assert.match(m[1], /We send what you share to our AI provider, Anthropic, to create your result\.$/, name + " names the provider");
+      assert.ok(!/delet|30 days|securely/.test(m[1]), name + " no unverified claim");
+    } else {
+      assert.match(m[1], /deletes (them|it) within 30 days\.$/, name + " says when the provider deletes it");
+    }
     assert.ok(!/always/.test(m[1]), name + " never says 'always'");
     assert.ok(!/typically deleted|don't save/.test(m[1]), name + " no old wording");
   }
