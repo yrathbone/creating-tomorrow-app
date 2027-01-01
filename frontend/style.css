@@ -3288,6 +3288,7 @@ main.dashboard-main {
 /* intro + privacy notes */
 .spotlight-page #step-input .guide-intro-line { background: linear-gradient(135deg, #e8f1fb 0%, #fff6e3 100%); border-radius: 12px; padding: 1rem 1.1rem; }
 .spotlight-page #step-input .privacy-note { background: #eef6f0; border: 1px solid #b6dcc1; border-left: 5px solid #1f7a3f; border-radius: 10px; color: #2d4a38; }
+.spotlight-page #restore-status:empty { margin: 0; }
 
 /* --- One look across the home page, dashboard and LinkedIn pages --------- */
 /* Same headline treatment as the home hero: heavy, tight, navy then gold. */
