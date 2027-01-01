@@ -5,7 +5,8 @@
  * pilot state, which is what the HTML already shows: Word and plain text only, with the PDF-only options hidden. Only an answer
  * of "on" brings the PDF options back. If the answer cannot be read, the pages stay in the pilot state.
  *
- * A PDF picked while the pilot state is showing is cleared at once, and a plain message appears beside the field. The server
+ * A PDF picked while the pilot state is showing is cleared at once, and a plain message appears beside the field. The page's
+ * own change handler then runs and finds the field empty, so it also forgets a file it kept from an earlier pick. The server
  * refuses PDFs whatever a page shows, so this script helps the visitor; it is not the control.
  *
  * Markup this script reads (the HTML carries the pilot state, and this script adds the PDF options back when the server allows):
@@ -79,8 +80,7 @@
     if (!input || input.type !== "file" || !input.hasAttribute("data-pdf-input")) return;
     var file = input.files && input.files[0];
     if (!pdfIntakeOn() && file && looksLikePdf(file)) {
-      event.stopImmediatePropagation(); // the page's own handler never sees the file
-      input.value = "";
+      input.value = ""; // before the page's own handler runs: it sees an empty field, never the PDF
       var note = noteFor(input);
       note.textContent = REFUSAL;
       note.hidden = false;
