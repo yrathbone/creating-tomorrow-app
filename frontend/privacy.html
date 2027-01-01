@@ -55,24 +55,40 @@
 
     <h2>The short version</h2>
     <ul>
-      <li>The free tools don’t need an account. What you paste or upload is sent to our AI provider to write your result. We don’t save it in our database.</li>
-      <li>A Career Profile is optional. If you create one, we save what you choose to confirm so you don’t have to start over each time.</li>
+      <li>The free tools don’t need an account. We send what you share to our AI provider, Anthropic, to create your result. Using them without an account doesn’t create a Career Profile.</li>
+      <li>A Career Profile is optional. If you create one, we save the details you confirm, the work you create, and some work in progress, so you don’t have to start over each time. Its AI features send Anthropic the details they need.</li>
       <li>We don’t sell your information, and we don’t run advertising or analytics trackers.</li>
-      <li>You can ask us to delete your account and everything saved in it.</li>
+      <li>You can delete your account yourself, or ask us to do it for you.</li>
     </ul>
 
     <h2>Using the free tools without an account</h2>
-    <p>You may paste or upload a resume, a job posting, or details from your LinkedIn profile. We send that text securely to our AI provider (Anthropic) so it can write your result. The provider typically deletes it from its systems within 30 days. We keep a copy of what you paste into a job comparison (the job posting text) with that comparison, until you delete the comparison or your account. We do not keep the uploaded file itself. Files you download, such as a .docx resume, are created when you ask and handed straight back to you.</p>
+    <p>You may type, paste, or upload a resume, a job posting, or details from your LinkedIn profile, including screenshots. To create your result, we send our AI provider, Anthropic:</p>
+    <ul>
+      <li>Text you type or paste.</li>
+      <li>The text we read from a document you upload.</li>
+      <li>Screenshots you add to the LinkedIn review, sent as pictures.</li>
+      <li>The whole PDF file, if you upload a LinkedIn profile PDF and we can’t read any text from it, such as a scan.</li>
+    </ul>
+    <p>Anthropic handles what we send under its own terms. We don’t promise when Anthropic deletes it. Files you download, such as a .docx resume, are created when you ask and handed straight back to you.</p>
 
     <h2>If you create a Career Profile</h2>
-    <p>Career Profile is in beta testing and is by invitation only for now. It is for adults: you must be 18 or older to create one. Creating one is your choice, and you agree to it on screen before anything is saved.</p>
+    <p>Career Profile is in beta testing and is by invitation only for now. It is for adults: you must be 18 or older to create one. Creating one is your choice, and you agree to it on screen before we create it.</p>
     <ul>
-      <li><strong>Sign-in.</strong> Your email and password are handled by Amazon Cognito (Amazon Web Services). We never see or store your password. Our own database holds an anonymous account ID that links your Career Profile to your sign-in, and the time you agreed to save one.</li>
-      <li><strong>What we save.</strong> The things you choose to confirm: your name, contact line and any links you add, such as LinkedIn, GitHub or a website (the links show on your dashboard and print in the contact line of resumes you build), roles, education, certifications, skills and languages. Your job comparisons and skill scans, including the job posting text you pasted into them, until you delete them or your account. The resumes you build, until you delete them or your account. Your interview answers while you are building a resume, until you save or discard that draft. Your applications in the tracker, including any interviews you add to them (date, time, who the interview is with and your notes), until you delete the application or your account. You don’t need to name the person you are meeting: a first name or job title is enough.</li>
-      <li><strong>Uploaded files.</strong> The original resume file you upload isn’t kept after we read the text from it.</li>
+      <li><strong>Sign-in.</strong> Your email and password are handled by Amazon Cognito (Amazon Web Services). We never see or store your password. Our own database holds an account ID that links your Career Profile to your sign-in, and the time you agreed to save one.</li>
+      <li><strong>What we save.</strong> The things you choose to confirm: your name, contact line and any links you add, such as LinkedIn, GitHub or a website (the links show on your dashboard and print in the contact line of resumes you build), roles, education, certifications, skills and languages. Your job comparisons and skill scans, including the job posting text you pasted into them. The resumes you build. Your applications in the tracker, including any interviews you add to them (date, time, who the interview is with and your notes). You don’t need to name the person you are meeting: a first name or job title is enough.</li>
+      <li><strong>Your answers and work in progress.</strong> When you answer questions for a job comparison or a tailored resume, we may keep your answers with that work. When you import a resume, we keep a draft of the details we find in it and your answers, before you confirm them, so you can come back to it. Saving a resume doesn’t erase the answers kept with its job comparison.</li>
+      <li><strong>What AI features send.</strong> When you use an AI feature in your dashboard, we send Anthropic what that feature needs. That can be:
+        <ul>
+          <li>Text you type or paste, such as a job posting or your answers to follow-up questions.</li>
+          <li>The text we read from a resume you upload.</li>
+          <li>Details from your Career Profile, such as your roles, skills, education, and certifications.</li>
+          <li>Your name and contact line, including any links on it, when you build a resume.</li>
+          <li>The whole PDF file, if you import a resume PDF and we can’t read any text from it, such as a scan.</li>
+        </ul>
+      </li>
       <li><strong>AI suggestions.</strong> AI may suggest career information from what you provide. A suggestion doesn’t become part of your saved evidence until you confirm it.</li>
-      <li><strong>If you delete your account.</strong> Your saved information is removed from our live database straight away, and then we remove your sign-in account. If that last step doesn’t go through, email us and we’ll remove it for you.</li>
-      <li><strong>Where it lives.</strong> In a database run for us by our hosting provider, Render. Only your own signed-in account can read your Career Profile.</li>
+      <li><strong>If you delete your account.</strong> Your saved information is removed from our live database, and then your sign-in account is removed. If that last step doesn’t go through, email us for help. This doesn’t cover any backups, or information already sent to Anthropic.</li>
+      <li><strong>Where it lives.</strong> In a database run for us by our hosting provider, Render. The site shows a Career Profile only to the account it belongs to.</li>
     </ul>
 
     <h2>Who else handles information to run the site</h2>
@@ -93,7 +109,7 @@
     <h2>Your choices</h2>
     <ul>
       <li>You can review and edit everything in your Career Profile from your dashboard.</li>
-      <li>You can delete your account and everything saved with it yourself: sign in, find <strong>Your Data</strong> at the bottom of your dashboard, and choose <strong>Delete my data and account</strong>. It first offers a backup you can download, asks you to type DELETE, then removes from our live database your saved Career Profile, job comparisons and skill scans, resumes, applications and their interviews, and drafts, and removes your sign-in account. This cannot be undone. Copies you have downloaded or shared yourself are not removed by deleting your account.</li>
+      <li>You can delete your account yourself: sign in, find <strong>Your Data</strong> at the bottom of your dashboard, and choose <strong>Delete my data and account</strong>. It first offers a backup you can download, asks you to type DELETE, then removes from our live database your saved Career Profile, job comparisons and skill scans, resumes, applications and their interviews, and drafts, and removes your sign-in account. This cannot be undone. Copies you have downloaded or shared yourself are not removed by deleting your account.</li>
       <li>You can also ask what we hold about you, or ask us to delete your data for you, by emailing <a href="mailto:yovanarathbone@creatingtomorrow.net">yovanarathbone@creatingtomorrow.net</a>.</li>
     </ul>
 

@@ -9,7 +9,7 @@ One colour per job, so a visitor learns what a button does from its colour. Appr
 | **Green** (solid) | `#1F7A3F`, hover `#16602F` | explore and compare, and Add a link on the resume header | Career Tools (hero button, opens the Guide popup), Compare to my Career Profile, Explore these with me, Scan for missing skills, Analyze my resume, Review my profile, Prepare me, Add a link |
 | **Crimson** (solid) | `#C8102E`, hover `#8F0B22` | the one action that builds your document | Build my resume, Generate my resume, Build my elevated resume |
 | **Outline** (blue border, white fill) | cobalt border | secondary or neutral | Cancel, Skip this job, Compare a different job, Make this my default |
-| **Delete** (outline, red text) | `#B93030` | permanent or destructive | Permanently delete everything, the Remove and Delete buttons on cards |
+| **Delete** (outline, red text) | `#B93030` | permanent or destructive | Delete my data and account now, the Remove and Delete buttons on cards |
 
 Rules:
 - Crimson is reserved for building the document. Because Delete is outlined, a solid red always means Build.

@@ -18,8 +18,8 @@ function deleteConfirmationMatches(text) {
 
 function deletedMessage(accountRemoved) {
   return accountRemoved
-    ? "Your saved data and your sign-in account have been permanently deleted. If you ever want to use the Career Profile again, you’re welcome to create a new account."
-    : "Your saved data has been permanently deleted and you have been signed out. We couldn’t remove your sign-in account automatically. Email " + DELETE_CONTACT_EMAIL + " and we’ll remove it for you.";
+    ? "Your saved information has been removed from our live database, and your sign-in account has been removed. If you ever want to use the Career Profile again, you’re welcome to create a new account."
+    : "Your saved information has been removed from our live database, and you have been signed out. We couldn’t remove your sign-in account automatically. Email " + DELETE_CONTACT_EMAIL + " for help.";
 }
 
 // The server answered "no": it rolls back as one transaction, so nothing was deleted.
@@ -79,7 +79,7 @@ function wireDeleteAccount() {
     const stop = (message) => {
       working = false;
       cancelBtn.disabled = false;
-      confirmBtn.textContent = "Permanently delete everything";
+      confirmBtn.textContent = "Delete my data and account now";
       showError(message);
       sync();
     };
