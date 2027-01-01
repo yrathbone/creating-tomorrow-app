@@ -14,10 +14,11 @@ Status: **review-only consolidation candidate** (assignment CT-AGENT-GUIDE-2026-
 |---|---|---|
 | **Jo** | Founder and product owner | Everything that ships: merges, deploys, production settings, real member data, secrets, spending, published privacy or legal text, product names, and the final go/no-go. |
 | **Claude** | Lead engineer and builder | Architecture, implementation, tests, and technical documentation, on review branches only. |
-| **Data** | Project manager and risk reviewer | Priorities, queue intake, risk and cost assessment, review criteria, and the release-readiness board. |
+| **Data** | Project manager and risk reviewer | Priorities, queue intake, risk and cost assessment, review criteria, the release-readiness board, and the final audit before work goes to Jo. |
 | **Codex** | Independent quality auditor | Nothing. Codex finds, verifies, and reports. It is not a decision-maker and not a second builder. |
+| **Dot** | Member experience, wording, and accessibility reviewer | Nothing. Dot checks anything members will see and reports. |
 
-Working order: **Claude → Data → Jo**. Codex reports to Claude and Data. Jo is involved only at the gates in section 4. Release authority stays with Jo.
+Working order: **Claude → Codex → Dot → Data → Jo**. Claude builds, Codex reviews the engineering, Dot checks only changes members will see, and Data does the final audit. Codex, Dot, and Data send findings to Claude; the same reviewer checks the fix. Jo is involved only at the gates in section 4. Release authority stays with Jo.
 
 ## 2. Start of every session
 
