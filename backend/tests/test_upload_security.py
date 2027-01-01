@@ -15,6 +15,7 @@ from docx.shared import Pt, RGBColor
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from pypdf import PdfWriter
+from pypdf.actions import JavaScript
 
 import extractor
 import upload_screen
@@ -90,7 +91,7 @@ class B_PdfFilesWithActiveContentAreRefused(unittest.TestCase):
     def test_javascript_added_with_the_library(self):
         w = PdfWriter()
         w.add_blank_page(width=200, height=200)
-        w.add_js("app.alert('hi');")
+        w.add_open_action(JavaScript("app.alert('hi');"))
         buf = io.BytesIO()
         w.write(buf)
         self.refused(buf.getvalue())

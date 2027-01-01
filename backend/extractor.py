@@ -13,6 +13,7 @@ import zipfile
 
 import ftfy
 
+import pdf_intake
 import upload_screen
 
 # Uploaded files are untrusted. A small .docx can unpack to gigabytes (a "zip bomb") and a PDF can have thousands of pages;
@@ -89,6 +90,7 @@ def extract_pdf_text(file_obj: io.BytesIO) -> str:
 
 
 def extract_text(filename: str, content: bytes) -> str:
+    pdf_intake.check_upload(filename, None, content)  # while PDF intake is paused, a PDF is refused before any reader runs
     suffix = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     file_obj = io.BytesIO(content)
 
@@ -100,7 +102,8 @@ def extract_text(filename: str, content: bytes) -> str:
         elif suffix == "txt":
             text = content.decode("utf-8", errors="replace")
         else:
-            raise ValueError(f"Unsupported file type: .{suffix} (expected .docx, .pdf, or .txt)")
+            expected = ".docx, .pdf, or .txt" if pdf_intake.pdf_intake_enabled() else ".docx or .txt"
+            raise ValueError(f"Unsupported file type: .{suffix} (expected {expected})")
     except ValueError:
         raise
     except Exception as e:
@@ -127,7 +130,7 @@ def extract_text(filename: str, content: bytes) -> str:
 
 def _worker_env() -> dict:
     """The child gets no secrets: a bug in a file reader cannot read the AI key or any other setting."""
-    keep = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "LANG", "LC_ALL", "VIRTUAL_ENV", "PYTHONPATH")
+    keep = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "LANG", "LC_ALL", "VIRTUAL_ENV", "PYTHONPATH", pdf_intake.PDF_INTAKE_ENV)
     env = {k: os.environ[k] for k in keep if k in os.environ}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
@@ -183,6 +186,7 @@ async def _read_in_child(filename: str, content: bytes) -> str:
 
 async def extract_text_async(filename: str, content: bytes) -> str:
     """Reads an upload without risk to the web server: in a separate, limited process that is killed on a timeout."""
+    pdf_intake.check_upload(filename, None, content)  # refused before a child process is started or a file is read in this process
     if os.environ.get("CT_ISOLATE_PARSING", "1") == "0":
         from starlette.concurrency import run_in_threadpool
         try:

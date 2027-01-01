@@ -1,7 +1,8 @@
 """PDF reading: pinned to a patched pypdf, still reads real resumes, and handles bad files in a controlled way.
 
 Why this file exists: pypdf 6.19.0 had 18 published security advisories (infinite loops, long runtimes and large memory use on
-crafted files; fixed in 6.21.4). These tests keep the pin from slipping back and check how our own reader behaves.
+crafted files; fixed in 6.21.4). Later releases added more limits, so the floor below moves up with them. These tests keep
+the pin from slipping back and check how our own reader behaves.
 
 Safety rule for this file: anything that feeds a hostile or malformed file to the parser runs in a SEPARATE PROCESS with a hard
 external timeout (and, where the system supports it, a memory limit), so a parser that hangs or balloons fails one test quickly
@@ -29,7 +30,7 @@ from tests.test_ownership import OwnershipTestCase
 
 BACKEND = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 REQUIREMENTS = os.path.join(BACKEND, "requirements.txt")
-MIN_SAFE_PYPDF = (6, 21, 4)  # the first release with no published advisory affecting how we use pypdf (checked 2026-11-01)
+MIN_SAFE_PYPDF = (7, 4, 2)  # lowest accepted pin: the newest release with security fixes when checked (2027-01-01, upstream changelog)
 
 ISOLATED_TIMEOUT_SECONDS = 25
 ISOLATED_MEMORY_MB = 2048  # address-space cap for the child; only enforced where the OS supports it (Linux, i.e. CI)
@@ -155,9 +156,9 @@ class PinnedVersion(unittest.TestCase):
         self.assertIsNotNone(match, "requirements.txt must pin pypdf exactly (pypdf==X.Y.Z)")
         return match.group(1)
 
-    def test_the_pin_is_not_older_than_the_first_patched_release(self):
+    def test_the_pin_is_not_older_than_the_lowest_accepted_release(self):
         self.assertGreaterEqual(_version(self.pinned()), MIN_SAFE_PYPDF,
-                                "pypdf is pinned below the first release without published advisories; see this file's docstring")
+                                "pypdf is pinned below the lowest accepted release; see this file's docstring")
 
     @unittest.skipUnless(os.environ.get("CI") == "true", "only checked where the libraries are installed from the pins (GitHub CI)")
     def test_the_installed_pypdf_is_the_pinned_one(self):
