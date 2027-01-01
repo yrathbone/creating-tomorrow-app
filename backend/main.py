@@ -463,10 +463,12 @@ async def api_profile_review(
     pasted_text = "\n\n".join(pasted_parts)
 
     if not images and not pasted_text.strip() and not pdf_text.strip() and not pdf_document_b64:
-        raise HTTPException(
-            status_code=400,
-            detail="I need at least one screenshot, some pasted profile text, or a profile PDF before I can give you a useful review.",
+        inputs = (
+            "one screenshot, some pasted profile text, or a profile PDF"
+            if pdf_intake.pdf_intake_enabled()
+            else "one screenshot or some pasted profile text"
         )
+        raise HTTPException(status_code=400, detail=f"I need at least {inputs} before I can give you a useful review.")
 
     # Optional and supplementary only - a resume alone (with none of the
     # LinkedIn inputs above) is not enough to proceed; the check above still

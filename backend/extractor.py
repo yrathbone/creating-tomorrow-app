@@ -102,7 +102,8 @@ def extract_text(filename: str, content: bytes) -> str:
         elif suffix == "txt":
             text = content.decode("utf-8", errors="replace")
         else:
-            raise ValueError(f"Unsupported file type: .{suffix} (expected .docx, .pdf, or .txt)")
+            expected = ".docx, .pdf, or .txt" if pdf_intake.pdf_intake_enabled() else ".docx or .txt"
+            raise ValueError(f"Unsupported file type: .{suffix} (expected {expected})")
     except ValueError:
         raise
     except Exception as e:

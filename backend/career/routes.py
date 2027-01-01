@@ -644,7 +644,8 @@ async def resume_start(
         raise HTTPException(status_code=400, detail=str(e))
     is_pdf = (resume_file.filename or "").lower().endswith(".pdf")
     if len(content) > (MAX_PDF_UPLOAD_BYTES if is_pdf else MAX_UPLOAD_BYTES):
-        raise HTTPException(status_code=413, detail="File too large (20 MB max for a PDF, 5 MB for other files).")
+        limit = "20 MB max for a PDF, 5 MB for other files" if pdf_intake.pdf_intake_enabled() else "5 MB max"
+        raise HTTPException(status_code=413, detail=f"File too large ({limit}).")
 
     try:
         resume_text = await extract_text_async(resume_file.filename, content)
