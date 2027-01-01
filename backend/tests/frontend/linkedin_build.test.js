@@ -60,7 +60,7 @@ test("copy buttons in the build section use the same copy function as the review
 });
 
 test("the sign-in and the draft say what happens to the data, and nothing is posted to LinkedIn", () => {
-  assert.match(html, /Nothing is posted to LinkedIn, and nothing is saved here/);
+  assert.match(html, /Nothing is posted to LinkedIn: you copy what you choose into LinkedIn yourself\./);
   assert.match(html, /We don’t save the draft to your account\./);
   assert.ok(!/linkedin\.com\/(oauth|login|share|post)/.test(buildPart), "the build tab never sends anything to LinkedIn");
 });

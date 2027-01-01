@@ -16,9 +16,9 @@ const notice = text(linkedin.match(/<p class="hint privacy-note">([\s\S]*?)<\/p>
 const UNVERIFIED = /30 days|typically delete|normally delete|securely/i;
 
 test("the My LinkedIn notice names the provider and each kind of thing the review sends", () => {
-  assert.match(notice, /to our AI provider, Anthropic:/);
-  assert.match(notice, /your pasted text, your screenshots, and the text we read from a PDF or resume you upload/);
-  assert.match(notice, /If we can’t read any text from your profile PDF, such as a scan, we send the PDF file itself/);
+  assert.match(notice, /we send your text and screenshots to our AI provider, Anthropic\./);
+  assert.match(notice, /If you upload a document, we send the text we read from it\./);
+  assert.match(notice, /If you upload a profile PDF and we can’t read any text from it, such as a scan, we send the whole PDF file\./);
   assert.match(linkedin, /<p class="hint privacy-note">[\s\S]*?<a href="privacy\.html">Privacy page<\/a>/);
 });
 
@@ -29,19 +29,34 @@ test("the My LinkedIn draft builder says what it sends and what it does not save
 test("the Privacy page lists what the free tools send", () => {
   assert.match(privacy, /To create your result, we send our AI provider, Anthropic:/);
   assert.match(privacy, /Text you type or paste\./);
-  assert.match(privacy, /The text we read from a file you upload\./);
+  assert.match(privacy, /The text we read from a document you upload\./);
   assert.match(privacy, /Screenshots you add to the LinkedIn review, sent as pictures\./);
-  assert.match(privacy, /The PDF file itself, if we can’t read any text from a LinkedIn profile PDF, such as a scan\./);
+  assert.match(privacy, /The whole PDF file, if you upload a LinkedIn profile PDF and we can’t read any text from it, such as a scan\./);
 });
 
 test("the Privacy page lists what dashboard AI features send, including saved details and the name and contact line", () => {
   assert.match(privacy, /What AI features send\./);
   assert.match(privacy, /Details from your Career Profile, such as your roles, skills, education, and certifications\./);
   assert.match(privacy, /Your name and contact line, including any links on it, when you build a resume\./);
-  assert.match(privacy, /The PDF file itself, if we can’t read any text from a resume PDF you import, such as a scan\./);
+  assert.match(privacy, /The whole PDF file, if you import a resume PDF and we can’t read any text from it, such as a scan\./);
 });
 
 test("neither page promises when the provider deletes, claims secure transfer, or says screenshots are never saved", () => {
   for (const page of [text(linkedin), privacy]) assert.doesNotMatch(page, UNVERIFIED);
   assert.doesNotMatch(text(linkedin), /We don’t save your screenshots|We do not keep your profile information/);
+});
+
+test("the Privacy page says interview answers and import drafts may be kept, with no expiry promise", () => {
+  assert.match(privacy, /When you answer questions for a job comparison or a tailored resume, we may keep your answers with that work\./);
+  assert.match(privacy, /we keep a draft of the details we find in it and your answers, before you confirm them/);
+  assert.match(privacy, /Saving a resume doesn’t erase the answers kept with its job comparison\./);
+  assert.doesNotMatch(privacy, /until you (save|discard|delete)/);
+});
+
+test("neither page makes a blanket storage, deletion-timing or anonymity claim", () => {
+  for (const page of [text(linkedin), privacy]) {
+    assert.doesNotMatch(page, /in our database|nothing is saved here|straight away|everything saved|anonymous|review isn’t saved,/i);
+  }
+  assert.match(privacy, /This doesn’t cover any backups, or information already sent to Anthropic\./);
+  assert.match(privacy, /We don’t promise when Anthropic deletes it\./);
 });
