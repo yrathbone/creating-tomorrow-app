@@ -200,6 +200,18 @@
       <div id="input-error" class="error" role="alert" hidden></div>
     </section>
 
+    <!-- Takes the review's place when a sign-in has expired and something typed or chosen is waiting for the same account. -->
+    <section class="card" id="step-signin" aria-labelledby="held-message" hidden>
+      <p class="error" id="held-message" tabindex="-1" style="outline-offset: 4px;"></p>
+      <form id="held-signin-form">
+        <label class="field"><span>Email</span><input type="email" id="held-email" autocomplete="username" required /></label>
+        <label class="field"><span>Password</span><input type="password" id="held-password" autocomplete="current-password" required /></label>
+        <button type="submit" id="held-signin-btn" class="btn-primary">Sign in</button>
+      </form>
+      <div id="held-signin-error" class="error" role="alert" hidden></div>
+      <button type="button" id="held-start-over-btn" class="btn-secondary">Start a new review</button>
+    </section>
+
     <section class="card" id="step-loading" hidden>
       <div class="processing-card" aria-live="polite">
         <p class="processing-headline">Your profile review is taking shape.</p>

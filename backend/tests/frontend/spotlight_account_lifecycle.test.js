@@ -21,6 +21,8 @@ const USER_B = { sub: "fictional-member-b", token: tokenFor("fictional-member-b"
 const SIGNED_OUT_CODE = "NotAuthorizedException";
 const SESSION_ENDED = "Your session has ended. Please sign in again.";
 const ACCOUNT_CHANGED_PREFIX = "The signed-in account changed";
+const SIGN_IN_TO_CONTINUE = "Sign in again to continue.";
+const NOTHING_SENT = "We couldn’t verify your sign-in, so nothing was sent. Sign in again to continue.";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function settle() {
@@ -31,7 +33,7 @@ function makeHarness({ store = new Map() } = {}) {
   const byId = new Map();
   const windowListeners = {};
   const calls = [];
-  const auth = { session: null, signInAs: null, signInCalls: 0, transient: false, holdSessionCheck: null };
+  const auth = { session: null, signInAs: null, signInCalls: 0, transient: false, signInError: null, holdSessionCheck: null };
 
   function makeEl(id, tag) {
     const el = {
@@ -44,7 +46,8 @@ function makeHarness({ store = new Map() } = {}) {
       remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); },
       closest(sel) { let n = this; while (n) { if (n.tagName === sel.toUpperCase()) return n; n = n.parent; } return null; },
       querySelector() { return null; },
-      setAttribute() {}, focus() {}, scrollIntoView() {}, select() {},
+      setAttribute() {}, focus() { document.activeElement = this; }, scrollIntoView() {}, select() {},
+      contains(node) { for (let n = node; n; n = n.parent) if (n === this) return true; return false; },
     };
     let value = "";
     Object.defineProperty(el, "value", {
@@ -84,6 +87,7 @@ function makeHarness({ store = new Map() } = {}) {
   }
 
   const document = {
+    activeElement: null,
     body: makeEl("body"),
     getElementById: el,
     createElement: (tag) => makeEl(null, tag),
@@ -145,6 +149,7 @@ function makeHarness({ store = new Map() } = {}) {
     },
     signIn() {
       auth.signInCalls += 1;
+      if (auth.signInError) return Promise.reject(auth.signInError);
       auth.session = auth.signInAs;
       return Promise.resolve({ newPasswordRequired: false });
     },
@@ -170,6 +175,7 @@ function makeHarness({ store = new Map() } = {}) {
       removeItem: (key) => store.delete(key),
     },
   };
+  el("step-signin").hidden = true;
   vm.createContext(context);
   operationKeys.load(context); // spotlight.html loads career/js/operationKeys.js before spotlight.js
   vm.runInContext(source, context);
@@ -458,7 +464,7 @@ test("the token is read from the session at each click, not kept on the page", a
   assert.equal(second.headers.Authorization, "Bearer " + tokenFor(USER_A.sub, "-2"));
 });
 
-test("the same account after a sign-out and sign-in does not reuse the review: the session ended, so the review was cleared", async () => {
+test("the same account after its sign-in expired does not reuse the old review: it is gone, and nothing is sent by itself", async () => {
   const h = makeHarness();
   h.auth.session = USER_A;
   await h.runReview();
@@ -466,18 +472,17 @@ test("the same account after a sign-out and sign-in does not reuse the review: t
   h.fire("tab-build");
   await settle();
   assert.ok(visible(h, "build-signin-block"));
-  assert.equal(h.el("paste-about").value, "", "the review input is cleared when the session ends");
   assert.ok(!visible(h, "step-results"), "the review results are cleared");
-  assert.match(h.el("input-error").textContent, /Sign in again, then review your profile to continue\./);
   h.auth.session = USER_A;
   h.fire("tab-review");
   await settle();
   h.fire("compare-run-btn");
   await settle();
   assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "nothing from the ended session is sent");
+  assert.equal(h.callsTo("/api/profile-review").length, 1, "the review is not sent again by itself");
 });
 
-test("a 401 on Compare ends the whole prior session: the review, its inputs and results are cleared before sign-in", async () => {
+test("a 401 on Compare removes the review and the comparison, keeps the typed text out of sight, and sends nothing again", async () => {
   const h = makeHarness();
   h.auth.session = USER_A;
   await h.runReview();
@@ -485,9 +490,14 @@ test("a 401 on Compare ends the whole prior session: the review, its inputs and 
   await settle();
   h.callsTo("/api/career/linkedin-skill-compare")[0].settle(401, {});
   await settle();
-  assert.equal(h.el("paste-about").value, "", "the review input is cleared");
   assert.ok(!visible(h, "step-results"), "the review results are hidden");
-  assert.match(h.el("input-error").textContent, /Sign in again, then review your profile to continue\./);
+  assert.ok(!visible(h, "step-input"), "the typed text is not on the page");
+  assert.ok(visible(h, "step-signin"), "sign-in is asked for");
+  assert.equal(h.el("held-message").textContent, SIGN_IN_TO_CONTINUE, "the request was sent, so the message does not say otherwise");
+  assert.equal(h.el("paste-about").value, "Fictional about text", "the typed text is kept");
+  h.fire("download-report-btn");
+  await settle();
+  assert.equal(h.callsTo("/api/spotlight-recap").length, 0, "the old review cannot be used");
   assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 1, "the request is not sent again");
 });
 
@@ -724,9 +734,240 @@ test("no skill is sent when the account cannot be read from the session, so no s
   assert.equal(h.el("compare-add-msg").textContent, "Couldn’t add those skills. Please sign in again.");
 });
 
-// --- One Build request per press ---------------------------------------------------------------------------------------
+// --- A sign-in that expired: nothing is sent, and what was typed or chosen waits, out of sight, for the same account -----
 
+const FILE = { name: "fictional-resume.docx" };
+const reviews = (h) => h.callsTo("/api/profile-review");
 const builds = (h) => h.callsTo("/api/career/linkedin-build");
+const partNames = (call) => call.body.entries.map(([name]) => name);
+
+// Signed in as A, one review done, then back on the input step with new text and a chosen resume; then the sign-in expires.
+async function typedThenExpired(h) {
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("start-over-btn");
+  h.el("paste-about").value = "Fictional new text";
+  h.el("resume-input").files = [FILE];
+  h.fire("resume-input", "change");
+  h.auth.session = null;
+}
+async function pressReview(h) {
+  h.el("review-btn").disabled = false;
+  h.fire("review-btn");
+  await settle();
+}
+async function signInOnTheCard(h, user) {
+  h.auth.signInAs = user;
+  h.el("held-email").value = "fictional@example.com";
+  h.el("held-password").value = "fictional-password";
+  h.fire("held-signin-form", "submit");
+  await settle();
+}
+
+test("Review after the sign-in expired sends nothing and keeps the typed text and file, out of sight", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  assert.equal(reviews(h).length, 1, "nothing is sent");
+  assert.ok(!visible(h, "step-input") && !visible(h, "step-results") && !visible(h, "step-loading"), "nothing typed or made is on the page");
+  assert.ok(visible(h, "step-signin"), "sign-in is asked for on the same tab");
+  assert.equal(h.el("held-message").textContent, NOTHING_SENT);
+  assert.equal(h.el("paste-about").value, "Fictional new text", "the typed text is kept");
+  assert.equal(h.el("resume-input").files.length, 1, "the chosen file is kept");
+  assert.equal(h.el("input-error").hidden, true, "the old 'everything was cleared' message is not shown");
+});
+
+test("the same account signing in gets the typed text and file back, and they are sent only when Review is pressed", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  await signInOnTheCard(h, USER_A);
+  assert.ok(visible(h, "step-input") && !visible(h, "step-signin"));
+  assert.equal(h.el("paste-about").value, "Fictional new text");
+  assert.equal(h.el("held-password").value, "", "the password is not left behind");
+  assert.equal(h.el("held-email").value, "");
+  assert.equal(h.el("review-btn").disabled, false, "Review can be pressed");
+  assert.equal(reviews(h).length, 1, "signing in sends nothing");
+  h.fire("review-btn");
+  await settle();
+  assert.equal(reviews(h).length, 2);
+  assert.ok(partNames(reviews(h)[1]).includes("resume_file"), "the kept file goes with the review the person asked for");
+  assert.deepStrictEqual(reviews(h)[1].body.entries.find(([name]) => name === "about"), ["about", "Fictional new text"]);
+});
+
+test("a different account never sees the kept text or file: they are cleared before anything is shown", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  await signInOnTheCard(h, USER_B);
+  assert.equal(h.el("paste-about").value, "");
+  assert.equal(h.el("resume-input").files.length, 0);
+  assert.equal(h.el("resume-selected-name").textContent, "");
+  assert.ok(visible(h, "step-input") && !visible(h, "step-signin"));
+  assert.ok(h.el("input-error").textContent.startsWith(ACCOUNT_CHANGED_PREFIX));
+  assert.equal(reviews(h).length, 1, "nothing is sent for either account");
+  h.el("paste-about").value = "Fictional text from B";
+  await pressReview(h);
+  assert.equal(reviews(h).length, 2);
+  assert.ok(!partNames(reviews(h)[1]).includes("resume_file"), "A's file is not in B's request");
+});
+
+test("noticing the expired sign-in on the Build tab keeps the typed text too, and the Build sign-in brings it back", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  h.fire("tab-build");
+  await settle();
+  assert.ok(visible(h, "build-signin-block"));
+  assert.ok(!visible(h, "step-input") && !visible(h, "step-signin"), "the Build tab shows only Build");
+  assert.equal(h.el("paste-about").value, "Fictional new text", "the typed text is kept");
+  h.fire("tab-review");
+  await settle();
+  assert.ok(visible(h, "step-signin") && !visible(h, "step-input"), "the Review tab asks for sign-in and shows nothing typed");
+  assert.equal(h.el("held-message").textContent, SIGN_IN_TO_CONTINUE);
+  h.fire("tab-build");
+  await settle();
+  h.auth.signInAs = USER_A;
+  h.el("build-password").value = "fictional-password";
+  h.fire("build-signin-form", "submit");
+  await settle();
+  h.fire("tab-review");
+  await settle();
+  assert.ok(visible(h, "step-input") && !visible(h, "step-signin"));
+  assert.equal(h.el("paste-about").value, "Fictional new text");
+  assert.equal(reviews(h).length, 1, "nothing is sent");
+});
+
+test("the Build sign-in by a different account clears the kept text", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  h.fire("tab-build");
+  await settle();
+  h.auth.signInAs = USER_B;
+  h.fire("build-signin-form", "submit");
+  await settle();
+  assert.equal(h.el("paste-about").value, "");
+  h.fire("tab-review");
+  await settle();
+  assert.ok(visible(h, "step-input") && !visible(h, "step-signin"));
+});
+
+test("while text is kept, a second check changes nothing: what is typed into the sign-in card stays", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  h.el("held-email").value = "fictional@example.com";
+  h.el("held-password").value = "fictional-password";
+  h.fire("tab-build");
+  await settle();
+  h.fire("tab-review");
+  await settle();
+  assert.equal(h.el("held-email").value, "fictional@example.com");
+  assert.equal(h.el("held-password").value, "fictional-password");
+  assert.equal(h.el("held-message").textContent, NOTHING_SENT);
+});
+
+test("the earlier account's email is not left in the other sign-in forms while text is kept", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  h.el("build-email").value = "fictional-a@example.com";
+  h.el("compare-email").value = "fictional-a@example.com";
+  await pressReview(h);
+  assert.equal(h.el("build-email").value, "");
+  assert.equal(h.el("compare-email").value, "");
+});
+
+test("a sign-in that fails keeps the text out of sight and says why; it can be tried again", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  h.auth.signInError = Object.assign(new Error("Incorrect username or password."), { code: "NotAuthorizedException" });
+  await signInOnTheCard(h, USER_A);
+  assert.ok(visible(h, "step-signin") && !visible(h, "step-input"));
+  assert.equal(h.el("held-signin-error").textContent, "Incorrect username or password.");
+  assert.equal(h.el("held-signin-btn").disabled, false);
+  h.auth.signInError = null;
+  await signInOnTheCard(h, USER_A);
+  assert.ok(visible(h, "step-input"));
+  assert.equal(h.el("held-signin-error").hidden, true);
+});
+
+test("pressing Sign in twice on the card makes one sign-in attempt", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  h.auth.signInAs = USER_A;
+  h.fire("held-signin-form", "submit");
+  h.fire("held-signin-form", "submit");
+  await settle();
+  assert.equal(h.auth.signInCalls, 1);
+});
+
+test("Start a new review drops the kept text, and the page reviews again without a sign-in", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  h.fire("held-start-over-btn");
+  await settle();
+  assert.ok(visible(h, "step-input") && !visible(h, "step-signin"));
+  assert.equal(h.el("paste-about").value, "");
+  assert.equal(h.el("resume-input").files.length, 0);
+  h.el("paste-about").value = "Fictional anonymous text";
+  await pressReview(h);
+  assert.equal(reviews(h).length, 2, "the review works signed out, as before");
+  assert.ok(!partNames(reviews(h)[1]).includes("resume_file"));
+});
+
+test("a review reply still on its way when the expiry is noticed is dropped, and Review works again after sign-in", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  await h.runReview();
+  h.fire("start-over-btn");
+  h.el("paste-about").value = "Fictional new text";
+  h.el("review-btn").disabled = false;
+  const pending = h.fire("review-btn");
+  await settle();
+  const late = reviews(h)[1];
+  h.auth.session = null;
+  h.fire("tab-build");
+  await settle();
+  h.fire("tab-review");
+  await settle();
+  await signInOnTheCard(h, USER_A);
+  late.settle(200, { insufficient_information: true, insufficient_information_message: "Fictional late message." });
+  await pending;
+  await settle();
+  assert.ok(visible(h, "step-input") && !visible(h, "step-results") && !visible(h, "step-loading"), "the late reply shows nothing");
+  assert.equal(h.el("review-btn").disabled, false);
+  h.fire("review-btn");
+  await settle();
+  assert.equal(reviews(h).length, 3);
+});
+
+test("with nothing typed or chosen, an expired sign-in clears the page as it did before", async () => {
+  const h = makeHarness();
+  h.auth.session = USER_A;
+  h.fire("tab-build");
+  await settle();
+  h.auth.session = null;
+  h.fire("tab-build");
+  await settle();
+  h.fire("tab-review");
+  await settle();
+  assert.ok(visible(h, "step-input") && !visible(h, "step-signin"), "no sign-in is required to use the review");
+});
+
+test("leaving the page for history drops kept text, and the restored page asks for nothing", async () => {
+  const h = makeHarness();
+  await typedThenExpired(h);
+  await pressReview(h);
+  h.fireWindow("pagehide", { persisted: true });
+  h.fireWindow("pageshow", { persisted: true });
+  await settle();
+  assert.equal(h.el("paste-about").value, "");
+  assert.ok(visible(h, "step-input") && !visible(h, "step-signin"));
+});
+
+// --- One Build request per press ---------------------------------------------------------------------------------------
 
 async function onBuildAs(h, user) {
   h.auth.session = user;

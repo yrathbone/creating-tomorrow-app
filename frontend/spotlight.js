@@ -10,7 +10,8 @@ const state = {
 };
 
 let lastReviewData = null; // the most recent completed review, for the download button and for Compare
-let reviewEpoch = 0; // goes up when an account change clears the review, so a late review reply is dropped
+let reviewEpoch = 0; // goes up when the review is cleared, so a late review reply is dropped
+let heldForSignIn = false; // what was typed or chosen is kept, out of sight, until the same account signs in again
 let buildRunOwner = null; // the Build run that holds the Build button, from before its session check until its request settles
 
 function showError(el, message) {
@@ -161,12 +162,19 @@ reviewBtn.addEventListener("click", async () => {
   // Note the account in this tab before the review starts (a check of the session in this tab; nothing is sent), so a change
   // of account while the review runs is noticed. If the account changed just now, the page was reset and nothing is sent.
   const epochAtStart = reviewEpoch;
+  let sessionEnded = false;
   try {
     noteAccount((await currentSpotlightSession()).sub);
   } catch (err) {
     // Signed out: the review stays anonymous, as it always was.
+    sessionEnded = !!err && err.code === "SESSION_ENDED";
   }
   if (reviewEpoch !== epochAtStart) return;
+  // A page that has seen a signed-in account whose sign-in has expired sends nothing: what was typed waits for that account.
+  if (sessionEnded && knownAccount !== null) {
+    endSignedInSession(NOTHING_SENT_MESSAGE);
+    return;
+  }
 
   const formData = new FormData();
   state.screenshots.forEach((file) => formData.append("screenshots", file));
@@ -462,6 +470,9 @@ const SESSION_ENDED_MESSAGE = "Your session has ended. Please sign in again.";
 const SESSION_ENDED_REVIEW_MESSAGE = "Your session has ended, so this review and everything entered for it were cleared. Sign in again, then review your profile to continue.";
 const SIGN_IN_UNREACHABLE_MESSAGE = "Couldn’t reach the sign-in service. Please try again.";
 const ACCOUNT_CHANGED_MESSAGE = "The signed-in account changed, so the earlier review and drafts were cleared. Review your profile again to continue.";
+// The two sign-in sentences approved on #454. The second is only for a request that was certainly stopped before it was sent.
+const SIGN_IN_TO_CONTINUE_MESSAGE = "Sign in again to continue.";
+const NOTHING_SENT_MESSAGE = "We couldn’t verify your sign-in, so nothing was sent. Sign in again to continue.";
 let knownAccount = null; // the last signed-in account this page has seen. It survives sign-out, so a switch to another account is still noticed
 let privateEpoch = 0; // goes up whenever private output is cleared, so a late response from before that is dropped
 
@@ -490,11 +501,13 @@ async function currentSpotlightSession() {
   return { token: access.getJwtToken(), sub: access.decodePayload().sub };
 }
 
-// Remembers which account this page is showing. A different account resets the whole page first, review included, so
-// nothing from the earlier account can be used or shown. The same account, or no account, changes nothing here.
+// Remembers which account this page is showing. A different account resets the whole page first, review and kept input
+// included, so nothing from the earlier account can be used or shown. The same account brings back any input that was
+// waiting for it. No account changes nothing here.
 function noteAccount(sub) {
   if (knownAccount !== null && knownAccount !== sub) resetForAccountChange();
   knownAccount = sub;
+  if (heldForSignIn) releaseHeldInput();
 }
 
 // Removes the signed-in output: the comparison, the Build draft, and the sign-in fields. Anything still in flight from
@@ -526,13 +539,24 @@ function resetForAccountChange() {
   showError(inputError, ACCOUNT_CHANGED_MESSAGE);
 }
 
+// Removes the review made on this page, and drops one that is still on its way. What was typed or chosen for it stays.
+function clearReview() {
+  reviewEpoch += 1;
+  lastReviewData = null;
+  downloadReportError.hidden = true;
+  stopProcessingState(stepLoading);
+  setReviewBlock("step-loading", true);
+  setReviewBlock("step-results", true);
+}
+
 // Clears everything this page holds for the review: the review itself, its files and inputs, every visible or copyable
 // result, the email fields, and any reply still on its way. Used on an account change, when the page is left for the
 // browser's history, and when it is restored from history. Nothing is sent.
 function clearReviewPage() {
   clearPrivateOutput();
-  reviewEpoch += 1;
-  lastReviewData = null;
+  clearReview();
+  heldForSignIn = false;
+  hideSignInCard();
   state.screenshots = [];
   state.pdfFile = null;
   state.resumeFile = null;
@@ -550,12 +574,8 @@ function clearReviewPage() {
   document.getElementById("build-resume-panel").hidden = true;
   document.getElementById("build-email").value = "";
   document.getElementById("compare-email").value = "";
-  downloadReportError.hidden = true;
-  stopProcessingState(stepLoading);
   renderScreenshotThumbs();
   updateReviewButtonState();
-  setReviewBlock("step-loading", true);
-  setReviewBlock("step-results", true);
   setReviewBlock("step-input", false);
   inputError.hidden = true;
   inputError.textContent = "";
@@ -567,26 +587,110 @@ function setReviewBlock(id, hidden) {
   else document.getElementById(id).hidden = hidden;
 }
 
-// The session has ended. When this page has seen a signed-in account, that whole session is over: the review, its inputs and
-// files, the output, and any reply still on its way are cleared, and the person is asked to sign in and review again. Nothing
-// is sent. A page that was never signed in keeps its anonymous review, so the first sign-in can still compare it.
-function endSignedInSession() {
-  if (knownAccount !== null) {
+// The session has ended. When this page has seen a signed-in account, that account's review, comparison and drafts are
+// removed, any reply still on its way is dropped, and nothing is sent. What was typed or chosen for a review is kept, out of
+// sight, until the same account signs in again; a different account clears it (noteAccount). With nothing to keep, the page
+// is cleared as before. A page that was never signed in keeps its anonymous review, so the first sign-in can still compare it.
+function endSignedInSession(message = SIGN_IN_TO_CONTINUE_MESSAGE) {
+  if (knownAccount === null) {
+    clearPrivateOutput();
+  } else if (heldForSignIn || hasReviewInput()) {
+    holdForSignIn(message);
+  } else {
     knownAccount = null; // the session is gone, so the next sign-in is a first sign-in and not a change of account
     clearReviewPage();
     showError(inputError, SESSION_ENDED_REVIEW_MESSAGE);
-  } else {
-    clearPrivateOutput();
   }
   setBuildSignedIn(false);
   setCompareSignedIn(false);
 }
 
+// --- Input kept for the same account after its sign-in expired -----------------------------------------------------------
+
+function hasReviewInput() {
+  if (state.screenshots.length > 0 || state.pdfFile !== null || state.resumeFile !== null) return true;
+  return ["paste-headline", "paste-about", "paste-experience", "paste-skills", "paste-additional", "paste-everything"].some(
+    (id) => document.getElementById(id).value.trim().length > 0
+  );
+}
+
+// Puts the sign-in card where the review was. knownAccount stays, so the next sign-in is checked against it.
+function holdForSignIn(message) {
+  clearPrivateOutput();
+  clearReview();
+  if (heldForSignIn) return; // the card is already there: its message, and anything being typed into it, stay
+  heldForSignIn = true;
+  document.getElementById("build-email").value = ""; // the earlier account's email is not left on the page
+  document.getElementById("compare-email").value = "";
+  inputError.hidden = true;
+  const note = document.getElementById("held-message");
+  note.textContent = message;
+  setReviewBlock("step-input", true);
+  setReviewBlock("step-signin", false);
+  // The control that was pressed is usually gone now. Focus goes to the message, which is read once; no keyboard opens.
+  if (reviewBlockState === null) {
+    note.focus();
+    note.scrollIntoView({ block: "center" }); // the page just got shorter: without this a small screen can miss the message
+  }
+}
+
+function hideSignInCard() {
+  setReviewBlock("step-signin", true);
+  document.getElementById("held-email").value = "";
+  document.getElementById("held-password").value = "";
+  document.getElementById("held-signin-error").hidden = true;
+}
+
+// The same account is signed in again: what was typed or chosen is shown again. Nothing is sent; the person presses Review.
+function releaseHeldInput() {
+  heldForSignIn = false;
+  const card = document.getElementById("step-signin");
+  const active = document.activeElement;
+  const focusWasOnCard = !active || active === document.body || card.contains(active);
+  hideSignInCard();
+  setReviewBlock("step-input", false);
+  updateReviewButtonState();
+  if (focusWasOnCard && reviewBlockState === null) reviewBtn.focus();
+}
+
+let heldSignInBusy = false; // one sign-in at a time from the card
+
+document.getElementById("held-signin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (heldSignInBusy) return;
+  heldSignInBusy = true;
+  const btn = document.getElementById("held-signin-btn");
+  const errorEl = document.getElementById("held-signin-error");
+  errorEl.hidden = true;
+  btn.disabled = true;
+  try {
+    const result = await signIn(
+      document.getElementById("held-email").value.trim(),
+      document.getElementById("held-password").value
+    );
+    if (result.newPasswordRequired) throw sessionError("NEW_PASSWORD", "Couldn’t sign in. Please try again.");
+    document.getElementById("held-password").value = "";
+    noteAccount((await currentSpotlightSession()).sub); // the same account gets its input back; another one clears it
+  } catch (err) {
+    if (heldForSignIn) showError(errorEl, (err && err.code === "TRANSIENT") ? SIGN_IN_UNREACHABLE_MESSAGE : ((err && err.message) || "Couldn’t sign in. Please try again."));
+  } finally {
+    heldSignInBusy = false;
+    btn.disabled = false;
+  }
+});
+
+// Drops what was kept and gives an empty review, for someone who will not, or cannot, sign in again.
+document.getElementById("held-start-over-btn").addEventListener("click", () => {
+  knownAccount = null;
+  clearReviewPage();
+  document.getElementById("tab-review").focus();
+});
+
 // --- Build my LinkedIn ------------------------------------------------------
 // A second tab on this page. It drafts LinkedIn section wording from the signed-in person's saved Career Profile, and
 // optionally from one resume for this request only. Nothing is saved or posted. No token is kept on this page: each request
 // uses the session checked at that click. The review sections are hidden while this tab is open and put back as they were.
-const REVIEW_BLOCKS = ["step-input", "step-loading", "step-results", "profile-compare-block"];
+const REVIEW_BLOCKS = ["step-input", "step-signin", "step-loading", "step-results", "profile-compare-block"];
 let reviewBlockState = null;
 
 function showSpotlightTab(tab) {
