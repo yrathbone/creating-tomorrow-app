@@ -14,9 +14,10 @@ PDF reader: the Word and text paths do not parse PDFs.
 import os
 
 PDF_INTAKE_ENV = "CT_PDF_INTAKE_ENABLED"
+# Shown on pages that differ: some have a box to paste into, some need a file. So it names only what every upload page accepts;
+# pdf-intake.js adds whatever else a particular page offers.
 PDF_PAUSED_MESSAGE = (
-    "We can’t accept PDF files right now. Upload a Word (.docx) or plain text (.txt) file instead, "
-    "or enter the information by hand."
+    "PDF uploads are temporarily unavailable. Choose a Word (.docx) or text (.txt) file instead."
 )
 _ON_VALUES = frozenset({"1", "true", "yes", "on"})
 _HEADER_WINDOW = 1024  # the PDF header is looked for within the first 1,024 bytes (see the module note)

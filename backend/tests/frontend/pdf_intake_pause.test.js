@@ -22,6 +22,8 @@ const PDF = { name: "resume.pdf", type: "application/pdf" };
 const DOCX = { name: "resume.docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
 const TXT = { name: "resume.txt", type: "text/plain" };
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+// What a person can see or hear in the refusal place: nothing when it is hidden or empty.
+const shownText = (note) => (note.hidden ? "" : note.textContent);
 
 // ---- a small fake DOM: elements with attributes, parents and children; events that capture, target and bubble ----
 class Element {
@@ -56,6 +58,9 @@ class Element {
   }
   setAttribute(name, value) {
     this.attrs[name] = String(value);
+  }
+  removeAttribute(name) {
+    delete this.attrs[name];
   }
   closest(selector) {
     for (let el = this; el; el = el.parentNode) {
@@ -206,9 +211,8 @@ test("while paused, a PDF picked in a résumé field is cleared at once, and the
   assert.strictEqual(f.input.files.length, 0, "the selection is cleared");
   const note = f.label.nextElementSibling;
   assert.strictEqual(note.getAttribute("role"), "alert", "the refusal is announced");
-  assert.strictEqual(note.hidden, false);
-  assert.strictEqual(note.textContent, SERVER_MESSAGE, "the refusal is the server's own message");
-  assert.match(note.textContent, /Word \(\.docx\) or plain text \(\.txt\)/, "the refusal offers the alternative");
+  assert.strictEqual(shownText(note), SERVER_MESSAGE, "the refusal is the server's own message");
+  assert.match(shownText(note), /Word \(\.docx\) or text \(\.txt\)/, "the refusal offers the alternative");
 });
 
 test("while paused, a Word or text file reaches the page, and an earlier refusal is hidden", async () => {
@@ -218,9 +222,9 @@ test("while paused, a Word or text file reaches the page, and an earlier refusal
   f.input.addEventListener("change", () => pageSaw.push(f.input.files.map((file) => file.name)));
   pick(env, f.input, PDF);
   const note = f.label.nextElementSibling;
-  assert.strictEqual(note.hidden, false);
+  assert.notStrictEqual(shownText(note), "");
   pick(env, f.input, DOCX);
-  assert.strictEqual(note.hidden, true, "the old refusal goes once a usable file is chosen");
+  assert.strictEqual(shownText(note), "", "the old refusal goes once a usable file is chosen");
   pick(env, f.input, TXT);
   assert.deepStrictEqual(pageSaw, [[], ["resume.docx"], ["resume.txt"]]);
 });
@@ -295,11 +299,96 @@ test("when PDF intake is on, a PDF picked in a résumé field goes to the page u
   const event = pick(env, f.input, PDF);
   assert.strictEqual(event.stopped, false);
   assert.deepStrictEqual(pageSaw, [["resume.pdf"]]);
-  assert.strictEqual(env.doc.querySelectorAll("[data-pdf-note]").length, 0);
+  assert.deepStrictEqual(env.doc.querySelectorAll("[data-pdf-note]").map(shownText), [""], "no refusal is shown");
 });
 
-test("the refusal text the page shows is the server's own refusal text", () => {
-  assert.match(SERVER_MESSAGE, /^We can’t accept PDF files right now\./);
+test("the place a refusal is announced is on the page before it is needed, and the field is described by it", async () => {
+  const f = resumeForm();
+  f.input.setAttribute("aria-describedby", "own-hint");
+  const env = await loadPdfIntake(offline, f.body);
+  const note = f.label.nextElementSibling;
+  assert.ok(note.hasAttribute("data-pdf-note"), "the announcing place is there before any file is picked");
+  assert.strictEqual(note.getAttribute("role"), "alert");
+  assert.strictEqual(Boolean(note.hidden), false, "a hidden region may not be announced when it is filled");
+  assert.strictEqual(note.textContent, "");
+  assert.strictEqual(f.input.getAttribute("aria-describedby"), "own-hint");
+
+  pick(env, f.input, PDF);
+  const id = note.getAttribute("id");
+  assert.ok(id, "the refusal has an id to be referred to");
+  assert.strictEqual(f.input.getAttribute("aria-describedby"), `own-hint ${id}`);
+  pick(env, f.input, PDF);
+  assert.strictEqual(f.input.getAttribute("aria-describedby"), `own-hint ${id}`, "a second refusal does not repeat the link");
+  assert.strictEqual(env.doc.querySelectorAll("[data-pdf-note]").length, 1, "and adds no second message");
+
+  pick(env, f.input, DOCX);
+  assert.strictEqual(f.input.getAttribute("aria-describedby"), "own-hint", "only the refusal's own link is taken away");
+});
+
+test("a PDF picked before the server has answered is refused too", async () => {
+  const f = resumeForm();
+  const env = await loadPdfIntake(() => new Promise(() => {}), f.body);
+  pick(env, f.input, PDF);
+  assert.strictEqual(f.input.files.length, 0);
+  assert.strictEqual(shownText(f.label.nextElementSibling), SERVER_MESSAGE);
+});
+
+test("the refusal adds what else that field's page offers, after the server's message", async () => {
+  const f = resumeForm();
+  f.input.setAttribute("data-pdf-also", "You can also continue without a resume.");
+  const env = await loadPdfIntake(offline, f.body);
+  pick(env, f.input, PDF);
+  assert.strictEqual(shownText(f.label.nextElementSibling), `${SERVER_MESSAGE} You can also continue without a resume.`);
+});
+
+// What else each upload offers when a PDF is refused, and the markup that shows the page really offers it.
+// null: that page needs a file, so only a Word or text file is offered.
+const ALSO_OFFERED = {
+  "career/login.html": {
+    "resume-file": { text: "You can also paste your resume or profile text.", offered: [/<textarea id="resume-paste-text"/] },
+  },
+  "elevate.html": { "resume-file": null },
+  "tool.html": { "resume-file": null },
+  "prepare.html": {
+    "resume-file": { text: "You can also continue without a resume.", offered: [/<input type="file" id="resume-file"(?![^>]*\brequired\b)[^>]*>/] },
+  },
+  "spotlight.html": {
+    "resume-input": {
+      text: "You can also paste your profile text or add screenshots.",
+      offered: [/id="paste-headline"/, /id="screenshot-input"/],
+    },
+    "build-resume-input": {
+      text: "You can also build the draft from your Career Profile only.",
+      offered: [/<input type="radio" name="build-source" value="profile"/],
+    },
+  },
+};
+
+test("each upload field offers only the other ways that its own page has", () => {
+  for (const [page, fields] of Object.entries(ALSO_OFFERED)) {
+    const html = read(page);
+    const tags = html.match(/<input[^>]*\bdata-pdf-input\b[^>]*>/g) || [];
+    assert.deepStrictEqual(tags.map((tag) => tag.match(/\sid="([^"]*)"/)[1]).sort(), Object.keys(fields).sort(), page);
+    for (const tag of tags) {
+      const id = tag.match(/\sid="([^"]*)"/)[1];
+      const also = (tag.match(/\sdata-pdf-also="([^"]*)"/) || [])[1];
+      const want = fields[id];
+      assert.strictEqual(also, want ? want.text : undefined, `${page} #${id}`);
+      for (const pattern of want ? want.offered : []) assert.match(html, pattern, `${page} offers what #${id} says it does`);
+      if (!want) assert.match(tag, /\srequired\b/, `${page} #${id} needs a file, so nothing else is offered`);
+    }
+  }
+});
+
+test("Prepare's resume field says it is optional and names the file types, with PDF only when PDF is on", () => {
+  const found = read("prepare.html").match(/<span data-pdf-enabled-text="([^"]*)">([^<]*)<\/span>\s*<input type="file" id="resume-file"/);
+  assert.ok(found, "the label has wording for both states");
+  assert.strictEqual(found[2], "Add your resume (optional). Word (.docx) or text (.txt).");
+  assert.strictEqual(found[1], "Add your resume (optional). Word (.docx), PDF (.pdf), or text (.txt).");
+});
+
+test("the refusal text the page shows is the server's own refusal text, and promises nothing a page may lack", () => {
+  assert.strictEqual(SERVER_MESSAGE, "PDF uploads are temporarily unavailable. Choose a Word (.docx) or text (.txt) file instead.");
   const jsText = PDF_INTAKE_JS.match(/var REFUSAL = "((?:[^"\\]|\\.)*)";/);
   assert.ok(jsText, "pdf-intake.js defines the refusal text");
   assert.strictEqual(jsText[1], SERVER_MESSAGE);

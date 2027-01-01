@@ -80,6 +80,12 @@ class TheSwitch(unittest.TestCase):
                 self.assertFalse(pdf_intake.pdf_intake_enabled())
 
 
+class TheRefusal(unittest.TestCase):
+    def test_it_offers_only_what_every_upload_page_has(self):
+        # Some pages need a file and have no box to type or paste in, so the shared message offers a Word or text file only.
+        self.assertEqual(PAUSED_MESSAGE, "PDF uploads are temporarily unavailable. Choose a Word (.docx) or text (.txt) file instead.")
+
+
 class WhatCountsAsAPdf(unittest.TestCase):
     def test_the_name_the_declared_type_or_the_header_is_enough(self):
         word = docx_bytes()
@@ -109,7 +115,7 @@ class PausedAtTheReaders(unittest.TestCase):
         self.child = patch(self, extractor, "_read_in_child")
 
     def test_extract_text_refuses_an_ordinary_pdf_before_any_reader_runs(self):
-        with self.assertRaisesRegex(ValueError, "We can’t accept PDF files right now"):
+        with self.assertRaisesRegex(ValueError, "PDF uploads are temporarily unavailable"):
             extractor.extract_text("resume.pdf", pdf_bytes())
         self.pdf_reader.assert_not_called()
 
