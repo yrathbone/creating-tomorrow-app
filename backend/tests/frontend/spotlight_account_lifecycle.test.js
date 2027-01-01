@@ -31,7 +31,7 @@ function makeHarness({ store = new Map() } = {}) {
   const byId = new Map();
   const windowListeners = {};
   const calls = [];
-  const auth = { session: null, signInAs: null, signInCalls: 0 };
+  const auth = { session: null, signInAs: null, signInCalls: 0, transient: false, holdSessionCheck: null };
 
   function makeEl(id, tag) {
     const el = {
@@ -135,6 +135,8 @@ function makeHarness({ store = new Map() } = {}) {
     FormData,
     fetch,
     getValidSession() {
+      if (auth.holdSessionCheck) return auth.holdSessionCheck;
+      if (auth.transient) return Promise.reject(Object.assign(new Error("unreachable"), { code: "NetworkError" }));
       if (!auth.session) return Promise.reject(Object.assign(new Error("no session"), { code: SIGNED_OUT_CODE }));
       const user = auth.session;
       return Promise.resolve({
@@ -446,6 +448,8 @@ test("the token is read from the session at each click, not kept on the page", a
   await settle();
   h.fire("build-run-btn");
   await settle();
+  h.callsTo("/api/career/linkedin-build")[0].settle(200, h.BUILD_DATA); // Build is locked until its request is answered
+  await settle();
   h.auth.session = { sub: USER_A.sub, token: tokenFor(USER_A.sub, "-2") };
   h.fire("build-run-btn");
   await settle();
@@ -718,4 +722,65 @@ test("no skill is sent when the account cannot be read from the session, so no s
   await pressAdd(h);
   assert.equal(skillPosts(h).length, 0);
   assert.equal(h.el("compare-add-msg").textContent, "Couldn’t add those skills. Please sign in again.");
+});
+
+// --- One Build request per press ---------------------------------------------------------------------------------------
+
+const builds = (h) => h.callsTo("/api/career/linkedin-build");
+
+async function onBuildAs(h, user) {
+  h.auth.session = user;
+  h.fire("tab-build");
+  await settle();
+}
+
+test("a quick double press on Build makes one request, and Build works again when it is answered", async () => {
+  const h = makeHarness();
+  await onBuildAs(h, USER_A);
+  h.fire("build-run-btn");
+  assert.equal(h.el("build-run-btn").disabled, true, "the button is locked before the session check answers");
+  h.fire("build-run-btn");
+  await settle();
+  assert.equal(builds(h).length, 1);
+  builds(h)[0].settle(200, h.BUILD_DATA);
+  await settle();
+  assert.ok(visible(h, "build-results"));
+  assert.equal(h.el("build-run-btn").disabled, false);
+  h.fire("build-run-btn");
+  await settle();
+  assert.equal(builds(h).length, 2, "a later press is a new request");
+});
+
+test("a page clear while a Build request is on its way does not unlock Build", async () => {
+  const h = makeHarness();
+  await onBuildAs(h, USER_A);
+  h.fire("build-run-btn");
+  await settle();
+  h.auth.transient = true;
+  h.fire("tab-build");
+  await settle();
+  h.auth.transient = false;
+  assert.equal(h.el("build-run-btn").disabled, true);
+  h.fire("build-run-btn");
+  await settle();
+  assert.equal(builds(h).length, 1, "no second request while the first is unanswered");
+  builds(h)[0].settle(200, h.BUILD_DATA);
+  await settle();
+  assert.ok(!visible(h, "build-results"), "the cleared page does not show the late draft");
+  assert.equal(h.el("build-run-btn").disabled, false);
+});
+
+test("a page clear while Build is still checking the session means nothing is sent", async () => {
+  const h = makeHarness();
+  await onBuildAs(h, USER_A);
+  let answer;
+  h.auth.holdSessionCheck = new Promise((resolve) => { answer = resolve; });
+  h.fire("build-run-btn");
+  await settle();
+  h.fireWindow("pageshow", { persisted: false });
+  h.auth.holdSessionCheck = null;
+  answer({ getAccessToken: () => ({ getJwtToken: () => USER_A.token, decodePayload: () => ({ sub: USER_A.sub }) }) });
+  await settle();
+  assert.equal(builds(h).length, 0);
+  assert.equal(h.el("build-run-btn").disabled, false);
 });

@@ -11,6 +11,7 @@ const state = {
 
 let lastReviewData = null; // the most recent completed review, for the download button and for Compare
 let reviewEpoch = 0; // goes up when an account change clears the review, so a late review reply is dropped
+let buildRunOwner = null; // the Build run that holds the Build button, from before its session check until its request settles
 
 function showError(el, message) {
   el.textContent = message;
@@ -512,6 +513,7 @@ function clearPrivateOutput() {
   document.getElementById("compare-password").value = "";
   document.getElementById("build-resume-input").value = "";
   for (const id of ["build-run-btn", "build-signin-btn", "compare-run-btn", "compare-signin-btn", "compare-roles-add-btn", "compare-add-btn"]) {
+    if (id === "build-run-btn" && buildRunOwner !== null) continue; // a Build request on its way keeps the button until it is answered
     document.getElementById(id).disabled = false;
   }
 }
@@ -732,14 +734,22 @@ document.getElementById("build-run-btn").addEventListener("click", async () => {
   const errorEl = document.getElementById("build-error");
   const runBtn = document.getElementById("build-run-btn");
   const loading = document.getElementById("build-loading");
+  // One run at a time. The button is locked before the first await, so a second press while the session is being checked does
+  // nothing, and a page clear does not unlock it while this run's request is still on its way.
+  if (buildRunOwner !== null) return;
+  const run = {};
+  buildRunOwner = run;
+  runBtn.disabled = true;
   errorEl.hidden = true;
   document.getElementById("build-results").hidden = true;
 
+  const startEpoch = privateEpoch; // a page clear while the session is being checked means this run sends nothing
   let epoch = null; // set once the session is known; a change after that drops this run's output and errors
   try {
     // The session is checked again at the moment of this click, before the resume is read: a change of account has just
     // cleared any file chosen earlier, so that file is never sent for the new account.
     const session = await currentSpotlightSession();
+    if (privateEpoch !== startEpoch) return;
     noteAccount(session.sub);
     epoch = privateEpoch;
 
@@ -753,7 +763,6 @@ document.getElementById("build-run-btn").addEventListener("click", async () => {
     body.append("use_resume", useResume ? "true" : "false");
     if (useResume) body.append("resume_file", file);
 
-    runBtn.disabled = true;
     loading.hidden = false;
     // The request is sent once; it is never retried.
     const res = await fetch("/api/career/linkedin-build", {
@@ -771,11 +780,12 @@ document.getElementById("build-run-btn").addEventListener("click", async () => {
     if (epoch !== privateEpoch) return;
     renderBuildDraft(data);
   } catch (err) {
-    if (epoch !== null && epoch !== privateEpoch) return; // cleared while this was running: nothing from it is shown
+    if ((epoch !== null ? epoch : startEpoch) !== privateEpoch) return; // cleared while this was running: nothing from it is shown
     if (err && err.code === "SESSION_ENDED") endSignedInSession();
     showError(errorEl, (err && err.code === "TRANSIENT") ? SIGN_IN_UNREACHABLE_MESSAGE : ((err && err.message) || "Couldn’t build your draft. Please try again."));
   } finally {
-    if (epoch === null || epoch === privateEpoch) {
+    if (buildRunOwner === run) { // only the run that holds the lock releases it
+      buildRunOwner = null;
       loading.hidden = true;
       runBtn.disabled = false;
     }
