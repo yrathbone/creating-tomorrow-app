@@ -8,12 +8,16 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const operationKeys = require("./operation_keys_support");
 
 const FRONTEND = path.join(__dirname, "..", "..", "..", "frontend");
 const source = fs.readFileSync(path.join(FRONTEND, "spotlight.js"), "utf8");
 
-const USER_A = { sub: "fictional-member-a", token: "token-a" };
-const USER_B = { sub: "fictional-member-b", token: "token-b" };
+// Shaped like a real access token (header.payload.signature), so the page's safe-save helper can read the account from it. Nothing is signed.
+const tokenFor = (sub, n = "") => ["header", Buffer.from(JSON.stringify({ sub })).toString("base64url"), "signature" + n].join(".");
+const USER_A = { sub: "fictional-member-a", token: tokenFor("fictional-member-a") };
+const USER_B = { sub: "fictional-member-b", token: tokenFor("fictional-member-b") };
 const SIGNED_OUT_CODE = "NotAuthorizedException";
 const SESSION_ENDED = "Your session has ended. Please sign in again.";
 const ACCOUNT_CHANGED_PREFIX = "The signed-in account changed";
@@ -23,7 +27,7 @@ async function settle() {
   for (let i = 0; i < 6; i++) await tick();
 }
 
-function makeHarness() {
+function makeHarness({ store = new Map() } = {}) {
   const byId = new Map();
   const windowListeners = {};
   const calls = [];
@@ -151,8 +155,21 @@ function makeHarness() {
     console,
     Promise,
     Error,
+    TextEncoder,
+    atob,
+    // The same SHA-256, answered at once: the real Web Crypto call finishes on another thread, after settle() has stopped waiting.
+    crypto: {
+      randomUUID: () => nodeCrypto.randomUUID(),
+      subtle: { digest: async (_name, data) => nodeCrypto.createHash("sha256").update(data).digest() },
+    },
+    sessionStorage: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => store.set(key, String(value)),
+      removeItem: (key) => store.delete(key),
+    },
   };
   vm.createContext(context);
+  operationKeys.load(context); // spotlight.html loads career/js/operationKeys.js before spotlight.js
   vm.runInContext(source, context);
 
   function fire(id, type = "click", event = {}) {
@@ -234,7 +251,7 @@ test("Compare sends nothing until the person presses it, then sends this page's 
   await settle();
   const [call] = h.callsTo("/api/career/linkedin-skill-compare");
   assert.ok(call, "one comparison request after the press");
-  assert.equal(call.headers.Authorization, "Bearer token-a");
+  assert.equal(call.headers.Authorization, "Bearer " + USER_A.token);
   assert.deepStrictEqual(JSON.parse(call.body).review.insufficient_information, true);
 });
 
@@ -360,7 +377,7 @@ test("a file chosen for A is not sent when B presses Build: the switch clears it
   await settle();
   const [build] = h.callsTo("/api/career/linkedin-build");
   assert.ok(build, "B's draft is requested once");
-  assert.equal(build.headers.Authorization, "Bearer token-b");
+  assert.equal(build.headers.Authorization, "Bearer " + USER_B.token);
   const names = build.body.entries.map(([k]) => k);
   assert.ok(!names.includes("resume_file"), "A's file is not in the request");
   assert.deepStrictEqual(build.body.entries.find(([k]) => k === "use_resume"), ["use_resume", "false"]);
@@ -424,17 +441,17 @@ test("a 401 on a Build draft offers sign-in and does not retry", async () => {
 
 test("the token is read from the session at each click, not kept on the page", async () => {
   const h = makeHarness();
-  h.auth.session = { sub: USER_A.sub, token: "token-a-1" };
+  h.auth.session = { sub: USER_A.sub, token: tokenFor(USER_A.sub, "-1") };
   h.fire("tab-build");
   await settle();
   h.fire("build-run-btn");
   await settle();
-  h.auth.session = { sub: USER_A.sub, token: "token-a-2" };
+  h.auth.session = { sub: USER_A.sub, token: tokenFor(USER_A.sub, "-2") };
   h.fire("build-run-btn");
   await settle();
   const [first, second] = h.callsTo("/api/career/linkedin-build");
-  assert.equal(first.headers.Authorization, "Bearer token-a-1");
-  assert.equal(second.headers.Authorization, "Bearer token-a-2");
+  assert.equal(first.headers.Authorization, "Bearer " + tokenFor(USER_A.sub, "-1"));
+  assert.equal(second.headers.Authorization, "Bearer " + tokenFor(USER_A.sub, "-2"));
 });
 
 test("the same account after a sign-out and sign-in does not reuse the review: the session ended, so the review was cleared", async () => {
@@ -614,4 +631,91 @@ test("leaving the page for history forgets the review in memory, so nothing can 
   h.fire("compare-run-btn");
   await settle();
   assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 0, "the review was cleared when the page was left");
+});
+
+// --- Stage 1 merge: the keyed skill saves (#580, #582, #583) inside the live session checks --------------------------
+
+async function comparedAs(h, user) {
+  h.auth.session = user;
+  await h.runReview();
+  h.fire("compare-run-btn");
+  await settle();
+  h.callsTo("/api/career/linkedin-skill-compare").at(-1).settle(200, h.COMPARE_DATA);
+  await settle();
+}
+const lookups = (h) => h.calls.filter((c) => c.url.startsWith("/api/career/operations/"));
+const skillPosts = (h) => h.callsTo("/api/career/skills");
+async function pressAdd(h) {
+  h.fire("compare-add-btn");
+  await settle();
+}
+async function loseTheAnswer(h) {
+  await pressAdd(h);
+  skillPosts(h).at(-1).fail(new Error("no answer"));
+  await settle();
+}
+
+test("a skill add carries a save key, and a save with no answer keeps its key for the next press", async () => {
+  const h = makeHarness();
+  await comparedAs(h, USER_A);
+  await loseTheAnswer(h);
+  assert.equal(h.el("compare-add-msg").textContent, "Couldn’t add those skills. Please try again.");
+  await pressAdd(h);
+  const [first, second] = skillPosts(h);
+  assert.equal(first.headers.Authorization, "Bearer " + USER_A.token);
+  assert.ok(first.headers["Idempotency-Key"], "the save is keyed");
+  assert.equal(second.headers["Idempotency-Key"], first.headers["Idempotency-Key"], "the same save is not given a second key");
+  second.settle(201, {});
+  await settle();
+  assert.equal(h.el("compare-add-msg").textContent, "1 skill added to your Career Profile. Nothing left to add.");
+});
+
+test("after a reload, an unconfirmed save is looked up before the list is built, and is not sent a second time", async () => {
+  const store = new Map(); // the tab's storage, which a reload keeps
+  const before = makeHarness({ store });
+  await comparedAs(before, USER_A);
+  await loseTheAnswer(before);
+  const key = skillPosts(before)[0].headers["Idempotency-Key"];
+
+  const after = makeHarness({ store });
+  after.auth.session = USER_A;
+  await after.runReview();
+  after.fire("compare-run-btn");
+  await settle();
+  assert.equal(after.callsTo("/api/career/linkedin-skill-compare").length, 0, "the list waits for the lookup");
+  assert.deepStrictEqual(lookups(after).map((c) => [c.url, c.method, c.headers.Authorization]),
+    [["/api/career/operations/" + key, "GET", "Bearer " + USER_A.token]]);
+  lookups(after)[0].settle(404, {});
+  await settle();
+  after.callsTo("/api/career/linkedin-skill-compare")[0].settle(200, after.COMPARE_DATA);
+  await settle();
+  assert.match(after.el("compare-add-msg").textContent, /has not been confirmed yet/);
+  await pressAdd(after);
+  assert.equal(skillPosts(after).length, 0, "nothing is sent while the earlier save is unconfirmed");
+});
+
+test("one account's unconfirmed save is neither looked up nor reused under another account", async () => {
+  const h = makeHarness();
+  await comparedAs(h, USER_A);
+  await loseTheAnswer(h);
+  h.auth.session = USER_B;
+  h.fire("tab-build"); // the page notices the account change and clears A's review and list
+  await settle();
+  h.fire("tab-review");
+  await settle();
+  await comparedAs(h, USER_B);
+  assert.equal(h.callsTo("/api/career/linkedin-skill-compare").length, 2, "B has a list of their own");
+  assert.equal(lookups(h).length, 0, "B does not ask about A's save");
+  await pressAdd(h);
+  const [fromA, fromB] = skillPosts(h);
+  assert.equal(fromB.headers.Authorization, "Bearer " + USER_B.token);
+  assert.notEqual(fromB.headers["Idempotency-Key"], fromA.headers["Idempotency-Key"]);
+});
+
+test("no skill is sent when the account cannot be read from the session, so no save record can be kept", async () => {
+  const h = makeHarness();
+  await comparedAs(h, { sub: "fictional-member-c", token: "not-a-readable-token" });
+  await pressAdd(h);
+  assert.equal(skillPosts(h).length, 0);
+  assert.equal(h.el("compare-add-msg").textContent, "Couldn’t add those skills. Please sign in again.");
 });

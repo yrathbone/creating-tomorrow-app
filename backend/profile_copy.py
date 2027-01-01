@@ -1,8 +1,9 @@
 """A readable copy of a person's saved Career Profile, as a Word document.
 
 The data-file backup (/api/career/export) is complete but is a technical format. This turns the very same snapshot
-into something a person can read, print or keep: roles, education, certifications, skills, languages, applications and a
-short history of scans and resumes. It only formats what is already saved. Nothing is added, rewritten or invented.
+into something a person can read, print or keep: the headline and summary, roles, volunteer and military service (when saved),
+education, certifications, skills, languages, applications and a short history of scans and resumes. It only formats what is
+already saved. Nothing is added, rewritten or invented.
 """
 import io
 from datetime import datetime
@@ -75,6 +76,53 @@ def _none_yet(doc, what):
     _small(doc, f"No {what} saved yet.", italic=True)
 
 
+def _professional_section(doc, professional: dict, unavailable) -> None:
+    """The saved headline and summary. Optional, so the heading appears only when something is saved or the upgrade is missing."""
+    headline = " ".join(str(professional.get("headline") or "").split())
+    summary = str(professional.get("summary") or "")
+    if not headline and not summary.strip() and not unavailable:
+        return
+    _heading(doc, "Professional headline and summary")
+    if unavailable:
+        _small(doc, unavailable, italic=True)
+    if headline:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(4)
+        p.add_run(headline).bold = True
+    for line in _lines(summary):
+        doc.add_paragraph(line)
+
+
+def _service_section(doc, heading: str, records: list, unavailable, kind: str) -> None:
+    """Volunteer or military service, as saved. Both are optional, so the heading appears only when something is saved or the
+    upgrade is missing. Unpaid service is labeled as such and is never shown as a job."""
+    if not records and not unavailable:
+        return
+    _heading(doc, heading)
+    if unavailable:
+        _small(doc, unavailable, italic=True)
+    for r in records:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(8)
+        p.paragraph_format.space_after = Pt(0)
+        p.paragraph_format.keep_with_next = True
+        run = p.add_run(_join([r.get("role"), r.get("organization")], " at ") or "Service record")
+        run.bold = True
+        run.font.size = Pt(11.5)
+        meta = _join([_span(r.get("start_date"), r.get("end_date")), "unpaid" if kind == "volunteer" else ""])
+        if meta:
+            _small(doc, meta, keep=True)
+        status = (f"Included in the LinkedIn draft as {kind} service." if r.get("include_in_linkedin")
+                  else "Not in the LinkedIn draft.")
+        _small(doc, status, after=2)
+        for line in _lines(r.get("duties")):
+            _bullet(doc, line)
+        for line in _lines(r.get("achievements")):
+            _bullet(doc, f"Achievement: {line}")
+        for item in r.get("transferable_skills") or []:
+            _bullet(doc, f"Transferable skill: {item.get('skill', '')} (evidence: \u201c{item.get('evidence', '')}\u201d)")
+
+
 def _join(parts, sep=" · "):
     return sep.join(str(p) for p in parts if p)
 
@@ -109,12 +157,17 @@ def build_profile_copy_bytes(data: dict, name: str | None = None, contact: str |
         _small(doc, "Career Profile", color=BLUE, after=0)
     if (contact or "").strip():
         _small(doc, contact.strip(), after=2)
+    for note in (data.get("header_unavailable"), data.get("links_unavailable")):
+        if note:
+            _small(doc, note, italic=True, after=2)
     _small(
         doc,
         f"A readable copy of what is saved in your Creating Tomorrow Career Profile, as of {pretty_date(data.get('exported_at'))}. "
-        "It shows only what is saved. Your saved information is also available as a data file: the data backup (.json).",
+        "It shows only what is saved. Your saved information is also available as a data file: Export data (.json).",
         italic=True, after=6,
     )
+
+    _professional_section(doc, data.get("professional_profile") or {}, data.get("professional_profile_unavailable"))
 
     experiences = data.get("experiences") or []
     _heading(doc, "Work experience")
@@ -133,6 +186,9 @@ def build_profile_copy_bytes(data: dict, name: str | None = None, contact: str |
             _small(doc, meta, keep=True)
         for line in _lines(e.get("description")):
             _bullet(doc, line)
+
+    _service_section(doc, "Volunteer service", data.get("volunteer_services") or [], data.get("volunteer_services_unavailable"), "volunteer")
+    _service_section(doc, "Military service", data.get("military_services") or [], data.get("military_services_unavailable"), "military")
 
     education = data.get("education") or []
     _heading(doc, "Education")
@@ -168,7 +224,9 @@ def build_profile_copy_bytes(data: dict, name: str | None = None, contact: str |
 
     applications = data.get("applications") or []
     _heading(doc, "Applications you are tracking")
-    if not applications:
+    if not applications and data.get("applications_unavailable"):
+        _small(doc, data["applications_unavailable"], italic=True)
+    elif not applications:
         _none_yet(doc, "applications")
     else:
         table = doc.add_table(rows=1, cols=5)
@@ -188,7 +246,9 @@ def build_profile_copy_bytes(data: dict, name: str | None = None, contact: str |
 
     approved_docs = data.get("approved_documents") or []
     _heading(doc, "Approved resume documents for saved jobs")
-    if not approved_docs:
+    if not approved_docs and data.get("approved_documents_unavailable"):
+        _small(doc, data["approved_documents_unavailable"], italic=True)
+    elif not approved_docs:
         _none_yet(doc, "approved documents")
     for d in approved_docs:
         p = doc.add_paragraph()

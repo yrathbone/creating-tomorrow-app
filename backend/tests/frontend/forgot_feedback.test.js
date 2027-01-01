@@ -36,7 +36,7 @@ function loadAuth(behaviour) {
     confirmPassword(code, pw, cbs) { calls.push({ code, pw }); behaviour.confirm(cbs); }
   }
   const sandbox = {
-    window: { localStorage: { length: 0, key: () => null, removeItem() {} }, sessionStorage: { setItem() {}, removeItem() {}, getItem: () => null, length: 0, key: () => null } },
+    window: { location: { origin: "https://creatingtomorrow.net" }, localStorage: { length: 0, key: () => null, removeItem() {} }, sessionStorage: { setItem() {}, removeItem() {}, getItem: () => null, length: 0, key: () => null } },
     AmazonCognitoIdentity: { CognitoUserPool: class {}, CognitoUser: FakeUser, AuthenticationDetails: class {}, CognitoUserAttribute: class {} },
   };
   vm.createContext(sandbox);

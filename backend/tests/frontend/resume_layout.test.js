@@ -15,7 +15,9 @@ function load(fetchImpl) {
   const calls = [];
   const sandbox = { authedFetch: async (url, opts) => { calls.push({ url, opts }); return fetchImpl(url, opts); } };
   vm.createContext(sandbox);
+  require("./operation_keys_support").load(sandbox);
   vm.runInContext(read("js", "resumeLayout.js"), sandbox);
+  vm.runInContext("preferredLayoutRevision = 0; // a page that has loaded the saved layout and its revision (#580)", sandbox);
   return { sandbox, calls, get preferred() { return vm.runInContext("preferredResumeLayout", sandbox); } };
 }
 
@@ -50,24 +52,27 @@ test("if the server says no (the upgrade is not applied yet) or is unreachable, 
 });
 
 test("saving sends only the layout name, then every menu follows", async () => {
-  const world = load(reply(200, { layout: "modern" }));
+  const world = load(reply(200, { layout: "modern", revision: 1 }));
   const result = await world.sandbox.savePreferredLayout("modern");
   assert.deepStrictEqual(JSON.parse(JSON.stringify(result)), { ok: true, layout: "modern" });
   assert.strictEqual(world.calls[0].url, "/api/career/resume-layout");
   assert.strictEqual(world.calls[0].opts.method, "PUT");
-  assert.deepStrictEqual(JSON.parse(world.calls[0].opts.body), { layout: "modern" });
+  // The save names the revision it is based on, and carries a key for this one intended change (#580).
+  assert.deepStrictEqual(JSON.parse(world.calls[0].opts.body), { layout: "modern", expected_revision: 0 });
+  assert.match(world.calls[0].opts.headers["Idempotency-Key"], /^[0-9a-f-]{32,36}$/i);
   assert.strictEqual(world.preferred, "modern");
 });
 
 test("a wrong name is never sent as-is, and a failed save keeps the old choice and says why", async () => {
   const world = load(reply(200, { layout: "classic" }));
   await world.sandbox.savePreferredLayout("<script>");
-  assert.deepStrictEqual(JSON.parse(world.calls[0].opts.body), { layout: "classic" });
+  assert.deepStrictEqual(JSON.parse(world.calls[0].opts.body), { layout: "classic", expected_revision: 0 });
 
-  const failing = load(reply(503, { detail: "The preferred resume layout is not available yet: the database upgrade (migration 0009) has not been applied." }));
+  // (#577) A 503 is uncertain now (see uncertain_layout_saves.test.js), so this refusal uses a definite 409 and keeps the server's message.
+  const failing = load(reply(409, { detail: "The preferred resume layout is not available yet: the database upgrade has not been applied." }));
   const result = await failing.sandbox.savePreferredLayout("modern");
   assert.strictEqual(result.ok, false);
-  assert.match(result.message, /migration 0009/);
+  assert.match(result.message, /database upgrade has not been applied/);
   assert.strictEqual(failing.preferred, "classic");
 });
 
@@ -84,7 +89,8 @@ test("every dashboard layout menu starts on the saved choice and has a way to ch
   const login = read("login.js");
   assert.ok(login.indexOf("loadResumeLayoutPreference()") > -1 && login.indexOf("loadResumeLayoutPreference()") < login.indexOf("await loadResumeVersions()"));
   assert.match(read("js", "history.js"), /layout\.value = preferredResumeLayout/);
-  assert.match(read("js", "profileBasics.js"), /savePreferredLayout\(layoutSelect\.value\)/);
+  // the header save sends the layout chosen as it began, and names its menu so a menu changed during the save keeps its choice (#552)
+  assert.match(read("js", "profileBasics.js"), /savePreferredLayout\(layoutSent, layoutSelect\)/);
 });
 
 // ---- the choice is offered where people actually are (build screens and Resumes Built cards) ----
@@ -115,7 +121,9 @@ test("the layout chosen on a build screen is the one the download screen starts 
   const els = { from: { value: "modern" }, to: { value: "classic" } };
   const sandbox = { document: { getElementById: (id) => els[id] || null, querySelectorAll: () => [] }, authedFetch: async () => ({ ok: true, json: async () => ({}) }) };
   vm.createContext(sandbox);
+  require("./operation_keys_support").load(sandbox);
   vm.runInContext(read("js", "resumeLayout.js"), sandbox);
+  vm.runInContext("preferredLayoutRevision = 0; // a page that has loaded the saved layout and its revision (#580)", sandbox);
   sandbox.carryLayoutChoice("from", "to");
   assert.strictEqual(els.to.value, "modern");
   sandbox.carryLayoutChoice("missing", "to"); // quietly does nothing
@@ -127,7 +135,7 @@ test("the layout chosen on a build screen is the one the download screen starts 
 test("each Resumes Built card can set its menu's layout as the default, and shows when it already is", () => {
   const src = read("js", "history.js");
   assert.match(src, /visualButton\("Make default"/);
-  assert.match(src, /savePreferredLayout\(layout\.value\)/);
+  assert.match(src, /const chosen = layout\.value;[\s\S]*?savePreferredLayout\(chosen\)/);
   assert.match(src, /Your default/);
   assert.match(read("login.html"), /id="resume-layout-status"/);
 });

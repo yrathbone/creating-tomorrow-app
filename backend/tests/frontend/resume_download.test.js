@@ -71,6 +71,8 @@ function generalWorld({ server } = {}) {
     URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
     alert: (m) => log.alerts.push(m),
     prefillResumeHeader() {}, confirmHeaderDetails: () => true, startProcessingState() {}, stopProcessingState() {}, carryLayoutChoice() {},
+    // (#611) A result exists only on a page with a verified account, and a download is bound to that account. The page is that account here.
+    currentPageOwnerSub: () => "sub-a",
     formatErrorDetail: (detail, fallback) => (typeof detail === "string" && detail ? detail : fallback),
     authedFetch: async (url, options) => { log.fetches.push(url); return server(url, options); },
   };

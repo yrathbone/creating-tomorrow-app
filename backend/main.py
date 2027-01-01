@@ -84,6 +84,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+import pdf_intake
 from extractor import extract_text_async
 from coach import analyze, CoachError
 from scratch import draft_entry, finalize, ScratchError
@@ -230,6 +231,10 @@ async def api_analyze(
     job_posting: str = Form(""),
 ):
     content = await resume_file.read()
+    try:
+        pdf_intake.check_upload(resume_file.filename, resume_file.content_type, content)
+    except pdf_intake.PdfIntakePaused as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File too large (5 MB max).")
 
@@ -287,6 +292,10 @@ async def api_recap(req: RecapRequest):
 @app.post("/api/refine")
 async def api_refine(resume_file: UploadFile = File(...)):
     content = await resume_file.read()
+    try:
+        pdf_intake.check_upload(resume_file.filename, resume_file.content_type, content)
+    except pdf_intake.PdfIntakePaused as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File too large (5 MB max).")
 
@@ -311,6 +320,10 @@ async def api_refine(resume_file: UploadFile = File(...)):
 @app.post("/api/elevate-start")
 async def api_elevate_start(resume_file: UploadFile = File(...)):
     content = await resume_file.read()
+    try:
+        pdf_intake.check_upload(resume_file.filename, resume_file.content_type, content)
+    except pdf_intake.PdfIntakePaused as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File too large (5 MB max).")
 
@@ -402,6 +415,10 @@ async def api_profile_review(
                 detail=f"That file type isn’t supported yet. Please upload PNG, JPG, or WEBP screenshots.",
             )
         image_bytes = await screenshot.read()
+        try:
+            pdf_intake.check_upload(screenshot.filename, screenshot.content_type, image_bytes)
+        except pdf_intake.PdfIntakePaused as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if len(image_bytes) > MAX_IMAGE_BYTES:
             raise HTTPException(status_code=413, detail="One of those screenshots is too large (8 MB max each).")
         total_image_bytes += len(image_bytes)
@@ -416,14 +433,18 @@ async def api_profile_review(
     pdf_document_b64 = None
     if profile_pdf is not None:
         pdf_bytes = await profile_pdf.read()
+        try:
+            pdf_intake.check_upload(profile_pdf.filename, profile_pdf.content_type, pdf_bytes)
+        except pdf_intake.PdfIntakePaused as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if len(pdf_bytes) > MAX_PDF_BYTES:
             raise HTTPException(status_code=413, detail="That PDF is too large (20 MB max).")
         try:
             pdf_text = await extract_text_async(profile_pdf.filename, pdf_bytes)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        if not pdf_text.strip():
-            # No selectable text (e.g. a page printed to PDF): the AI reads the pages as images.
+        if not pdf_text.strip() and pdf_intake.looks_like_pdf(profile_pdf.filename, profile_pdf.content_type, pdf_bytes):
+            # No selectable text (e.g. a page printed to PDF): the AI reads the pages as images. Only real PDF content is sent as a document.
             pdf_document_b64 = base64.b64encode(pdf_bytes).decode("ascii")
 
     pasted_parts = []
@@ -453,6 +474,10 @@ async def api_profile_review(
     resume_text = ""
     if resume_file is not None:
         resume_bytes = await resume_file.read()
+        try:
+            pdf_intake.check_upload(resume_file.filename, resume_file.content_type, resume_bytes)
+        except pdf_intake.PdfIntakePaused as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if len(resume_bytes) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="That resume file is too large (5 MB max).")
         try:
@@ -510,6 +535,10 @@ async def api_prepare(
     resume_text = ""
     if resume_file is not None:
         content = await resume_file.read()
+        try:
+            pdf_intake.check_upload(resume_file.filename, resume_file.content_type, content)
+        except pdf_intake.PdfIntakePaused as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if len(content) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="That resume file is too large (5 MB max).")
         try:
@@ -632,6 +661,12 @@ async def health(request: Request):
 async def turnstile_config():
     """Tells the tool pages whether to run the bot check and with which PUBLIC site key. Never returns the secret."""
     return Response(content=json.dumps(turnstile.public_config()), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/pdf-intake-config")
+async def pdf_intake_config():
+    """Tells the pages whether PDF intake is on, so they offer only formats the server will accept. Holds nothing about a member or a file."""
+    return Response(content=json.dumps(pdf_intake.public_status()), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
 @app.api_route("/api/health/ai", methods=["GET", "HEAD"])

@@ -6,13 +6,20 @@ sequence (Decision 4: Account -> Career Profile -> Manual CRUD -> Resume
 ingestion -> Evidence verification). Account and Career Profile/consent
 are live; Experience is the first Manual CRUD entity.
 """
+import secrets
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, UniqueConstraint, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from db import Base
+
+
+def new_interview_revision() -> str:
+    """A fresh, unpredictable revision for a resume-interview draft (PR #74, S5). It is random, never derived from the
+    content or the clock, so an identical replacement still gets a different value."""
+    return secrets.token_urlsafe(16)
 
 
 class User(Base):
@@ -31,6 +38,17 @@ class User(Base):
     career_profile: Mapped["CareerProfile"] = relationship(back_populates="user", uselist=False)
 
 
+class AccountErasureMarker(Base):
+    """#635: one row per erased person, so a sign-in made before the erasure cannot act for that person again.
+
+    Holds a SHA-256 digest of the Cognito subject (never the subject) and the server time of the latest erasure. It applies
+    only for auth.erasure.ERASURE_MARKER_WINDOW and is pruned by the next erasure. No scheduled job reads or deletes it."""
+    __tablename__ = "account_erasure_markers"
+
+    subject_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    erased_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class CareerProfile(Base):
     __tablename__ = "career_profiles"
     # Do not ask the database to RETURN server-generated values on INSERT: that would name the
@@ -47,10 +65,24 @@ class CareerProfile(Base):
     # has not been upgraded yet; only the /profile routes read or write them.
     display_name: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
     contact_line: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
+    # Structured contact boxes (migration 0028, #667): City, Phone and Email kept apart, and whether the member confirmed them. NULL for every
+    # row saved before that migration, so those rows keep their contact_line as it is. contact_line stays the joined line for compatibility.
+    contact_city: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
+    contact_phone: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
+    contact_email: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
+    contact_fields_confirmed: Mapped[bool | None] = mapped_column(Boolean, nullable=True, deferred=True, server_default=text("NULL"))
     profile_links: Mapped[list | None] = mapped_column(JSON, nullable=True, deferred=True)  # migration 0013: [{kind, label, url}]
+    # Professional headline and summary (migration 0016), member-written only. Same safety treatment: only the
+    # /profile/summary route, GET /profile and the data export read or write them.
+    professional_headline: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
+    professional_summary: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
     # Preferred resume layout (migration 0009), same safety treatment: only /resume-layout and the
     # download route read or write it, so everything else works before the upgrade is applied.
     preferred_resume_layout: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
+    # Layout revision (migration 0024, #578/#580): a monotonic counter bumped by every successful layout write. Deferred for the
+    # same reason: only the /resume-layout routes read or write it, so every other route works before the upgrade is applied.
+    # No Python-side default: an INSERT must not name this column, or every new profile fails before the upgrade.
+    preferred_resume_layout_revision: Mapped[int] = mapped_column(Integer, nullable=False, deferred=True, server_default=text("0"))
 
     user: Mapped["User"] = relationship(back_populates="career_profile")
     experiences: Mapped[list["Experience"]] = relationship(back_populates="career_profile")
@@ -64,6 +96,9 @@ class CareerProfile(Base):
 
 class Experience(Base):
     __tablename__ = "experiences"
+    # Same rule as CareerProfile: never ask the database to RETURN the migration-0017 server defaults on INSERT, or a
+    # database that has not been upgraded yet would refuse to create a role.
+    __mapper_args__ = {"eager_defaults": False}
 
     id: Mapped[int] = mapped_column(primary_key=True)
     career_profile_id: Mapped[int] = mapped_column(ForeignKey("career_profiles.id"))
@@ -79,6 +114,12 @@ class Experience(Base):
     source: Mapped[str] = mapped_column(String, default="manual")
     verified: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Needs-confirmation state (migration 0017): a role that is incomplete or disputed. Deferred and server-defaulted, like
+    # the 0016 columns, so a database without the upgrade still reads roles. While flagged, the role may store a blank
+    # title or organization (as ""), and it is kept out of AI context, résumé, download and LinkedIn output. Reasons:
+    # incomplete | disputed | dates_uncertain. Routes check the upgrade (career/routes.py _confirmation_ready) first.
+    needs_confirmation: Mapped[bool] = mapped_column(Boolean, nullable=False, deferred=True, server_default=false())
+    confirmation_reason: Mapped[str | None] = mapped_column(String, nullable=True, deferred=True, server_default=text("NULL"))
 
     career_profile: Mapped["CareerProfile"] = relationship(back_populates="experiences")
     skills: Mapped[list["Skill"]] = relationship(back_populates="experience")
@@ -109,6 +150,25 @@ class Skill(Base):
 
     career_profile: Mapped["CareerProfile"] = relationship(back_populates="skills")
     experience: Mapped["Experience | None"] = relationship(back_populates="skills")
+
+
+class CareerOperationReceipt(Base):
+    """A durable record that a keyed save happened (migration 0024, #578/#580). One row per owner and client-generated key.
+
+    Privacy: it holds the owner, the route name, a keyed digest of the request (HMAC-SHA-256, never the text itself) and a short
+    result reference (a skill id, or a layout revision and layout name). It holds no skill text and no resume text. It is removed
+    with the owner's account. Retention and expiry are NOT set here: the window is a founder decision (see the migration).
+    """
+    __tablename__ = "career_operation_receipts"
+    __table_args__ = (UniqueConstraint("owner_user_id", "op_key", name="uq_career_operation_receipts_owner_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    op_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    route: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    result_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Education(Base):
@@ -155,6 +215,47 @@ class Language(Base):
     career_profile: Mapped["CareerProfile"] = relationship(back_populates="languages")
 
 
+class VolunteerService(Base):
+    """One unpaid volunteer service record (migration 0018). Kept apart from paid roles: it is never an Experience row and is
+    never counted as employment. transferable_skills is a list of {skill, evidence}, where evidence is wording copied from this
+    record's own duties or achievements. Reaches a LinkedIn draft only when include_in_linkedin is on. Owned by the career profile.
+    """
+    __tablename__ = "volunteer_services"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    career_profile_id: Mapped[int] = mapped_column(ForeignKey("career_profiles.id"), index=True)
+    organization: Mapped[str] = mapped_column(String)
+    role: Mapped[str] = mapped_column(String)
+    start_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    end_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    duties: Mapped[str | None] = mapped_column(String, nullable=True)
+    achievements: Mapped[str | None] = mapped_column(String, nullable=True)
+    transferable_skills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    include_in_linkedin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MilitaryService(Base):
+    """One optional military service record (migration 0019). Kept apart from paid roles and from volunteer service: it is never
+    an Experience or VolunteerService row and is never counted as employment. There is no rank field. transferable_skills is a
+    list of {skill, evidence}, where evidence is wording copied from this record's own duties or achievements. Reaches a LinkedIn
+    draft only when include_in_linkedin is on. Owned by the career profile.
+    """
+    __tablename__ = "military_services"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    career_profile_id: Mapped[int] = mapped_column(ForeignKey("career_profiles.id"), index=True)
+    organization: Mapped[str] = mapped_column(String)
+    role: Mapped[str] = mapped_column(String)
+    start_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    end_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    duties: Mapped[str | None] = mapped_column(String, nullable=True)
+    achievements: Mapped[str | None] = mapped_column(String, nullable=True)
+    transferable_skills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    include_in_linkedin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class ResumeIngestionDraft(Base):
     """In-progress resume-upload interview state (roles extracted so far,
     Q&A history, the question batch currently awaiting answers, and any
@@ -178,9 +279,35 @@ class ResumeIngestionDraft(Base):
     pending_questions: Mapped[list] = mapped_column(JSON, default=list)
     discovered_facts: Mapped[list] = mapped_column(JSON, default=list)
     round_number: Mapped[int] = mapped_column(default=1)
+    # Server-owned interview revision (PR #74, S5). Replaced on every start, replacement and successful round, even when
+    # the content is identical. It feeds the state token and is never sent to the browser.
+    revision: Mapped[str] = mapped_column(String(64), default=new_interview_revision, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     career_profile: Mapped["CareerProfile"] = relationship()
+
+
+class ResumeAnswerDraft(Base):
+    """#658 item 1: one member's UNSENT typed answers to the current round of the resume interview, kept for at most 24 hours.
+
+    One row per Career Profile (unique), bound to the saved interview by interview_revision (the same server-owned revision that
+    feeds the state token, never sent to the browser). expires_at = window_started_at + the recovery time, which is shorter than
+    24 hours so the row can be deleted before the 24-hour deadline (#661). Saving again updates the answers and never moves
+    expires_at later. Expired rows are physically deleted (career/answer_drafts.py, career/answer_draft_cleanup.py), and the row
+    is deleted on successful submission, on discard, and in account deletion. Nothing in this repository schedules the cleanup.
+    The database removes the row with its Career Profile (ON DELETE CASCADE). The application before #658 does not know this table, so a
+    rollback to it must still be able to erase an account (#660)."""
+    __tablename__ = "resume_answer_drafts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    career_profile_id: Mapped[int] = mapped_column(ForeignKey("career_profiles.id", ondelete="CASCADE"), unique=True)
+    interview_revision: Mapped[str] = mapped_column(String(64), nullable=False)
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    # {question id: unsent typed text}. Plain JSON, the same portable choice as ResumeIngestionDraft.
+    answers: Mapped[dict] = mapped_column(JSON, nullable=False)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ScanHistory(Base):
@@ -237,6 +364,9 @@ class ResumeVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     downloaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, deferred=True)  # set once the saved resume has reached the browser
+    # #658 item 2: set only by the member's explicit Save (POST /resume-versions/{id}/save). A build, an approval, a download or an
+    # application never sets it. Null means the resume is only a recoverable generated draft. Migration 0026 adds it with no backfill.
+    saved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, deferred=True)
 
     career_profile: Mapped["CareerProfile"] = relationship(back_populates="resume_versions")
     scan_history: Mapped["ScanHistory | None"] = relationship(back_populates="resume_versions")

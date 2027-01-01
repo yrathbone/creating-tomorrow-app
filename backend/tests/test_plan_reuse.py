@@ -117,7 +117,7 @@ class C_TheRoutesKeepAndReuseThePlan(OwnershipTestCase):
     def build(self, posting=POSTING):
         seen = {}
 
-        def fake_build(profile_text, job_description, confirmed_facts, name, contact, denials, answers_text="", saved_terms=None):
+        def fake_build(profile_text, job_description, confirmed_facts, name, contact, denials, answers_text="", saved_terms=None, credential_records=None):
             seen["saved_terms"] = saved_terms
             return {"resume_data": {"summary": "s", "skills": [], "experience": [], "education": [], "certifications": []}, "role_selection": [], "term_report": [], "ats_match": None}
 

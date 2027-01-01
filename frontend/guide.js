@@ -38,6 +38,8 @@ const GUIDE_OPTIONS = [
     toolName: "Spotlight",
     toolHref: "spotlight.html",
     explanation: "Since it’s your LinkedIn profile you want a second look at, Spotlight reviews your headline, About section, experience, and skills using screenshots, pasted text, or a PDF you share.",
+    // Shown while PDF intake is paused (pdf-intake.js sets data-pdf-intake="on" only when the server allows PDF).
+    pausedExplanation: "Since it’s your LinkedIn profile you want a second look at, Spotlight reviews your headline, About section, experience, and skills using screenshots or pasted text.",
   },
   {
     id: "interview-prep",
@@ -70,7 +72,8 @@ function renderGuideOptions() {
 
 function showGuideRecommendation(option) {
   guideRecommendationHeading.textContent = `Here’s where I’d start: ${option.toolName}.`;
-  guideRecommendationText.textContent = option.explanation;
+  const pdfIntakeOn = document.documentElement.getAttribute("data-pdf-intake") === "on";
+  guideRecommendationText.textContent = option.pausedExplanation && !pdfIntakeOn ? option.pausedExplanation : option.explanation;
   guideStartBtn.textContent = `Start ${option.toolName}`;
   guideStartBtn.href = option.toolHref;
 

@@ -119,7 +119,7 @@ class BeforeMigration0013(OwnershipTestCase):
     def test_links_say_plainly_that_the_upgrade_is_missing(self):
         res = self.call("PUT", "/profile", self.a, json={"links": [{"kind": "github", "url": "github.com/ada"}]})
         self.assertEqual(res.status_code, 503, res.text)
-        self.assertIn("migration 0013", res.json()["detail"])
+        self.assertIn("database upgrade has not been applied", res.json()["detail"])
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ test("the dashboard has one Download my information button, with the two downloa
   assert.match(menu, /\bhidden\b/);
   assert.match(menu, /role="group" aria-label="Choose a download"/);
   assert.match(menu, /id="export-readable-btn"[^>]*>Download a readable copy \(Word\)<\/button>/);
-  assert.match(menu, /id="export-profile-btn"[^>]*>Download data backup \(\.json\)<\/button>/);
+  assert.match(menu, /id="export-profile-btn"[^>]*>Export data \(\.json\)<\/button>/);
   // the two download buttons are not shown outside the choice any more
   const card = html.slice(html.indexOf('class="export-row export-menu-wrap"') - 200, html.indexOf('id="export-profile-error"'));
   assert.strictEqual((card.match(/id="export-readable-btn"/g) || []).length, 1);
@@ -31,7 +31,7 @@ test("the dashboard has one Download my information button, with the two downloa
 
 test("the delete panel still offers both copies, with the same ids it presses on the dashboard", () => {
   assert.match(html, /id="delete-readable-btn"[^>]*>Download a readable copy \(Word\)<\/button>/);
-  assert.match(html, /id="delete-backup-btn"[^>]*>Download data backup \(\.json\)<\/button>/);
+  assert.match(html, /id="delete-backup-btn"[^>]*>Export data \(\.json\)<\/button>/);
 });
 
 // a bare page with just enough behaviour for the menu script

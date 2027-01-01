@@ -151,6 +151,8 @@ function openSavedScanReport(entry) {
   const card = document.getElementById("job-card");
   if (card) {
     card.hidden = false;
+    // (#659) A saved comparison opened from history hides the dashboard Continue button, like every other way the card opens.
+    if (typeof syncDashboardContinue === "function") syncDashboardContinue(null);
     card.scrollIntoView({ block: "start" });
   }
   const heading = document.getElementById("job-card-heading");
@@ -434,18 +436,40 @@ function resumePager() {
   return nav;
 }
 
+// (#618) Moves on when the page locks. A history download started before a lock makes no handoff, shows no message, and writes no confirmation.
+let resumeDownloadGen = 0;
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("ct:page-locked", () => { resumeDownloadGen += 1; });
+}
+
 async function downloadResumeVersion(entry, name, template, role) {
   const messageEl = document.getElementById("resume-download-status");
   clearResumeDownloadMessage(messageEl);
+  // (#617) The confirmation is bound to the account that asked for this file, as the job page's download is (#614).
+  const owner = currentPageAccount();
+  // (#618) No request is sent without a verified account. The message is the one the job page uses for a download.
+  if (owner === null) {
+    showResumeDownloadMessage(messageEl, JOB_DOWNLOAD_SIGN_IN_MESSAGE);
+    return;
+  }
+  // (#618) The download keeps the account, the lock generation, and the exact version it was asked for. Each await is checked against them.
+  const gen = resumeDownloadGen;
+  const requestedId = entry.id;
+  const stillCurrent = () => gen === resumeDownloadGen && owner === currentPageAccount();
   try {
-    const dlRes = await authedFetch("/api/career/resume-versions/" + entry.id + "/download?template=" + encodeURIComponent(template || "classic"));
+    const dlRes = await authedFetch("/api/career/resume-versions/" + requestedId + "/download?template=" + encodeURIComponent(template || "classic"));
+    if (!stillCurrent()) return; // (#618) the account or the lock changed while the file was being prepared: no handoff and no message
     if (!dlRes.ok) {
       const err = await dlRes.json().catch(() => ({}));
+      if (!stillCurrent()) return; // (#618) an old error is not shown on another account's page or after a lock
       throw new Error(formatErrorDetail(err.detail, `Request failed (${dlRes.status})`));
     }
-    saveResumeBlob(await dlRes.blob(), resumeFileName(name, role));
-    markResumeDownloaded(entry.id);
+    const blob = await dlRes.blob();
+    if (!stillCurrent()) return; // (#618) no handoff of the file after the account or the lock changed
+    saveResumeBlob(blob, resumeFileName(name, role));
+    markResumeDownloaded(requestedId, owner, null, stillCurrent); // (#617) null: the history page shows no job result, so no job generation applies
   } catch (err) {
+    if (!stillCurrent()) return; // (#618) a late failure for another account, or from before a lock, is not shown
     showResumeDownloadMessage(messageEl, resumeDownloadErrorText(err));
   }
 }
@@ -463,9 +487,121 @@ function showResumeCardError(card, text) {
   line.textContent = text;
 }
 
+// ---- card identity across rebuilds (#554) ----
+// A card is the logical resume, keyed by its id, not the DOM elements it was drawn with. Every rebuild draws each card afresh, so a reply or a
+// choice that names a card must find that card's controls as they are now, and must never act on a control that has been removed.
+
+// The layout a card's menu holds when the person has changed it and not yet saved it as the default. A rebuild of the cards keeps it (#552).
+// `rev` orders the person's choices, so a reply can tell that a newer choice on the same card has overtaken it (#554).
+const resumeCardLayoutChoices = new Map();
+let resumeChoiceSeq = 0;
+// The Make default save in flight for each card, keyed by resume id. It keeps that card's button off until the reply, through every rebuild (#554).
+const resumeCardSaves = new Map();
+// (#658 item 2) One explicit Save at a time per resume. Only that Save marks a resume as saved.
+const resumeVersionSaves = new Set();
+// (#660) The outcome of the last explicit Save that did not save, per resume id. A card drawn again shows it until the next attempt.
+const resumeVersionSaveNotes = new Map();
+// The live layout menu and Make default button of each card on the page, refilled by every rebuild. A reply works through these, not through the controls it was tapped on (#554).
+const resumeCardControls = new Map();
+
+// Every control a resume card holds that can take keyboard focus. A rebuild removes the focused one, so it is put back afterwards (#554, #556).
+const RESUME_CARD_PARTS = ["layout", "makeDefault", "download", "remove", "save"];
+
+// The card control that has keyboard focus, as { id, part }, or null. Any control of a card counts, not only its menu and Make default (#556).
+function focusedCardControl() {
+  const active = document.activeElement;
+  if (!active) return null;
+  for (const [id, live] of resumeCardControls) {
+    for (const part of RESUME_CARD_PARTS) {
+      if (live[part] === active) return { id, part };
+    }
+  }
+  return null;
+}
+
+// True when keyboard focus has fallen to the page body, or to a control that is gone or switched off, so nobody is on it (#554).
+function focusIsLost() {
+  const active = document.activeElement;
+  return !active || active === document.body || active.isConnected === false || active.disabled === true;
+}
+
+// (#660) The explicit Save of one resume, keyed by its id. A card drawn again while the request runs shows it as saving (resumeSaveView),
+// and the reply is written to the card that is on the page when it arrives, not to the card the button was pressed on.
+function currentResumeVersion(entry) {
+  return allResumeVersions.find((v) => v.id === entry.id) || entry;
+}
+
+// What one card's explicit Save shows, read from the page's own record, so a card drawn again shows what the last reply left.
+function resumeSaveView(entry) {
+  if (resumeVersionSaves.has(entry.id)) return { label: "Save this resume", status: "Saving…", off: true };
+  if (currentResumeVersion(entry).saved_at) return { label: "Saved", status: "Saved.", off: true };
+  return { label: "Save this resume", status: resumeVersionSaveNotes.get(entry.id) || "Draft. Not saved yet.", off: false };
+}
+
+function applyResumeSaveView(entry, live) {
+  const view = resumeSaveView(entry);
+  live.save.textContent = view.label;
+  live.saveStatus.textContent = view.status;
+  if (view.off) live.save.setAttribute("aria-disabled", "true");
+  else live.save.removeAttribute("aria-disabled");
+}
+
+function paintResumeSave(entry) {
+  const live = resumeCardControls.get(entry.id);
+  if (live) applyResumeSaveView(entry, live);
+}
+
+// (#662 item 5) The outcome of an explicit Save is uncertain: the reply was lost or unreadable, or the server failed, and it may have saved the resume.
+// Only a definite refusal, or a confirmed time, says what happened. This is never shown as "Nothing changed" when the outcome is uncertain.
+const RESUME_SAVE_UNCONFIRMED_MESSAGE = "We couldn’t confirm whether your resume was saved. Check your saved resumes before trying again.";
+
+async function saveResumeVersion(entry) {
+  if (resumeVersionSaves.has(entry.id) || currentResumeVersion(entry).saved_at) return;
+  resumeVersionSaves.add(entry.id);
+  resumeVersionSaveNotes.delete(entry.id);
+  paintResumeSave(entry);
+  let savedAt = null;
+  let message = null;
+  try {
+    const res = await authedFetch("/api/career/resume-versions/" + entry.id + "/save", { method: "POST" });
+    if (res.ok) {
+      // A success with no readable time is not a confirmed save: it is shown as uncertain and never retried automatically.
+      const body = await res.json().catch(() => null);
+      if (body && typeof body.saved_at === "string" && body.saved_at) savedAt = body.saved_at;
+      else message = RESUME_SAVE_UNCONFIRMED_MESSAGE;
+    } else if (res.status >= 500) {
+      // The server failed, and it may have stored the resume before it failed.
+      message = RESUME_SAVE_UNCONFIRMED_MESSAGE;
+    } else {
+      // A definite refusal from the server: nothing was saved.
+      const body = await res.json().catch(() => ({}));
+      message = formatErrorDetail(body.detail, "We couldn’t save this resume. Nothing changed. Try again.");
+    }
+  } catch (err) {
+    // No reply: the request may have reached the server and been saved. The outcome is not known.
+    message = RESUME_SAVE_UNCONFIRMED_MESSAGE;
+  }
+  resumeVersionSaves.delete(entry.id);
+  if (savedAt) {
+    currentResumeVersion(entry).saved_at = savedAt;
+    resumeVersionSaveNotes.delete(entry.id);
+  } else {
+    resumeVersionSaveNotes.set(entry.id, message);
+  }
+  // A locked page shows, focuses and reports nothing from this reply (#552). The record above is kept either way.
+  if (typeof layoutPageLocked === "function" && layoutPageLocked()) return;
+  paintResumeSave(entry);
+  if (!focusIsLost()) return;
+  const live = resumeCardControls.get(entry.id);
+  if (live) live.save.focus({ preventScroll: true }); // the card was drawn again while the request ran: focus goes to its Save button
+  else focusHistoryHeading("panel-resumes-heading"); // the card has gone (paged away or removed)
+}
+
 function renderResumeCards() {
   const container = document.getElementById("resume-version-list");
   if (!container) return;
+  const focused = focusedCardControl();
+  resumeCardControls.clear();
   container.textContent = "";
 
   const failed = resumeLoadFailedOffset !== null;
@@ -506,29 +642,98 @@ function renderResumeCards() {
       layout.appendChild(opt);
     }
     if (typeof preferredResumeLayout !== "undefined") layout.value = preferredResumeLayout;
+    const kept = resumeCardLayoutChoices.get(entry.id);
+    if (kept) layout.value = kept.layout; // a choice not yet saved survives a rebuild (#552)
     const makeDefault = visualButton("Make default", "btn-secondary vcard-btn", async () => {
+      // One save per card at a time. A repeated tap, or a tap on a card drawn again while its save runs, sends nothing (#554).
+      if (resumeCardSaves.has(entry.id) || makeDefault.disabled) return;
+      const chosen = layout.value;
+      const current = resumeCardLayoutChoices.get(entry.id);
+      const token = { rev: current ? current.rev : 0, layout: normalizeResumeLayout(chosen) }; // which choice on this card this save is for, and the layout it asks for
+      resumeCardSaves.set(entry.id, token);
+      syncDefault();
+      let result;
+      try {
+        result = typeof savePreferredLayout === "function" ? await savePreferredLayout(chosen) : { ok: false, message: "Couldn’t save that right now." };
+      } catch (err) {
+        result = { ok: false, message: (err && err.message) || "Couldn’t save that right now." };
+      }
+      if (resumeCardSaves.get(entry.id) === token) resumeCardSaves.delete(entry.id);
+      // A locked page shows, focuses and reports nothing from this reply, and its button stays off (#552).
+      if (result.stale) return;
+      // A reply that a newer default overtook confirms nothing about the layout this card asked for: it is not reported as saved,
+      // and the card keeps its choice on the menu, so the menu and the default never disagree silently (#556).
+      const unconfirmed = result.ok && result.layout !== token.layout;
+      // A newer choice on this card, made since the tap, is neither replaced nor erased by this reply (#554).
+      const latest = resumeCardLayoutChoices.get(entry.id);
+      const superseded = (latest ? latest.rev : 0) !== token.rev;
+      const overtaken = superseded && latest && latest.layout !== result.layout;
+      if (result.ok && !overtaken && !unconfirmed) resumeCardLayoutChoices.delete(entry.id); // saved as the default: the card follows the default again
+      // the card's live controls: this card may have been drawn again while the save ran (#554)
+      const live = resumeCardControls.get(entry.id);
+      if (live) live.sync();
       const status = document.getElementById("resume-layout-status");
-      makeDefault.disabled = true;
-      makeDefault.textContent = "Saving...";
-      const result = typeof savePreferredLayout === "function" ? await savePreferredLayout(layout.value) : { ok: false, message: "Couldn’t save that right now." };
       if (status) {
-        status.textContent = result.ok ? layoutSavedMessage(result.layout) : result.message;
+        status.textContent = !result.ok ? result.message : unconfirmed ? layoutUnconfirmedMessage() : layoutSavedMessage(result.layout);
         status.hidden = false;
       }
-      if (result.ok) {
+      // Focus moves only when it would otherwise be lost, and never for a reply that a newer choice on this card has overtaken (#554).
+      if (superseded || !focusIsLost()) return;
+      if (result.ok && !unconfirmed) {
         focusHistoryHeading("panel-resumes-heading"); // saving rebuilds every resume card, so this button and menu no longer exist
+      } else if (live) {
+        // a failed or unconfirmed save stays on this card: its Make default button if that can take focus again, else its menu (#556)
+        const target = unconfirmed && !live.makeDefault.disabled ? live.makeDefault : live.layout;
+        target.focus({ preventScroll: true });
       } else {
-        syncDefault();
-        layout.focus({ preventScroll: true }); // nothing was rebuilt: stay on this card
+        focusHistoryHeading("panel-resumes-heading"); // the card has gone (paged away or removed), so the panel heading takes focus (#556)
       }
     });
-    // the button says so when the menu already shows the saved default
+    // the button says so when the menu already shows the saved default; while this card's save runs it reads Saving... and stays off (#554)
     const syncDefault = () => {
+      if (resumeCardSaves.has(entry.id)) {
+        makeDefault.textContent = "Saving...";
+        makeDefault.disabled = true;
+        return;
+      }
       const isDefault = typeof preferredResumeLayout !== "undefined" && layout.value === preferredResumeLayout;
       makeDefault.textContent = isDefault ? "✓ Your default" : "Make default";
       makeDefault.disabled = isDefault;
     };
-    layout.addEventListener("change", syncDefault);
+    layout.addEventListener("change", () => {
+      resumeCardLayoutChoices.set(entry.id, { layout: layout.value, rev: ++resumeChoiceSeq });
+      syncDefault();
+    });
+    // Download again and Delete are held here too, so keyboard focus on either one survives a rebuild (#556).
+    const download = visualButton("Download again", "btn-secondary vcard-btn", () => downloadResumeVersion(entry, (entry.resume_data || {}).name, layout.value, info.role));
+    const remove = visualButton("Delete", "entry-remove-btn", async (event) => {
+      const card = event.currentTarget.closest(".vcard");
+      const refuse = (text) => showResumeCardError(card, text);
+      try {
+        const res = await authedFetch("/api/career/resume-versions/" + entry.id, { method: "DELETE" });
+        if (!res.ok) {
+          // the server refused (for example an approved or recorded resume): keep the card and say why, on the card itself
+          const body = await res.json().catch(() => ({}));
+          refuse(formatErrorDetail(body.detail, "Couldn’t delete that resume. Please try again."));
+          return;
+        }
+      } catch (err) {
+        refuse("Couldn’t delete that resume. Please try again.");
+        return;
+      }
+      await loadResumeVersions(resumeOffset); // stay on this page; loadResumeVersions steps back if it is now empty
+      focusHistoryHeading("panel-resumes-heading");
+    });
+    // (#658 item 2, #660) The explicit Save. Only this button marks a resume as saved: a build, a download or an application never does.
+    // The text says "Saved." only after the server answers 200 with a saved time. While the request runs the button is aria-disabled, not
+    // disabled, so keyboard focus stays on it. What the card shows is read from the page's record (resumeSaveView), so a card drawn again
+    // while a Save runs shows it as saving, and the reply lands on the card that is on the page when it arrives.
+    const saveStatus = document.createElement("p");
+    saveStatus.className = "hint";
+    saveStatus.setAttribute("role", "status");
+    const saveButton = visualButton("Save this resume", "btn-secondary vcard-btn", () => saveResumeVersion(entry));
+    resumeCardControls.set(entry.id, { layout, makeDefault, download, remove, save: saveButton, saveStatus, sync: syncDefault });
+    applyResumeSaveView(entry, resumeCardControls.get(entry.id));
     syncDefault();
     grid.appendChild(buildVisualCard({
       kind: "resume",
@@ -536,32 +741,15 @@ function renderResumeCards() {
       typeLabel: info.kind === "tailored" ? "Tailored resume" : "General resume",
       title: info.title + (info.headline ? " — " + info.headline : ""),
       lines: [info.subtitle],
-      extra: [layout],
+      extra: [layout, saveStatus],
       footerText: "Built " + shortDate(entry.created_at),
-      actions: [
-        visualButton("Download again", "btn-secondary vcard-btn", () => downloadResumeVersion(entry, (entry.resume_data || {}).name, layout.value, info.role)),
-        makeDefault,
-        visualButton("Delete", "entry-remove-btn", async (event) => {
-          const card = event.currentTarget.closest(".vcard");
-          const refuse = (text) => showResumeCardError(card, text);
-          try {
-            const res = await authedFetch("/api/career/resume-versions/" + entry.id, { method: "DELETE" });
-            if (!res.ok) {
-              // the server refused (for example an approved or recorded resume): keep the card and say why, on the card itself
-              const body = await res.json().catch(() => ({}));
-              refuse(formatErrorDetail(body.detail, "Couldn’t delete that resume. Please try again."));
-              return;
-            }
-          } catch (err) {
-            refuse("Couldn’t delete that resume. Please try again.");
-            return;
-          }
-          await loadResumeVersions(resumeOffset); // stay on this page; loadResumeVersions steps back if it is now empty
-          focusHistoryHeading("panel-resumes-heading");
-        }),
-      ],
+      actions: [download, saveButton, makeDefault, remove],
     }));
   }
   container.appendChild(grid);
   if (resumeVersionTotal > RESUME_PAGE_SIZE) container.appendChild(resumePager());
+  // keyboard focus goes back to the same card's control, if that control is drawn again and can take focus (#554, #556). A locked page takes no focus.
+  const locked = typeof layoutPageLocked === "function" && layoutPageLocked();
+  const again = focused && !locked ? resumeCardControls.get(focused.id) : null;
+  if (again && again[focused.part] && !again[focused.part].disabled) again[focused.part].focus({ preventScroll: true });
 }

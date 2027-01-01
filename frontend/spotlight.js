@@ -503,6 +503,7 @@ function clearPrivateOutput() {
   resetCompare();
   compareRoles = [];
   compareAccount = null;
+  compareScope = null;
   for (const id of ["build-results", "build-error", "compare-error", "build-loading"]) document.getElementById(id).hidden = true;
   for (const id of ["build-headlines", "build-about", "build-skills", "build-experience", "build-questions"]) {
     document.getElementById(id).textContent = "";
@@ -795,6 +796,7 @@ document.getElementById("build-linkedin").addEventListener("click", (e) => {
 // to the profile unless the person leaves it ticked and presses the button.
 let compareRoles = [];
 let compareAccount = null; // account the comparison on the page belongs to; additions must come from that account
+let compareScope = null; // opaque owner scope for keyed skill saves (CTOperationKeys.scopeFor); null when no durable record can be kept
 
 function resetCompare() {
   document.getElementById("compare-results").hidden = true;
@@ -827,6 +829,48 @@ async function refreshCompareControls() {
       endSignedInSession();
     }
   }
+}
+
+// Shows what the receipt check found for earlier saves from this page (#587). Three results have their own words: the check could not run
+// (shown in the error line), a save is not confirmed (its record is kept, and nothing is sent again), or a save was confirmed. The check
+// sends nothing and changes no typed entry.
+const RECOVERY_MESSAGES = {
+  unableToCheck: "We couldn’t check whether an earlier save from this page was completed. Nothing was sent. Check your Skills list before you add it again.",
+  notConfirmed: "An earlier save from this page has not been confirmed yet. Nothing was sent again. Check your Skills list before you add it again.",
+  saved: "An earlier save from this page was confirmed. Check your Skills list to see it.",
+};
+
+function showRecoveryStatus(outcomes) {
+  const states = new Set(outcomes.map((o) => o.state));
+  if (states.has("unable-to-check")) showError(document.getElementById("compare-error"), RECOVERY_MESSAGES.unableToCheck);
+  const notes = [];
+  // A route mismatch or an unknown answer proves nothing about the save, so it stays unconfirmed (its record is kept).
+  if (states.has("not-confirmed") || states.has("route-mismatch") || states.has("unknown")) notes.push(RECOVERY_MESSAGES.notConfirmed);
+  if (states.has("saved")) notes.push(RECOVERY_MESSAGES.saved);
+  if (notes.length) {
+    const msg = document.getElementById("compare-add-msg");
+    msg.textContent = notes.join(" ");
+    msg.hidden = false;
+  }
+}
+
+// Before a comparison is shown: work out this account's owner scope for keyed skill saves, and check any save from this tab that
+// was never confirmed, so a save that landed before a reload is not offered again (#582, #583). Only a receipt for this person and
+// this operation (200 with route skills.create) is acted on. A 404 means no receipt yet, not a refusal, so its record is kept.
+// Nothing is saved again here. Answers that arrive after the page cleared its private output are dropped.
+async function checkEarlierSaves(session, epoch) {
+  const scope = await CTOperationKeys.scopeFor(session.token);
+  if (epoch !== privateEpoch) return;
+  compareScope = scope;
+  if (!scope) return;
+  const outcomes = await CTOperationKeys.reconcile(scope, async (key) => {
+    const r = await fetch("/api/career/operations/" + encodeURIComponent(key), { headers: { Authorization: "Bearer " + session.token } });
+    if (r.status !== 200) return { status: r.status };
+    const body = await r.json().catch(() => null);
+    return { status: 200, route: body && typeof body.route === "string" ? body.route : null };
+  }, () => "skills.create");
+  if (epoch !== privateEpoch) return;
+  showRecoveryStatus(outcomes);
 }
 
 // Sends the review to the comparison endpoint once, with the token of the session checked for this request.
@@ -915,6 +959,8 @@ async function compareWithSessionInTab() {
     const session = await currentSpotlightSession();
     noteAccount(session.sub);
     epoch = privateEpoch;
+    await checkEarlierSaves(session, epoch);
+    if (epoch !== privateEpoch) return;
     await runCompare(session.token, session.sub);
   } catch (err) {
     if (epoch !== null && epoch !== privateEpoch) return;
@@ -964,6 +1010,8 @@ document.getElementById("compare-signin-form").addEventListener("submit", async 
     noteAccount(session.sub);
     epoch = privateEpoch;
     setCompareSignedIn(true);
+    await checkEarlierSaves(session, epoch);
+    if (epoch !== privateEpoch) return;
     await runCompare(session.token, session.sub);
   } catch (err) {
     if (epoch !== null && epoch !== privateEpoch) return;
@@ -986,18 +1034,25 @@ document.getElementById("compare-roles-add-btn").addEventListener("click", async
       if (!box.checked) continue;
       if (epoch !== privateEpoch) break;
       const role = compareRoles[Number(box.dataset.roleIndex)];
-      const res = await fetch("/api/career/experiences", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
-        body: JSON.stringify({
-          title: role.title,
-          organization: role.organization || "Not stated",
-          location: null,
-          start_date: null,
-          end_date: null,
-          description: role.description || null,
-        }),
-      });
+      let res;
+      try {
+        res = await fetch("/api/career/experiences", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
+          body: JSON.stringify({
+            title: role.title,
+            organization: role.organization || "Not stated",
+            location: null,
+            start_date: null,
+            end_date: null,
+            description: role.description || null,
+          }),
+        });
+      } catch (err) {
+        failed += 1;
+        continue;
+      }
+      if (epoch !== privateEpoch) break; // the page was cleared while this was waiting: nothing from this reply is shown
       if (res.status === 401) throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
       if (res.ok) {
         added += 1;
@@ -1026,22 +1081,42 @@ document.getElementById("compare-add-btn").addEventListener("click", async () =>
   const btn = document.getElementById("compare-add-btn");
   btn.disabled = true;
   let added = 0;
+  let failed = 0;
   const epoch = privateEpoch;
   try {
     const session = await sessionForAddition();
+    // The owner scope was worked out for the account this list was built for. Without it no durable record can be kept,
+    // so nothing is sent (fail closed, #583).
+    const scope = compareScope;
+    if (!scope) {
+      msg.textContent = "Couldn’t add those skills. Please sign in again.";
+      return;
+    }
     for (const box of document.querySelectorAll("#compare-profile-list input[type=checkbox]")) {
       if (!box.checked) continue;
       if (epoch !== privateEpoch) break;
-      const res = await fetch("/api/career/skills", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
-        body: JSON.stringify({ name: box.dataset.skill, source_text: null, experience_id: null }),
-      });
+      const payload = { name: box.dataset.skill, source_text: null, experience_id: null };
+      // The slot is per owner and per skill, so one person's key is never offered on another person's request (#582).
+      const slot = "compare-skill:" + scope + ":" + box.dataset.skill;
+      let res;
+      try {
+        res = await CTOperationKeys.run(slot, payload, scope, (headers) => fetch("/api/career/skills", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token, ...headers },
+          body: JSON.stringify(payload),
+        }));
+      } catch (err) {
+        failed += 1; // not confirmed: its key is kept, so the next press repeats the same request (#580)
+        continue;
+      }
+      if (epoch !== privateEpoch) break;
       if (res.status === 401) throw sessionError("SESSION_ENDED", SESSION_ENDED_MESSAGE);
       if (res.ok) {
         added += 1;
         // Added skills leave the list so nothing looks unfinished or broken.
         box.closest("li").remove();
+      } else {
+        failed += 1;
       }
     }
     if (epoch !== privateEpoch) return;
@@ -1049,8 +1124,10 @@ document.getElementById("compare-add-btn").addEventListener("click", async () =>
     if (added && remaining === 0) {
       btn.hidden = true;
       msg.textContent = added + (added === 1 ? " skill" : " skills") + " added to your Career Profile. Nothing left to add.";
+    } else if (added) {
+      msg.textContent = added + (added === 1 ? " skill" : " skills") + " added to your Career Profile. The rest are still waiting for your tick.";
     } else {
-      msg.textContent = added ? added + (added === 1 ? " skill" : " skills") + " added to your Career Profile. The rest are still waiting for your tick." : "Nothing was ticked.";
+      msg.textContent = failed ? "Couldn’t add those skills. Please try again." : "Nothing was ticked.";
     }
   } catch (err) {
     if (epoch !== privateEpoch) return; // the page was cleared while this was running: nothing from it is shown
