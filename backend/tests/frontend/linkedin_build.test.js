@@ -22,7 +22,7 @@ test("the page has a Review tab and a Build my LinkedIn tab, with the build sect
 test("the build section offers the two sources: the Career Profile alone (the default), or with a resume", () => {
   assert.match(html, /<input type="radio" name="build-source" value="profile" checked \/>/);
   assert.match(html, /<input type="radio" name="build-source" value="resume" \/>/);
-  assert.match(html, /<div id="build-resume-panel" hidden>[\s\S]*?id="build-resume-input" accept="\.docx,\.pdf,\.txt"/);
+  assert.match(html, /<div id="build-resume-panel" hidden>[\s\S]*?id="build-resume-input" accept="\.docx,\.txt" data-pdf-input data-pdf-enabled-accept="\.docx,\.pdf,\.txt"/);
 });
 
 test("the build section signs in first, then shows the options and the build button", () => {

@@ -229,8 +229,8 @@
           <p class="hint">We’ll review each role to uncover missing experience. Nothing is added to your profile without your confirmation.</p>
           <form id="resume-upload-form">
             <label class="field">
-              <span>Resume or LinkedIn profile file (.docx, .pdf, or .txt)</span>
-              <input type="file" id="resume-file" accept=".docx,.pdf,.txt" />
+              <span data-pdf-enabled-text="Resume or LinkedIn profile file (.docx, .pdf, or .txt)">Resume or LinkedIn profile file (.docx or .txt)</span>
+              <input type="file" id="resume-file" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" />
             </label>
             <label class="field">
               <span>Or paste the text instead (for example your LinkedIn profile)</span>
@@ -238,9 +238,14 @@
             </label>
             <div class="hint" id="resume-linkedin-tip">
               <p><strong>Using LinkedIn?</strong></p>
-              <ol>
+              <ol data-pdf-only hidden>
                 <li>On your profile, select <strong>More</strong> → <strong>Save to PDF</strong>.</li>
                 <li>Upload PDF or Copy and Paste Profile Text.</li>
+                <li>Confirm Career Profile. Only New Details Added.</li>
+              </ol>
+              <ol data-pdf-paused-only>
+                <li>On your profile, copy the text of the sections you want to share.</li>
+                <li>Paste the text above, or upload a Word or text file.</li>
                 <li>Confirm Career Profile. Only New Details Added.</li>
               </ol>
             </div>
@@ -1056,6 +1061,7 @@
   <script src="https://cdn.jsdelivr.net/npm/amazon-cognito-identity-js@6.3.20/dist/amazon-cognito-identity.min.js" integrity="sha384-SVW/JUAWuaFjpcvT65qqpCfy5aD/6+mTPt046MJYXaNbaI70H1WE4fvhVc0iKOvi" crossorigin="anonymous"></script>
   <script src="js/auth.js"></script>
   <script src="../loading.js"></script>
+  <script src="../pdf-intake.js"></script>
   <script src="js/visualCards.js"></script>
   <script src="js/resumeLayout.js"></script>
   <script src="js/resumeDownload.js"></script>

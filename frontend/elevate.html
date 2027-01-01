@@ -66,12 +66,12 @@
       <p class="hint">We’ll start with what’s already there, then ask you some questions to find what’s missing.</p>
       <form id="upload-form">
         <label class="field">
-          <span>Your current resume (.docx, .pdf, or .txt)</span>
-          <input type="file" id="resume-file" accept=".docx,.pdf,.txt" required />
+          <span data-pdf-enabled-text="Your current resume (.docx, .pdf, or .txt)">Your current resume (.docx or .txt)</span>
+          <input type="file" id="resume-file" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" required />
         </label>
         <button type="submit" id="upload-btn" class="btn-green">Start my Elevate interview</button>
       </form>
-      <div id="upload-error" class="error" hidden></div>
+      <div id="upload-error" class="error" role="alert" hidden></div>
       <div id="upload-loading" hidden>
         <div class="processing-card" aria-live="polite">
           <p class="processing-headline">Your resume is taking shape.</p>
@@ -249,6 +249,7 @@
   </footer>
 
   <script src="loading.js"></script>
+  <script src="pdf-intake.js"></script>
   <script src="elevate.js"></script>
 </body>
 </html>
