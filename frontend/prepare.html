@@ -64,8 +64,8 @@
         </label>
 
         <label class="field">
-          <span>Add your resume — optional</span>
-          <input type="file" id="resume-file" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" />
+          <span data-pdf-enabled-text="Add your resume (optional). Word (.docx), PDF (.pdf), or text (.txt).">Add your resume (optional). Word (.docx) or text (.txt).</span>
+          <input type="file" id="resume-file" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" data-pdf-also="You can also continue without a resume." />
           <span class="hint">Adding your resume helps us identify questions an interviewer may ask specifically about your experience.</span>
           <span class="hint" id="resume-selected-name" hidden></span>
         </label>

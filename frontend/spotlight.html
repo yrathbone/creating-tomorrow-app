@@ -80,7 +80,7 @@
           <label><input type="radio" name="build-source" value="resume" /> My Career Profile and a resume I upload</label>
         </fieldset>
         <div id="build-resume-panel" hidden>
-          <label class="field"><span data-pdf-enabled-text="Resume (.docx, .pdf, or .txt, 5 MB max). It is used for this draft only.">Resume (.docx or .txt, 5 MB max). It is used for this draft only.</span><input type="file" id="build-resume-input" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" /></label>
+          <label class="field"><span data-pdf-enabled-text="Resume (.docx, .pdf, or .txt, 5 MB max). It is used for this draft only.">Resume (.docx or .txt, 5 MB max). It is used for this draft only.</span><input type="file" id="build-resume-input" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" data-pdf-also="You can also build the draft from your Career Profile only." /></label>
         </div>
         <button type="button" id="build-run-btn" class="btn-primary">Build my LinkedIn draft</button>
       </div>
@@ -189,7 +189,7 @@
         <div class="input-option-panel" id="resume-panel" hidden>
           <label class="field">
             <span data-pdf-enabled-text="Resume (.docx, .pdf, or .txt)">Resume (.docx or .txt)</span>
-            <input type="file" id="resume-input" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" />
+            <input type="file" id="resume-input" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" data-pdf-also="You can also paste your profile text or add screenshots." />
           </label>
           <p class="hint" id="resume-selected-name" hidden></p>
         </div>
