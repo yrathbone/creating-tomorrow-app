@@ -41,6 +41,7 @@ from career import suggestions
 from career.term_pipeline import build_checked_resume, dedupe_skills, keyword_check_with_plan, suggest_skill_keywords, tidy_candidates
 from career.skill_scan import SkillScanError, start_skill_scan
 from db import get_db_session, release_db_connection
+import pdf_intake
 from extractor import extract_text_async
 from models import Application, ApplicationInterview, CareerProfile, Certification, Education, Experience, Language, Opportunity, OpportunityDocument, ResumeIngestionDraft, ResumeVersion, ScanHistory, Skill, User
 from limits import BoundedDict, BoundedDictList, BoundedList, Long, Medium, Short, Tiny
@@ -637,9 +638,14 @@ async def resume_start(
     db: Session = Depends(get_db_session),
 ):
     content = await resume_file.read()
+    try:
+        pdf_intake.check_upload(resume_file.filename, resume_file.content_type, content)
+    except pdf_intake.PdfIntakePaused as e:
+        raise HTTPException(status_code=400, detail=str(e))
     is_pdf = (resume_file.filename or "").lower().endswith(".pdf")
     if len(content) > (MAX_PDF_UPLOAD_BYTES if is_pdf else MAX_UPLOAD_BYTES):
-        raise HTTPException(status_code=413, detail="File too large (20 MB max for a PDF, 5 MB for other files).")
+        limit = "20 MB max for a PDF, 5 MB for other files" if pdf_intake.pdf_intake_enabled() else "5 MB max"
+        raise HTTPException(status_code=413, detail=f"File too large ({limit}).")
 
     try:
         resume_text = await extract_text_async(resume_file.filename, content)
@@ -1353,6 +1359,10 @@ async def linkedin_build(
         if resume_file is None:
             raise HTTPException(status_code=400, detail="Choose a resume file to use with your Career Profile.")
         content = await resume_file.read()
+        try:
+            pdf_intake.check_upload(resume_file.filename, resume_file.content_type, content)
+        except pdf_intake.PdfIntakePaused as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if len(content) > MAX_LINKEDIN_RESUME_BYTES:
             raise HTTPException(status_code=413, detail="File too large (5 MB max).")
         try:

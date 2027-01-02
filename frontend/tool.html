@@ -96,8 +96,8 @@
       <p class="hint" id="upload-hint"></p>
       <form id="analyze-form">
         <label class="field">
-          <span>Your current resume (.docx, .pdf, or .txt)</span>
-          <input type="file" id="resume-file" accept=".docx,.pdf,.txt" required />
+          <span data-pdf-enabled-text="Your current resume (.docx, .pdf, or .txt)">Your current resume (.docx or .txt)</span>
+          <input type="file" id="resume-file" accept=".docx,.txt" data-pdf-input data-pdf-enabled-accept=".docx,.pdf,.txt" required />
         </label>
         <label class="field" id="job-posting-field">
           <span>Job posting text</span>
@@ -105,7 +105,7 @@
         </label>
         <button type="submit" id="analyze-btn" class="btn-green">Analyze my resume</button>
       </form>
-      <div id="analyze-error" class="error" hidden></div>
+      <div id="analyze-error" class="error" role="alert" hidden></div>
     </section>
 
     <section id="step-loading" class="card" hidden>
@@ -236,6 +236,7 @@
   </footer>
 
   <script src="loading.js"></script>
+  <script src="pdf-intake.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
