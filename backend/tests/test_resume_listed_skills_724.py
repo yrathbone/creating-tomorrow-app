@@ -347,7 +347,8 @@ class ListedSkills(Builds):
                         summary="Records clerk who catalogued incoming folders. Experienced with laminating.")
         facts = ["I took a course on laminating.", "Completed a course in laminating.", "Completed laminating training.",
                  "Studied laminating at college.", "I have a certificate in laminating.", "Laminating course.",
-                 "Used a laminator in a course.", "I took a laminating course but never used it at work."]
+                 "Used a laminator in a course.", "I took a laminating course but never used it at work.",
+                 "I took a course in filing and laminating.", "As part of my coursework, I practiced laminating."]
         for fact in facts:
             for path in TARGETED:
                 with self.subTest(path=path, fact=fact):
@@ -385,6 +386,24 @@ class ListedSkills(Builds):
         for path in TARGETED:
             with self.subTest(path=path):
                 self.assertEqual(self.jobs(self.build_with_facts(path, written, fact))[0][2], [CLERK, "Cooked meals."])
+
+    def test_what_else_the_person_did_in_the_same_sentence_still_counts(self):
+        # the course's subject ends where the sentence goes on, and only the clause that happened in a course is set aside
+        self.saved_role()
+        cases = [("I completed a course in laminating and wrote reports for residents.", "Wrote reports."),
+                 ("I completed a course in laminating and sent letters to residents.", "Sent letters."),
+                 ("I took a course in laminating and cook meals for residents.", "Cooked meals."),
+                 ("I took a course in laminating, built shelves for the library.", "Built shelves."),
+                 ("After practicing laminating in a course, I cooked meals for residents.", "Cooked meals."),
+                 ("I practiced laminating in a course and cook meals for residents.", "Cooked meals."),
+                 ("I used a laminator in a course and later sold tickets at the door.", "Sold tickets."),
+                 ("In my course I practiced laminating and then wrote reports for residents.", "Wrote reports.")]
+        for fact, bullet in cases:
+            written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], CLERK, bullet, "Laminated documents."))
+            for path in TARGETED:
+                with self.subTest(path=path, fact=fact):
+                    body = self.build_with_facts(path, written, [{"category": "Laminating", "bullet_text": fact}])
+                    self.assertEqual(self.jobs(body)[0][2], [CLERK, bullet])
 
 
 if __name__ == "__main__":

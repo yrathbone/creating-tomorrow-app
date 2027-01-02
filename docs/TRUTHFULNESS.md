@@ -191,11 +191,14 @@ Applies to the general and job-targeted builds and their Word files, after every
 - **A course is not work experience.** A subject word that only a degree, a certification or a course named in an approved sentence holds may not
   become a job duty, a summary claim of experience, or a one-word headline strength. The course itself still prints under Education or
   Certifications. In an approved sentence only what the course was about is set aside ("I took a course on laminating" sets aside "laminating");
-  the rest of the sentence still counts. A sentence that also says the person does it at work, or ran or taught the course, counts as before.
+  the rest of the sentence still counts. Where something was done in a course ("I used a laminator in a course"), that clause is set aside, and
+  a course named first ("In my course, ...") covers what follows it. A sentence that also says the person does it at work, or ran or taught the
+  course, counts as before.
 - **Limits:** only saved skills count, not the skills of volunteer or military records (neither is on the résumé yet). A summary can still name
   a strength in other words; summaries that overstate a role are separate work. Skill names are matched word for word, so a reworded label is
   left off and the saved wording is listed instead; headline and heading words are matched loosely, by their first five letters.
 - **Also not covered:** courses in approved sentences are recognized by set phrases, so another wording ("My training included laminating.")
-  still counts as before, as does a course mentioned in a saved job description or skill note. A summary that states the subject without words
+  still counts as before, as does a second subject after "and" that does not read as one, and a course mentioned in a saved job description or
+  skill note. A summary that states the subject without words
   such as "experienced with" or "used" is still kept, as for a course saved under Certifications. A long duty with no full stop and none of the
   words above is listed as the member saved it.

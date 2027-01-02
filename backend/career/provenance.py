@@ -19,6 +19,7 @@ first five letters so a different ending is not a difference. Limits: it cannot 
 history ("Scheduling Calls"); the term plan and its hedge checks cover that.
 """
 import re
+from bisect import bisect_left, bisect_right
 
 from career import resume_quality as rq
 
@@ -37,12 +38,17 @@ _DURING_STUDY = re.compile(r"\b(?:in|during|through|from)\s+(?:(?:an?|the|my)\s+
 # An approved sentence that says what the person has not done ("Never handled cash") vouches for no headline phrase or heading (#724).
 _NEGATED = re.compile(r"\b(?:not|never|cannot)\b|n['\u2019]t\b", re.I)
 # (#724) Where an approved sentence names what a course was about ("a course in laminating", "completed forklift training"). The subject ends
-# at a preposition or where the sentence goes on to something the person did. A pattern that is not here leaves the sentence as it was.
-_NEXT_THOUGHT = (r"(?:at|from|with|for|during|through|in|on|to|last|this|next|where|which|that|when|while|because|so|then|and\s+(?:i|now|then|"
-                 r"also|am|have|has|was|[a-z]+ed|made|ran|kept|took|did|gave|led|uses?|makes?|runs?|works?|helps?|keeps?|handles?|serves?|"
-                 r"answers?|cooks?|cleans?|drives?|operates?|manages?|does?))\b")
-_SUBJECT_WORD = rf"(?!{_NEXT_THOUGHT})[\w&'+#/-]+"
-_SUBJECT = rf"(?P<subject>{_SUBJECT_WORD}(?:(?:\s*,\s*|\s+){_SUBJECT_WORD}){{0,7}})"
+# at a preposition or a new clause. A pattern that is not here leaves the sentence as it was.
+_NEXT_THOUGHT = r"(?:at|from|with|for|during|through|in|on|to|last|this|next|where|which|that|when|while|because|so|then|i|my|we|they)\b"
+_SUBJECT_WORD = rf"(?!{_NEXT_THOUGHT}|(?:and|&)(?!\w))[\w&'+#/-]+"
+# "laminating and bookkeeping" is two subjects; "laminating and wrote reports" is a subject and then something the person did. Past "and" or a
+# comma, only a word that reads as the name of a subject carries it on: any other word is left as the person's own account. A name written
+# with a capital ("and Excel", "and CPR") counts when nothing but a preposition or the end follows it.
+_ANOTHER_SUBJECT = (r"(?=(?:[a-z]*[aeiouy][a-z]*ing|[a-z]+(?:tion|sion|ship|ness|ity|ics|ogy|aphy|omy)|sales|hygiene|safety|science|"
+                    r"health|maths?|maintenance|compliance|insurance|management|development|delivery|first aid)\b|"
+                    rf"(?-i:[A-Z][\w+#-]*)(?=\s*(?:[.,;!?)]|$)|\s+(?:and\b|{_NEXT_THOUGHT})))")
+_SUBJECT = (rf"(?P<subject>{_SUBJECT_WORD}(?:(?:\s+|\s*,\s*(?:(?:and|&)\s+)?{_ANOTHER_SUBJECT}|\s+(?:and|&)\s+{_ANOTHER_SUBJECT})"
+            rf"{_SUBJECT_WORD}){{0,7}})")
 _NOT_A_COURSE = r"(?!\s+(?:register|attendance|fees?|records?|materials?|schedule|bookings?|list|desk|room|assistant|mail|post|delivery|of)\b)"
 # The words between a study verb and its course noun. A preposition or article means the noun belongs to something else ("checks before class").
 _BEFORE_NOUN = (r"(?P<subject>(?:(?!(?:experience|in|on|of|to|for|with|and|or|at|by|from|before|after|during|near|into|over|under|since|until|"
@@ -86,7 +92,13 @@ _DONE_AT_WORK = re.compile(
     r"|\b(?:teach(?:es|ing)?|taught|deliver(?:s|ed|ing)?|ran|runs?|lead(?:s|ing)?|led|gave|give[sn]?|giving|provid(?:e|es|ed|ing)|"
     r"organi[sz](?:e|es|ed|ing)|design(?:s|ed|ing)?|facilitat(?:e|es|ed|ing)|conduct(?:s|ed|ing)?|assist(?:s|ed|ing)?|help(?:s|ed|ing)?|"
     r"set(?:s|ting)? up)\b(?:\s+[\w'-]+){0,4}?\s+(?:course|class|training|workshop|lesson|module)(?:e?s)?\b", re.I)
+_A_WORD = re.compile(r"\w")
 _CONTRAST = re.compile(r";|\b(?:but|however|although|though)\b", re.I)
+# Where a sentence starts on another thing the person did, how it says it moved on, and "a course where ..." (still the course).
+_CLAUSE_BREAK = re.compile(r"(?:,|\b(?:and|then)\b)\s*(?=(?:i|then|now|also|later|[a-z]+ed|made|wrote|built|sold|sent|ran|kept|took|did|gave|led)\b)"
+                           r"|(?=\bi\b)", re.I)
+_MOVES_ON = re.compile(r"\b(?:then|later|now|since|afterwards?)\b", re.I)
+_WHERE = re.compile(r"[\s,]*(?:where|in which)\b", re.I)
 # Words any credential title uses. They do not name what was studied, so they never make a duty a "course" claim.
 _CREDENTIAL_WORDS = ("handling handle management manage service services training course class program certificate certification certified "
                      "degree diploma associate bachelor master introduction fundamentals basic basics level studies general national")
@@ -134,23 +146,37 @@ def parse_profile(profile_text: str) -> tuple[list[dict], str]:
     return out, "\n".join(general)
 
 
+def _course_spans(part: str) -> list[tuple[int, int]]:
+    """The stretches of `part` that happened in a course (#724): the clause that names it ("I used a laminator in a course"), not what comes
+    after. A course named first ("In my course, I ...") or followed by "where ..." covers what follows, until the sentence moves on."""
+    breaks = [0] + [b.end() for b in _CLAUSE_BREAK.finditer(part)]
+    moves = [m.start() for m in _MOVES_ON.finditer(part)] + [len(part)]
+    spans = []
+    for found in _IN_COURSE.finditer(part):
+        start, end = breaks[bisect_right(breaks, found.start()) - 1], found.end()
+        opens = not _A_WORD.search(part, start, found.start())
+        if opens or _WHERE.match(part, end):
+            end = moves[bisect_left(moves, end)]
+        spans.append((start, end))
+    return spans
+
+
 def _studies(facts_text: str) -> tuple[str, str]:
     """(what the courses named in the approved facts were about, everything else in those facts) (#724). "I took a course on laminating" gives
     ("laminating", "I took a course on"): the subject is study, and the rest of the sentence is still the person's own account."""
     studied, said = [], []
     for sentence in rq._evidence_sentences(facts_text):
         for part in (p for p in _CONTRAST.split(sentence) if p.strip()):
-            if _DONE_AT_WORK.search(part) and not _NEGATED.search(part):  # "never used it at work" vouches for nothing
-                said.append(part)
-            elif _IN_COURSE.search(part):
-                studied.append(part)
-            else:
-                rest = list(part)
-                for found in (m for pattern in _COURSE_SUBJECTS for m in pattern.finditer(part)):
-                    studied.append(found.group("subject"))
-                    start, end = found.span("subject")
-                    rest[start:end] = " " * (end - start)
-                said.append("".join(rest))
+            rest, done_to = list(part), 0
+            if not _DONE_AT_WORK.search(part) or _NEGATED.search(part):  # "never used it at work" vouches for nothing
+                spans = _course_spans(part) + [m.span("subject") for pattern in _COURSE_SUBJECTS for m in pattern.finditer(part)]
+                for start, end in sorted(spans):
+                    start = max(start, done_to)  # stretches can overlap
+                    if start < end:
+                        studied.append(part[start:end])
+                        rest[start:end] = " " * (end - start)
+                        done_to = end
+            said.append("".join(rest))
     return "\n".join(studied), "\n".join(said)
 
 
