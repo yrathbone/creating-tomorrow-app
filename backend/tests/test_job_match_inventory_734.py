@@ -415,11 +415,35 @@ class ACertificateAskedForBelongsToEverySide(unittest.TestCase):
                 ("Software license management", one_job("Managed software licenses for 40 users."), "Managed software licenses"),
                 ("CPR certification", one_job("Earned my CPR certification in 2025."), "Earned my CPR certification"),
                 ("CPR certification", one_job("My CPR certification is current."), "My CPR certification"),
-                ("Experience creating certificates for students", one_job("Created certificates for students."), "Created certificates")):
+                ("Experience creating certificates for students", one_job("Created certificates for students."), "Created certificates"),
+                ("Experience managing software licenses", one_job("Managed software licenses for 40 users."), "Managed software licenses"),
+                ("Preparing certificates", one_job("Prepared certificates for clients."), "Prepared certificates"),
+                ("Experience with forklift certification", one_job("Scheduled forklift certification classes."), "forklift certification")):
             with self.subTest(requirement=requirement, quote=quote):
                 posting = f"Requires {requirement}."
                 checked = graded(report(met_rows=[met(requirement, "required", quote)], gaps=[], strengths=[]), posting, profile)[0]
                 self.assertEqual(names(checked["requirements_met"]), [requirement])
+
+    def test_keeping_or_holding_a_licence_still_asks_for_it(self):
+        for requirement in ("Maintain a current RN license", "Holds a valid RN license", "Current RN license", "Experience and an RN license"):
+            with self.subTest(requirement=requirement):
+                self.assertEqual(shown(requirement, "  * Worked as an RN on nights.", "Worked as an RN"), "missing")
+
+    def test_a_certificate_not_yet_held_does_not_count(self):
+        for line in ("Pursuing CPR certification.", "Working toward CPR certification.", "Studying for CPR certification.",
+                     "CPR certification (pending).", "CPR certification in progress.", "CPR certification, expected 2027."):
+            with self.subTest(line=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", line), "missing")
+        entry = ri._profile_lines("CERTIFICATIONS:\n- CPR certification (expected 2027)\n")
+        self.assertEqual(ri.evidence_level("CPR certification", "CPR certification", entry), "missing")
+        both = "Holds a CPR certification, pursuing an AED certification."
+        self.assertEqual(shown("CPR certification", f"  * {both}", "Holds a CPR certification"), "met")
+        other = "Holds an AED certification, pursuing CPR certification."
+        self.assertEqual(shown("CPR certification", f"  * {other}", "CPR certification"), "missing")
+        for line in ("Holds a CPR certification, pending renewal.", "CPR certification, expected to renew in 2028.",
+                     "Holds a CPR certification and is preparing for an AED course.", "Holds a CPR certification; working toward a promotion."):
+            with self.subTest(held=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", "CPR certification"), "met")
 
     def test_a_shared_certificate_word_is_listed_on_each_side_of_and(self):
         self.assertEqual(ri.posting_items("Requires CPR and AED certification."),
@@ -454,6 +478,29 @@ class FiguresTellRequirementsApart(unittest.TestCase):
         long_ = gap("Warehouse experience", "preferred", source_excerpt="5 years of warehouse experience")
         checked, fit, _ = graded(report(met_rows=[short], gaps=[long_], strengths=[]), self.TWO, self.PROFILE)
         self.assertEqual((fit["pct"], checked["inventory"]["problems"]), (60, []))
+
+    def test_a_restatement_that_quotes_only_part_still_counts_once(self):
+        posting = "Requires 2 years of warehouse experience. Requires invoice reconciliation."
+        profile = one_job("Worked 2 years in warehouse experience roles.")
+        full = met("2 years of warehouse experience", "required", "2 years in warehouse experience")
+        for excerpt in ("warehouse experience", ""):
+            with self.subTest(excerpt=excerpt):
+                part = met("Warehouse experience", "required", "warehouse experience roles", source_excerpt=excerpt)
+                checked, fit, _ = graded(report(met_rows=[full, part], gaps=[gap("Invoice reconciliation", "required")], strengths=[]),
+                                         posting, profile)
+                self.assertEqual((fit["pct"], names(checked["requirements_met"])), (50, ["2 years of warehouse experience"]))  # not 67%
+
+    def test_experience_and_a_figure_of_it_are_two_lines_of_a_posting(self):
+        posting = "Requires warehouse experience. Prefers 5 years of warehouse experience."
+        some = met("Warehouse experience", "required", "Worked 2 years in the warehouse")
+        checked, fit, _ = graded(report(met_rows=[some], gaps=[self.LONG], strengths=[]), posting, self.PROFILE)
+        self.assertEqual((fit["pct"], checked["inventory"]["problems"]), (60, []))
+
+    def test_a_figure_the_posting_never_gave_is_not_a_requirement(self):
+        invented = gap("5 years of warehouse experience", "required", source_excerpt="2 years of warehouse experience")
+        checked, fit, _ = graded(report(met_rows=[self.SHORT], gaps=[invented], strengths=[]),
+                                 "Requires 2 years of warehouse experience.", self.PROFILE)
+        self.assertIsNone(fit)
 
     def test_one_requirement_restated_without_its_figure_still_counts_once(self):
         posting = "Requires 2 years of warehouse experience."

@@ -7,7 +7,7 @@ plain code checks them against the posting and the member's profile. No AI call.
                 is one requirement. Figures and level letters tell requirements apart ("2 years" and "5 years", "Class A" and "Class B").
   The source    every row quotes the posting, or at least uses only its words; a requirement of the writer's own invention cannot be graded.
   The evidence  a met or partial row needs the words from the profile that show it. A job title alone, a course, observing, a denial or an
-                expired credential shows nothing, and helping shows part. A certificate or licence asked for needs words that name one.
+                expired credential shows nothing, and helping shows part. A certificate or licence asked for needs words that name one held.
 
 When a requirement is missing from the lists, names nothing in the posting, or the lists contradict each other, there is no grade, and an
 omitted requirement is listed as not yet evidenced. Limits: a posting written as plain prose has no requirement line to check, and whether a
@@ -59,6 +59,18 @@ _SERVES_ANOTHER = re.compile(r"\b(?:assistant|aide|secretary|intern|apprentice|l
                              r"\bunder\s+(?:the\s+)?", re.I)
 _STUDY_WORDS = {"degree", "degrees", "diploma", "ged", "bachelor", "bachelors", "coursework", "course", "courses", "education"}
 _LEVEL_LETTER = re.compile(r"\b(?:class|category|grade|level|tier|type)\s+([a-z])\b")
+# Work done with certificates and licences, or knowing about them, is not holding one. "Maintain a current RN license" still asks for it.
+_DUTIES = ("managing|processing|preparing|tracking|issuing|verifying|administering|creating|filing|reviewing|renewing|coordinating|checking|"
+           "auditing|printing|designing|entering|recording|organi[sz]ing|updating|handling|monitoring")
+_ABOUT_CREDENTIALS = re.compile(rf"^\W*(?:{_DUTIES})\b|\b(?:experience|knowledge|familiarity|understanding|skills?|ability|able)\s+"
+                                rf"(?:in|with|of|to|{_DUTIES})\b(?=.*\b(?:certif|licen[sc]|permit|credential))", re.I)
+_NOT_YET_HELD = re.compile(r"\b(?:pursuing|seeking|pending|expected|anticipated|in progress|not yet|candidate for|"
+                           r"(?:studying|preparing|training) for|(?:working )?towards?)\b")
+_RENEWAL = re.compile(r"\b(?:renew|recertif)")
+_STATUS_ONLY = re.compile(r"(?:pending|in progress|not yet (?:completed|earned|issued|held)|(?:expected|anticipated)(?: in)?"
+                          r"(?: (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)?(?: \d{4})?)$")
+# where one thing said about a certificate ends: "holds X and is preparing for Y" is two, "pursuing CPR and AED certification" is one
+_HELD_PARTS = re.compile(r"[,;]|\band\b(?=\s+(?:is|am|are|was|currently|now|also|i|we|preparing|pursuing|studying|working|seeking)\b)", re.I)
 _CREDENTIAL_ASKED = re.compile(r"^\s*(?:(?:a|an|current|valid|active|state|professional)\s+)*(?:certified|licensed|accredited|"
                                r"(?:certification|certificate|licen[sc]e|licensure|permit|credential)s?\s+(?:in|as|for)\b)", re.I)
 _MODIFIERS = {"excellent", "strong", "good", "great", "proven", "demonstrated", "solid", "basic", "advanced"}
@@ -168,21 +180,23 @@ def _marks(text) -> frozenset:
     return frozenset(words.union(re.findall(r"\d+", plain), _LEVEL_LETTER.findall(plain)))
 
 
-def _same_requirement(first: dict, second: dict) -> bool:
+def _same_requirement(first: dict, second: dict, lines: set, others: set) -> bool:
     """Two rows are one requirement when they name the same thing in the same way, or quote the same words of the posting. "CPR experience"
-    and "CPR certification" are two, and so are "2 years" and "5 years" of one thing."""
+    and "CPR certification" are two, and so are "2 years" and "5 years" of one thing. Rows that answer different lines of the posting
+    (`lines` and `others` are the ones each answers) are two; a row that gives no figure otherwise restates the other."""
     one, two = _roots(first["requirement"]), _roots(second["requirement"])
     if not one or not two:
         return _plain(first["requirement"]) == _plain(second["requirement"])
-    quote = _plain(first.get("source_excerpt"))
-    same_quote = bool(quote) and quote == _plain(second.get("source_excerpt"))
+    quote, other = _plain(first.get("source_excerpt")), _plain(second.get("source_excerpt"))
     a, b = _marks(first["requirement"]), _marks(second["requirement"])
-    if a != b and (a and b or not same_quote):
+    if a and b and not (a <= b or b <= a):  # "3-5 years" and "3 years" may restate one
         return False
-    x, y = _marks(first.get("source_excerpt")), _marks(second.get("source_excerpt"))
-    if not (a or b) and x and y and not x & y:
-        return False  # names without their figures, quoted from lines that ask for different ones
-    return one == two and (_kind(first["requirement"]) == _kind(second["requirement"]) or same_quote)
+    if lines and others:
+        if not lines & others:
+            return False
+    elif a != b and not (quote and other and (f" {quote} " in f" {other} " or f" {other} " in f" {quote} ")):
+        return False  # no line of the posting to place them on, and their quotes are about different words
+    return one == two and (_kind(first["requirement"]) == _kind(second["requirement"]) or bool(quote) and quote == other)
 
 
 def _named_by(items: list[tuple[str, str]]) -> list:
@@ -291,12 +305,31 @@ def _sentence_level(requirement: str, quote: str, sentence: str, own_title: bool
 
 def _asks_credential(requirement) -> bool:
     """Whether every way of meeting the requirement is a certificate or licence: "CPR or first aid certification", not "forklift experience or
-    certification" or "software license management"."""
+    certification", "software license management" or "managing software licenses"."""
     def asked(side: str) -> bool:
+        if _ABOUT_CREDENTIALS.search(side):
+            return False
         words = jf._WORD.findall(side.lower().replace("\u2019", "").replace("'", ""))
         return bool(words) and (words[-1] in jf._CREDENTIAL_WORDS or bool(_CREDENTIAL_ASKED.search(side)))
 
     return all(asked(side) for side in jf._sides(str(requirement or "")))
+
+
+def _not_yet_held(sentence: str, quote: str) -> bool:
+    """Whether the certificate or licence quoted is one still being worked for: "Studying for CPR certification", "CPR certification
+    (pending)". The part of the sentence the quote comes from is read; a part that only says so ("..., expected May 2027") speaks of the one
+    before it. A renewal still to come does not unmake a certificate."""
+    parts = [_plain(part) for part in _HELD_PARTS.split(sentence)]
+    named = [bool(jf._words(part) & jf._CREDENTIAL_WORDS) for part in parts]
+    plain = _plain(quote)
+    about = [i for i, part in enumerate(parts) if f" {plain} " in f" {part} "] or [i for i, credential in enumerate(named) if credential]
+
+    def waiting(i: int) -> bool:
+        if _NOT_YET_HELD.search(parts[i]) and not _RENEWAL.search(parts[i]):
+            return True
+        return i + 1 < len(parts) and not named[i + 1] and bool(_STATUS_ONLY.match(parts[i + 1]))
+
+    return bool(about) and all(waiting(i) for i in about)
 
 
 def _names_credential(sentence: str) -> bool:
@@ -336,8 +369,8 @@ def evidence_level(requirement: str, quote: str, lines: list[tuple[str, str, str
         sentences = [part for part in re.split(r"(?<=[.!?;])\s+", line) if f" {plain} " in f" {_plain(part)} "]
         # a quote that runs over two sentences is judged with its whole line
         for part in sentences or [line]:
-            if credential and kind != "study" and not _names_credential(part):
-                levels.append("missing")  # doing the work is not holding the certificate
+            if credential and (_not_yet_held(part, quote) or kind != "study" and not _names_credential(part)):
+                levels.append("missing")  # doing the work, or working towards it, is not holding the certificate
             else:
                 levels.append(_sentence_level(requirement, quote, part, kind == "title"))
     return max(levels, key=("missing", "partial", "met").index)
@@ -371,12 +404,13 @@ def check(report, posting: str, profile_text: str):
     posted, posted_roots, lines = f" {_plain(posting)} ", _roots(posting), _profile_lines(profile_text)
     items = posting_items(posting)
     names_item = _named_by(items)
+    posted_marks = _marks(posting)
 
     for row in rows:
         excerpt = _plain(row.get("source_excerpt"))
         words = _roots(row["requirement"])
-        if not (excerpt and f" {excerpt} " in posted) and not (words and words <= posted_roots):
-            problems.append("source")  # neither a quote nor the requirement's own words are in the posting
+        if not (excerpt and f" {excerpt} " in posted) and not (words and words <= posted_roots) or not _marks(row["requirement"]) <= posted_marks:
+            problems.append("source")  # neither a quote nor the requirement's own words are in the posting, or a figure that is not
         if row["disposition"] != "missing":
             named = [text for (text, _), names in zip(items, names_item) if names(row)]
             # "CPR" listed for "CPR certification" still asks for the certificate
@@ -406,8 +440,9 @@ def check(report, posting: str, profile_text: str):
             corrected = True
 
     seen: list[dict] = []
+    answers = {id(row): {i for i, names in enumerate(names_item) if names(row)} for row in rows}  # the posting lines each row answers
     for row in list(rows):
-        first = next((earlier for earlier in seen if _same_requirement(earlier, row)), None)
+        first = next((earlier for earlier in seen if _same_requirement(earlier, row, answers[id(earlier)], answers[id(row)])), None)
         if first is None:
             seen.append(row)
             continue

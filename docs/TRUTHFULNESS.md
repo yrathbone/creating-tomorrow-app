@@ -126,7 +126,8 @@ The comparison's requirement lists are the writer's proposal. Plain code checks 
   "Never used Python." shows nothing). A job title alone (unless the requirement is the role itself),
   a course or degree (unless one is asked for), observing, a denial or an expired credential shows nothing. A denial reaches every item listed
   after it ("never used Python, Java and SQL"), also where the scorer reads a confirmed fact. Helping shows part. A certificate or licence that
-  is asked for needs a line that names one, or a line under education or certifications: doing the work is not holding it.
+  is asked for needs a line that names one, or a line under education or certifications: doing the work, or still working towards it, is not
+  holding it.
 - **Interview answers.** A drafted fact counts, and is offered for printing, only when it names the questions it came from, none was answered
   "no" or skipped, and the member's own words say it: its verb (or an equivalent), figures and days must be theirs, and every other word but
   joining words ("the", "into") must be theirs or in a question they said yes to. The question supplies the verb only where the answer just adds
