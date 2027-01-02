@@ -12,7 +12,7 @@ The rule this serves: the site never adds praise by itself. It prints only when 
 
 ### The plan for this card
 
-1. **Turn the question around.** Today the site looks for praise and cuts it. Instead, each summary and headline sentence must be backed by something the person saved or approved. A sentence nobody backed does not print, whatever its wording.
+1. **Turn the question around.** Today the site looks for praise and cuts it. Instead, each summary and headline sentence must be backed by something the person saved or approved. A sentence nobody backed does not print, whatever its wording. Naming a real saved line is not enough: the sentence must keep that line's own wording, or the person must have said yes to the new wording (the same rule as plan 4).
 2. **Never cut words out of a sentence.** Keep the whole sentence or drop the whole sentence. No half sentences.
 3. **Fill the gap with the person's own facts.** If the summary gets too short, use a plain line from their saved job titles and duties. If nothing is left, leave it out. Never add filler.
 4. **Praise must be about the person.** A line about a coworker, a tool or a place does not count.
@@ -21,6 +21,7 @@ The rule this serves: the site never adds praise by itself. It prints only when 
 ### Done when (made-up data)
 
 - The three missed wordings above, and at least 30 new ones written by Codex or Dot, do not print unless the person wrote or approved them.
+- Praise that names a real saved line which does not say it fails. Example: "Reliable clerk" naming "Filed folders".
 - No sentence is ever partly cut, and no true fact is lost without the person being told.
 - Dot confirms the summary still reads well.
 - All three ways of building a resume, and both Word files.

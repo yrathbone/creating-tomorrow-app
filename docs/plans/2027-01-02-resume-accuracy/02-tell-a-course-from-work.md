@@ -28,7 +28,7 @@ I wrote both the sentences and the word list, so this shows the idea is worth re
 3. **What each answer does**
    - **At work:** counts as work, like any other approved sentence.
    - **In a course:** never prints as a job duty or as experience. The site offers to save it under Education or Certifications, which it already treats as study.
-   - **Both:** the person gets two boxes, one for work and one for the course, filled with their own sentence to edit. The site does not split it for them.
+   - **Both:** the person gets two boxes, one for work and one for the course, filled with their own sentence to edit. The site does not split it for them. Until the person has changed the work box and confirmed that it holds only work, it is treated like Skip: nothing from it prints as work, and the site says so.
    - **Skip, or no answer:** it does not print as work, and the site tells the person it was left off and why.
 4. **Volunteer and military work** is real work. "At work" must say so, or people will pick the wrong answer. Dot to advise on the wording.
 5. **Skills.** A skill learned in a course can be listed if the person saves it. It is never described as work experience.
@@ -46,6 +46,7 @@ I wrote both the sentences and the word list, so this shows the idea is worth re
 
 - All 42 sentences, plus at least 40 new ones written by Codex or Dot without seeing the word list.
 - "In a course" never appears as a duty, in the summary or in the headline. "At work" always survives.
+- Choosing Both and continuing without changing either box never prints the course part as work.
 - Skip, Both, an edited sentence, and going back to change an answer all work.
 - Checked on the general resume and both targeted ones, in both Word files.
 - Keyboard and screen-reader use of the question.
