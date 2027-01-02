@@ -137,6 +137,8 @@ class AQuestionAlreadyAnsweredIsNotAskedAgain(unittest.TestCase):
             ("Have you run a weekly meeting?", "Do you run weekly meetings?"),
             ("Have you handled complaints?", "Have you dealt with complaints?"),
             ("Have you helped customers?", "Have you assisted clients?"),
+            ("Have you worked weekends?", "Have you worked on the weekend?"),
+            ("Have you worked holidays?", "Do you work on holidays?"),
         ):
             with self.subTest(again=again):
                 self.assertEqual(kept([ask("q2", again)], [told("q1", first, "no")]), [])

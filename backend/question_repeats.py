@@ -29,7 +29,8 @@ _FRAMING = tuple(
         (r"\b(at any point|at some point|at all|at work|on the job|in the past)\b", " "),
         (r"\beven (briefly|once|a little|occasionally)\b", " "),
         (r"\bfor (accuracy|errors|mistakes)\b", " "),
-        (r"\bwork(s|ed|ing)? on\b", "workon"),  # "worked on cars" is not "have a car"
+        # "worked on cars" is not "have a car", but "worked on the weekend" only says when.
+        (r"\bwork(s|ed|ing)? on\b(?!( the| a)? (weekend|holiday|night|evening|shift|(mon|tues|wednes|thurs|fri|satur|sun)day)s?\b)", "workon"),
         (r"\bbefore\W*$", " "),
         (r"\bwork[- ](order|permit)s?\b", r"work\1"),
         (r"\bon[- ]call\b", "oncall"),
