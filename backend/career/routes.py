@@ -1719,6 +1719,12 @@ def _role_skill_line(skill: Skill) -> str:
     return f"Skill: {skill.name}" + (f" — {skill.source_text}" if skill.source_text else "")
 
 
+def _written_by_member(db: Session, profile: CareerProfile) -> str:
+    """(#728) The saved headline and summary. The resume tools take no facts from them; praise the member wrote there may stay."""
+    saved = _saved_professional(db, profile) or {}
+    return "\n".join(value for value in (saved.get("headline"), saved.get("summary")) if value)
+
+
 def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = False) -> str:
     """The text the AI sees. Roles that still need confirmation, and skills tied to them, are left out until the member confirms them.
     Volunteer service is added only for the LinkedIn draft (linkedin=True) and only where the member chose it for LinkedIn."""
@@ -2017,6 +2023,7 @@ async def job_build_resume(
     credential_records = _saved_credentials(db, profile)  # #631: read before the slow AI call, while the session is open
     role_records = _bullet_sources(db, profile)  # #720: every job heading on the résumé comes from one of these
     saved_skills = _saved_skill_names(db, profile)  # #724: Skills lists only these and what the member approved
+    written = _written_by_member(db, profile)  # #728
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
         result = await run_in_threadpool(
@@ -2027,6 +2034,7 @@ async def job_build_resume(
             credential_records=credential_records,
             role_records=role_records,
             saved_skills=saved_skills,
+            written=written,
         )
     except JobMatchError as e:
         raise ai_failure(e)
@@ -2098,6 +2106,7 @@ async def build_general_resume_route(
     role_records = _bullet_sources(db, profile)  # #720: every job heading on the résumé comes from one of these
     credential_records = _saved_credentials(db, profile)  # #631: read while the session is open, before the slow AI call
     saved_skills = _saved_skill_names(db, profile)  # #724
+    written = _written_by_member(db, profile)  # #728
 
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
@@ -2108,7 +2117,7 @@ async def build_general_resume_route(
         raise internal_error(e)
 
     # #720 and #631: the same plain-code truth checks as a job-targeted résumé, before anything is kept.
-    checked = check_general_resume(result["resume_data"], profile_text, role_records, credential_records, saved_skills)
+    checked = check_general_resume(result["resume_data"], profile_text, role_records, credential_records, saved_skills, written)
     credentials_removed = checked["credentials_removed"]
     if credentials_removed:
         logger.warning("general resume: removed %d education or certification line(s) with no saved record", len(credentials_removed))
