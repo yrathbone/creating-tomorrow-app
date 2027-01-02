@@ -36,6 +36,7 @@ from auth import erasure
 from auth.dependencies import get_current_user, get_verified_claims
 from career.ingestion import IngestionError, discover, ElevateError, start_resume_review
 from career.job_match import JobMatchError, build_general_resume, compare_to_job
+from career import requirement_inventory
 from career.job_fit import compute_job_fit
 from career.linkedin_build import LinkedInBuildError, build_linkedin_draft
 from career.linkedin_compare import compare_roles, compare_skills
@@ -1794,9 +1795,17 @@ async def job_compare(
         raise internal_error(e)
 
     job_title = (result.get("job_title") or "").strip() or None
-    # Computed in code from the requirement lists (None if the model omitted the met list).
+    # (#734) The requirement lists are checked against the posting and the profile first; the grade is then computed in code from the checked
+    # lists (None if the met list is absent, a requirement is missing or the lists contradict each other).
+    result["match_report"], also_ask = requirement_inventory.check(result["match_report"], job_description, profile_text)
+    if also_ask:
+        result["categories"] = list(dict.fromkeys([*(result.get("categories") or []), *also_ask]))
     job_fit = compute_job_fit(result["match_report"])
     result["job_fit"] = job_fit
+    requirement_inventory.match_the_grade(result["match_report"], job_fit)
+    inventory = result["match_report"].get("inventory") if isinstance(result["match_report"], dict) else None
+    if isinstance(inventory, dict) and inventory["problems"]:
+        print(f"[career.job_fit] not graded: {','.join(inventory['problems'])}")  # which checks failed only, never the member's words
     scan = ScanHistory(
         career_profile_id=profile.id,
         scan_type="job_comparison",
@@ -1934,13 +1943,16 @@ async def job_discover(
     try:
         # (#653) Targeted-job follow-up rounds: question IDs are checked at the provider boundary (see elevate.discover).
         result = await run_in_threadpool(
-            discover, req.resume_data, req.categories, req.history, req.force_finish, req.round_number, check_question_ids=True
+            discover, req.resume_data, req.categories, req.history, req.force_finish, req.round_number, check_question_ids=True, cite_sources=True
         )
     except ElevateError as e:
         raise ai_failure(e)
     except Exception as e:
         raise internal_error(e)
 
+    if result.get("stage") == "confirm":
+        # (#734) Only facts the member's own answers state are offered, counted in Job Fit or printed.
+        result["discovered_facts"] = requirement_inventory.interview_facts(result.get("discovered_facts"), req.history)
     return result
 
 

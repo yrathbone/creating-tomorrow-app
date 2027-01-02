@@ -255,6 +255,20 @@ DISCOVER_CONFIRM_TOOL = {
     },
 }
 
+# (#734) The job-comparison interview only: each fact names the answers it came from, so it can be checked against them (career/requirement_inventory.py).
+CITE_SOURCES_NOTE = """
+
+For every discovered fact, list in source_question_ids the ids of the questions whose answers state it. Cite only answers that say yes or describe the work; never cite a "no" or "skip" answer. Keep the fact's wording to what those answers say."""
+_CONFIRM_ITEMS = DISCOVER_CONFIRM_TOOL["input_schema"]["properties"]["discovered_facts"]["items"]
+DISCOVER_CONFIRM_WITH_SOURCES_TOOL = {
+    **DISCOVER_CONFIRM_TOOL,
+    "input_schema": {**DISCOVER_CONFIRM_TOOL["input_schema"], "properties": {"discovered_facts": {"type": "array", "items": {
+        **_CONFIRM_ITEMS,
+        "properties": {**_CONFIRM_ITEMS["properties"], "source_question_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1}},
+        "required": [*_CONFIRM_ITEMS["required"], "source_question_ids"],
+    }}}},
+}
+
 FINALIZE_TOOL = {
     "name": "submit_final_resume",
     "description": "Submit the final elevated resume and summary.",
@@ -403,6 +417,7 @@ def discover(
     force_finish: bool,
     round_number: int = 1,
     check_question_ids: bool = False,
+    cite_sources: bool = False,
 ) -> dict:
     user_prompt = DISCOVER_USER_PROMPT_TEMPLATE.format(
         resume_json=json.dumps(resume_data, indent=2),
@@ -417,9 +432,9 @@ def discover(
     extract = (lambda response: _extract_checked_discover_input(response, history)) if checks_question_ids else _extract_discover_input
     return _call_with_retry(
         "elevate_discover",
-        DISCOVER_SYSTEM_PROMPT,
+        DISCOVER_SYSTEM_PROMPT + (CITE_SOURCES_NOTE if cite_sources else ""),
         user_prompt,
-        tools=[DISCOVER_QUESTIONS_TOOL, DISCOVER_CONFIRM_TOOL],
+        tools=[DISCOVER_QUESTIONS_TOOL, DISCOVER_CONFIRM_WITH_SOURCES_TOOL if cite_sources else DISCOVER_CONFIRM_TOOL],
         tool_choice={"type": "any"},
         extract=extract,
     )
