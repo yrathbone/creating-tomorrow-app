@@ -119,18 +119,23 @@ The comparison's requirement lists are the writer's proposal. Plain code checks 
 
 - **Every requirement, once.** Lines under a "Requirements" or "Preferred" heading, and what follows "requires", "must have", "prefers" and the
   like, must each be named by a row. The posting's own word settles required or preferred. A repeated row counts once, and "X or Y" is one
-  requirement that either side meets. Experience and a certificate or degree in the same subject are two requirements. An omitted requirement, an invented one, or one listed with two results means **no grade**: the page says it is not graded.
+  requirement that either side meets. Experience and a certificate or degree in the same subject are two requirements, and so are two figures or
+  levels of one thing ("2 years" and "5 years", "Class A" and "Class B"). In "X or Y certification" each side needs the certificate. An omitted
+  requirement, an invented one, or one listed with two results means **no grade**: the page says it is not graded.
 - **Evidence.** A met or partial row needs words from the member's own profile, judged inside the sentence they come from ("used Python" out of
   "Never used Python." shows nothing). A job title alone (unless the requirement is the role itself),
   a course or degree (unless one is asked for), observing, a denial or an expired credential shows nothing. A denial reaches every item listed
-  after it ("never used Python, Java and SQL"), also where the scorer reads a confirmed fact. Helping shows part.
+  after it ("never used Python, Java and SQL"), also where the scorer reads a confirmed fact. Helping shows part. A certificate or licence that
+  is asked for needs a line that names one, or a line under education or certifications: doing the work is not holding it.
 - **Interview answers.** A drafted fact counts, and is offered for printing, only when it names the questions it came from, none was answered
-  "no" or skipped, and the member's own words say it: its verb (or an equivalent), figures and days must be theirs. The question supplies the
-  verb only where the answer just adds detail ("every Friday"). Where they said they helped, it earns part, until they reword it themselves.
+  "no" or skipped, and the member's own words say it: its verb (or an equivalent), figures and days must be theirs, and every other word but
+  joining words ("the", "into") must be theirs or in a question they said yes to. The question supplies the verb only where the answer just adds
+  detail ("every Friday"). Where they said they helped, it earns part, until they reword it themselves.
 - **One result.** The grade, match level and gap list come from the checked lists. The writer's sentence is kept only when it agrees with them.
 - **Limits:** a posting written as plain prose has no requirement line to check, and whether a real quote shows a requirement in other words is
-  the writer's judgement. In the interview, equivalent wording counts only for a short list of word pairs. The three new member-facing strings
-  are not approved wording yet.
+  the writer's judgement. A figure asked for is not compared with how much the member has: "2 years" can still meet "5 years", as it could
+  before this check. In the interview, equivalent wording counts only for a short list of word pairs, so a fair rewording is dropped. The three
+  new member-facing strings are not approved wording yet.
 
 ## Fixes from the live Daniel Reyes rerun (2026-11-03)
 The first live run on the deployed code (saved resume version 31) kept every denied claim out and kept the genuine collaboration with fellow
