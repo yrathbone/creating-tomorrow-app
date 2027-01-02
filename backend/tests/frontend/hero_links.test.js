@@ -43,5 +43,5 @@ test("the LinkedIn tip is always visible inside the upload form and lists the th
 test("other pages that pointed at Import from LinkedIn now point at Manage Your Experience", () => {
   const spotlight = read("spotlight.html");
   assert.ok(!spotlight.includes("Import from LinkedIn"));
-  assert.match(spotlight, /<strong>Manage Your Experience<\/strong><\/a> on your dashboard and upload your LinkedIn PDF/);
+  assert.match(spotlight, /<strong>Manage Your Experience<\/strong><\/a> on your dashboard and <span data-pdf-enabled-text="upload your LinkedIn PDF">paste your LinkedIn profile text<\/span>/);
 });
