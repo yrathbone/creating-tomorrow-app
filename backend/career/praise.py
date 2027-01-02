@@ -31,7 +31,9 @@ _WORDS = (
     (r"polite", r"\bpolite"), (r"responsible(?!\s+for\b)", r"\bresponsib(?:le\b(?!\s+for)|ility)"), (r"attentive(?!\s+to\b)", r"\battentive"), (r"creative", r"\bcreativ"), (r"innovative", r"\binnovat"),
     (r"confident", r"\bconfiden(?:t|ce)\b"), (r"talented", r"\btalent"), (r"gifted", r"\bgifted"), (r"excellent", r"\bexcellen"),
     (r"exceptional", r"\bexceptional"), (r"superb", r"\bsuperb"), (r"stellar", r"\bstellar"), (r"impressive", r"\bimpressive"),
-    (r"remarkable", r"\bremarkable"), (r"proven", r"\bproven\b"), (r"strong(?!\s+(?:acids?|bases?)\b)", r"\bstrong"),
+    (r"remarkable", r"\bremarkable"), (r"proven", r"\bproven\b"), (r"strong(?!\s+(?:points?|suits?|acids?|bases?)\b)", r"\bstrong"),
+    (r"seasoned", r"\bseasoned"), (r"skilled(?!\s+(?:in|at|with|trades?|labou?r|nursing)\b)", r"\bskilled"), (r"top[- ]performing", None),
+    (r"award[- ]winning", None),
     (r"outstanding(?!\s+(?:balances?|invoices?|payments?|orders?|accounts?|debts?|items?|tickets?|requests?|amounts?|fees?|claims?)\b)",
      r"\boutstanding"),
     (r"(?:great|good)(?=\s+(?:attention|communication|communicator|people|organi[sz]ational|interpersonal|eye|attitude|work ethic)\b)", None),
@@ -43,8 +45,9 @@ _WORDS = (
      r"\bpatien(?:ce\b|tly\b|t\s+(?:with|and)\b)|\b(?:am|was|being|i['\u2019]m)\s+(?:very\s+)?patient\b"),
     (r"detail[- ](?:oriented|focused|minded)", r"\bdetail"),
     (r"(?:results|goal|mission|purpose)[- ]driven", None),
-    (r"(?:customer|client|service|team|people|results|goal|solutions?|safety|community)[- ](?:focused|centric|centered|oriented|minded|conscious)",
-     None),
+    # "customer service oriented" goes whole: lifting only "service oriented" would leave "customer"
+    (r"(?:(?:customer|client|guest|member|patient)[- ])?(?:customer|client|service|team|people|results|goal|solutions?|safety|community)"
+     r"[- ](?:focused|centric|centered|oriented|minded|conscious)", None),
 )
 # An adverb can be lifted from anywhere in a sentence.
 _ADVERBS = (
@@ -60,7 +63,9 @@ _PHRASES = (
     (r"(?:natural|born) leader", None), (r"communicator", r"\bcommunicator"), (r"(?:good|great|attentive|active) listener", r"\blisten"),
     (r"(?:quick|fast) learner|quick to learn|learns? (?:new \w+ )?quickly", r"\b(?:quick|fast) learner|\bquick to learn|\blearn\w* .*quickly"),
     (r"attention to detail|eye for detail|attentive to detail", r"\bdetail"), (r"work ethic", r"\bwork ethic|\bhard[- ]?work"),
-    (r"track record", None),
+    (r"track record", None), (r"strong (?:point|suit)", None), (r"a natural (?:with|at)", None),
+    (r"(?:great|good|excellent) with (?:people|customers|children|kids)", None),
+    (r"(?:goes?|going|went) (?:above and beyond|the extra mile)", r"\b(?:above and beyond|extra mile)\b"),
     (r"(?:warm|welcoming|friendly|calm|positive|cheerful)(?: and (?:warm|welcoming|friendly|calm|positive|cheerful))? (?:presence|personality)",
      None),
     (r"(?<=with )(?:accuracy|precision)(?: and (?:care|speed|efficiency))?", r"\baccura|\bprecis"),

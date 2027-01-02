@@ -128,6 +128,7 @@ class WhatCountsAsPraise(unittest.TestCase):
                          "Customer-facing professional with five years in retail.", "Filed confidential records.",
                          "Responsible for ordering supplies.", "Trusted to open the store.", "Checked labels for accuracy.",
                          "Experienced in record keeping and filing.", "Served positive patient identification checks.",
+                         "Worked alongside skilled trades and skilled nursing staff.", "Skilled in record keeping.",
                          "Worked at Warm Springs Bakery."):
             with self.subTest(sentence=sentence):
                 self.assertEqual(praise.unsupported(sentence, ["Catalogued incoming folders."]), "", sentence)
@@ -152,6 +153,13 @@ class WhatCountsAsPraise(unittest.TestCase):
             ("Experienced cashier known for quick, accurate service and a calm approach.", "Experienced cashier."),
             ("Dedicated cashier with experience stocking shelves, known among coworkers for patience.", "Cashier with experience stocking shelves."),
             ("Handles transactions with accuracy and care.", "Handles transactions."),
+            # the whole of a compound goes, never half of it
+            ("Customer service oriented cashier with retail experience.", "Cashier with retail experience."),
+            ("Highly skilled cashier with retail experience.", "Cashier with retail experience."),
+            ("Award-winning, top-performing cashier with retail experience.", "Cashier with retail experience."),
+            ("Cash handling is a strong point.", ""),
+            ("Great with people and handles cash.", ""),
+            ("Cashier who goes above and beyond for every customer.", ""),
             # nothing sensible would be left, so the whole sentence goes
             ("Cashier with excellent communication and problem-solving skills.", ""),
             ("Cashier with customer service and communication skills.", ""),

@@ -208,7 +208,7 @@ Applies to the general and job-targeted builds and their Word files, to the summ
 - **What is taken out:** in a summary, only the praise when what is left still reads as a sentence ("Dependable, detail-oriented cashier"
   becomes "Cashier with ..."); otherwise the whole sentence, which can leave no summary. A headline phrase is left out. A drafted job
   line is replaced with the person's own sentences for that role, or held. Nothing is added or reworded, and the notice says what changed.
-- **Limits:** praise worded another way is not recognised ("great with people", "goes the extra mile"). Word matching is simple, so a
+- **Limits:** praise worded another way is not recognised ("a joy to work with", "never misses a detail"). Word matching is simple, so a
   synonym does not back a claim ("busy" does not back "fast-paced"). A sentence that is cut can lose a true detail along with the praise.
   Skills the person saved are theirs and print as saved. A live model's wording is not tested.
 
