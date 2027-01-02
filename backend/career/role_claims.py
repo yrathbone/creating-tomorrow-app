@@ -21,7 +21,7 @@ _HEADS = (r"head of|head\s+(?:chef|cook|teacher|cashier|nurse|coach|server|waite
           r"(?:department|team|shift|floor|section|unit|program|project)[- ]head")
 # A claim of each kind. Only these words make one.
 _KINDS = {
-    "lead": r"led|^lead(?!\s+(?:paint|generation|time)\b)|(?<=\band )lead(?!\s+(?:paint|generation|time)\b)|"  # "Lead morning huddles"
+    "lead": r"led|^lead|(?<=\band )lead|"  # "Lead morning huddles" (lead paint and sales leads are blanked out below)
             r"lead(?=\s+(?:a|an|the|our|my|daily|weekly)\b)|leads(?=\s+(?:a|an|the|our)\b)|(?<=\bto )lead|(?:team|shift|crew|group)[- ]leads?|"
             r"leader(?:s|ship)?|leading(?!\s+to\b)|supervis\w+|headed|heading up|chaired|captain(?:ed)?",
     "head": _HEADS,
@@ -46,7 +46,8 @@ _NOT_CLAIMS = re.compile(r"\b(?:time|self|stress|anger)[- ]management\b|\bmanage
                          r"\b(?:family|locally|privately|employee|veteran)[- ]owned\b|\bself[- ]directed\b|\b(?:a|an|the)\s+leading\b|"
                          r"\b(?:industry|market|world)[- ]leading\b|\bnot only\b|(?-i:\bLED\b)|"
                          r"\bled\s+(?:lights?|bulbs?|lamps?|fixtures?|signs?|displays?|strips?|screens?|panels?)\b|"
-                         r"\bsales\s+(?:receipts?|reports?|records?|data|invoices?|slips?|paperwork|orders?)\b", re.I)
+                         r"\bsales\s+(?:receipts?|reports?|records?|data|invoices?|slips?|paperwork|orders?)\b|"
+                         r"\blead[- ](?:generation|gen|paint|time|abatement|acid|pipes?|qualification|development)\b|\bhead[- ](?:start|office|count)\b", re.I)
 # Words that say the person helped, watched or was learning. A claim word after one of them in the same clause is not their own act.
 # "Help desk", "assisted living", "remote learning", "supporting documents" and "under pressure" say none of that.
 _HELPING = re.compile(r"\b(?:assist(?:s|ed|ing)?(?!\s+living)|help(?:s|ed|ing)?(?!\s*(?:desk|line))|"
@@ -78,8 +79,22 @@ _BECAME = re.compile(r"\b(?:promoted|appointed|elevated|advanced|moved(?:\s+up)?
 _ANOTHER_WHO = re.compile(r"\b(?:for|to|by|from|under|alongside|with|of)\s+(?:(?:the|a|an|our|their|my)\s+)?(?:\w+\s+)?"
                           r"(?:manager|supervisor|director|leader|owner|boss|team)s?\s+(?:who|that|which)\s+(?:\w+\s+)?$", re.I)
 _NEGATED = re.compile(r"\b(?:not|never|cannot)\b|n['\u2019]t\b", re.I)
-_STUDY = re.compile(r"\b(?:certificates?|certifications?|coursework|degree|diploma|graduate|graduated|bachelor|majored|master['\u2019]s|associate['\u2019]s)\b|\bcourse\s+in\b|"
-                    r"\b(?:completed|attended|took|taken|finished|studied|studying|enrolled)\b[^.;]{0,60}\b(?:course|class(?:es)?|workshop|seminar|program)\b", re.I)
+# A claim word that belongs to a qualification ("leadership course", "degree in management", "studied sales") says what was studied. Work done
+# during study ("Led a team during my degree program") is still work.
+_NOT_IN_A_NAME = r"(?!(?:a|an|the|my|our|their|during|while|in|for|at|with|to|of|on|as)\b)[\w'\u2019&-]+"
+_NAMES_A_COURSE = re.compile(rf"^(?:\s+{_NOT_IN_A_NAME}){{0,3}}\s+(?:course|coursework|certificates?|certifications?|degree|diploma|class(?:es)?|"
+                             r"workshop|seminar|graduate)\b", re.I)
+_NAMES_A_PROGRAM = re.compile(rf"^(?:\s+{_NOT_IN_A_NAME}){{0,3}}\s+program\b", re.I)  # a course only after "completed", "attended", ...
+_ENROLLED = re.compile(r"\b(?:completed|attended|took|finished|enrolled)\b", re.I)
+_STUDIED = re.compile(r"\b(?:(?:course(?:work)?|certificates?|certifications?|degree|diploma|class(?:es)?|workshop|seminar|graduate|"
+                      r"bachelor(?:['\u2019]s)?|master['\u2019]s|associate['\u2019]s)\s+(?:in|on|of)|studied|studying|majored\s+in)\s+"
+                      r"(?:(?!(?:a|an|the|my|our|their|while|during|at|for|to)\b)[\w'\u2019&-]+\s+){0,3}$", re.I)
+_VERB_FORMS = frozenset("led lead leads managed manage manages taught teach teaches coached coach coaches trained train trains sold sell sells "
+                        "supervised mentored negotiated headed chaired captained oversaw oversee directed spearheaded founded owned instructed "
+                        "upsold".split())  # "Led classes" is work; "leadership classes" is a course
+# A clause that only reports finishing a course: nothing in it is something they did on a job.
+_STUDY = re.compile(r"\b(?:completed|attended|took|taken|finished|studied|studying|enrolled)\b[^.;]{0,60}"
+                    r"\b(?:course|class(?:es)?|workshop|seminar|program|degree|diploma|certificate|certification)\b", re.I)
 # Managing or overseeing people (or a shift or floor) is leading them, and the reverse; managing a thing is not.
 _MANAGES_PEOPLE = re.compile(
     r"\b(?:manag(?:e|es|ed|ing)|oversee\w*|oversaw|direct(?:ed|ing))\s+(?:and\s+\w+(?:ed|ing)\s+)?"
@@ -164,6 +179,9 @@ def _acts(clause: str, is_title: bool = False):
                 continue
             if after.startswith(("'s", "\u2019s")) or _ANOTHER_WHO.search(before):
                 continue
+            if _STUDIED.search(before) or (word not in _VERB_FORMS and (
+                    _NAMES_A_COURSE.match(after) or (_ENROLLED.search(before) and _NAMES_A_PROGRAM.match(after)))):
+                continue
             if re.match(r"\s+by\b", after) and word.endswith(("ed", "led", "seen", "ught", "sold")):
                 continue
             yield kind, found
@@ -230,8 +248,6 @@ class OwnWords:
         self._vocabulary |= rq.distinct_roots(line)
         masked = self._mask(line)
         for clause in _clauses(masked):
-            if not is_title and _STUDY.search(clause):
-                continue  # a course says what was studied, not what was done
             for kind, found in _acts(clause, is_title):
                 word = found.group(0).lower()
                 self._claims.append((place, kind, words))
@@ -247,6 +263,8 @@ class OwnWords:
                     self._claims.append((place, "lead", words))
                 if re.search(r"\bhead\b", clause, re.I):
                     self._claims.append((place, "head", words))
+                continue
+            if _STUDY.search(clause):
                 continue
             said = clause[: n.start()] if (n := _NEGATED.search(clause)) else clause
             helping, here = _HELPING.search(said), rq.distinct_roots(said)
@@ -309,12 +327,10 @@ class OwnWords:
     def overclaim(self, text: str) -> str:
         """The words of `text` that claim a bigger part than the member's own words say, or "" when it claims no more than they do."""
         for clause in _clauses(self._mask(text)):
-            if _STUDY.search(clause):
-                continue
             for kind, found in _acts(clause):
                 if not self._backed(kind, clause, found):
                     return _phrase(clause[found.start():])
-            dropped = self._helping_dropped(clause)
+            dropped = "" if _STUDY.search(clause) else self._helping_dropped(clause)
             if dropped:
                 return _phrase(dropped)
         return ""

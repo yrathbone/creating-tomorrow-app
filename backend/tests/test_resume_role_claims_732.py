@@ -392,3 +392,43 @@ class WhatAnIndependentReadFound(unittest.TestCase):
             self.assert_caught("Housekeeper", "Cleaned rooms.", claim)
         self.assert_kept("Head Housekeeper", "Cleaned rooms.", "Head Housekeeper.")
         self.assert_kept("Clerk", "Answered calls at head office.", "Worked at head office.")
+
+
+class WhatCodexFoundInRoundOne(RoleClaims):
+    def test_work_done_during_study_still_counts(self):
+        for line, claim in (("Led a team during my degree program.", "Brings team leadership experience."),
+                            ("Managed the society budget while completing a business degree.", "Experienced in managing budgets."),
+                            ("Trained new volunteers during my diploma course.", "Trained new volunteers.")):
+            with self.subTest(line=line):
+                self.assertEqual(words(line, title="Student Ambassador").overclaim(claim), "")
+
+    def test_the_qualification_itself_still_backs_nothing(self):
+        for line in ("Completed a course in leadership.", "Completed the Leadership and Management Basics course.",
+                     "Holds a leadership certificate.", "Bachelor's degree in business management.", "Studied leadership and management.",
+                     "Completed a supervisory skills course.", "Attended a leadership program."):
+            own = words(line, title="Clerk")
+            for claim in ("Brings leadership experience.", "Experienced manager."):
+                with self.subTest(line=line, claim=claim):
+                    self.assertNotEqual(own.overclaim(claim), "")
+        self.assertEqual(words("Planned the rollout.", title="Program Manager").overclaim("Program Manager."), "")
+        self.assertEqual(words("Answered the phone.", title="Clerk").overclaim("Holds a certificate in retail management."), "")
+
+    def test_a_duty_done_during_study_keeps_its_claim_on_every_path(self):
+        duty = "Led a team during my degree program."
+        self.member("Student Ambassador", duty, organization="Lakeview College")
+        summary = "Brings team leadership experience."
+        written = self.written("Student Ambassador", duty, organization="Lakeview College", summary=summary)
+        self.every_path(written, lambda body: self.assertEqual(body["resume_data"]["summary"], summary))
+
+    def test_a_title_about_sales_leads_or_head_start_is_not_leading(self):
+        for title, claim in (("Lead Generation Specialist", "Brings leadership experience."), ("Lead Generation Specialist", "Led a team."),
+                             ("Head Start Aide", "Head teacher."), ("Head Start Aide", "Led a team."), ("Lead Paint Inspector", "Team leader.")):
+            with self.subTest(title=title, claim=claim):
+                self.assertNotEqual(words("Contacted prospective clients.", title=title).overclaim(claim), "")
+        self.assertEqual(words("Scheduled shifts.", title="Lead Teller").overclaim("Led a team of tellers."), "")
+
+    def test_a_lead_generation_title_does_not_keep_a_leadership_headline(self):
+        self.member("Lead Generation Specialist", "Contacted prospective clients.")
+        written = self.written("Lead Generation Specialist", "Contacted prospective clients.", headline="Leadership",
+                               summary="Contacted prospective clients.")
+        self.every_path(written, lambda body: self.assertEqual(body["resume_data"]["headline"], ""))

@@ -202,7 +202,8 @@ Applies to the summary, headline, group headings and bullets on the general and 
 
 - **The member's own words** are job titles and descriptions, saved service, saved skills, confirmed facts, picked terms and interview answers.
   An employer's or school's name, a course, another person's job ("assisted the store manager", "told a supervisor") and what follows "not" or
-  "never" back nothing.
+  "never" back nothing. Work done during study ("Led a team during my degree program") still counts; only the words naming the course do not.
+  A job title about sales leads, lead paint or Head Start is not a leading role.
 - **Kinds of claim** (closed word lists): leading or supervising; being a head; managing; teaching or training others; selling; negotiating;
   owning or founding; and broad reach ("global", "strategic"). The member's own words must make the same kind of claim. When the statement names
   something a job is about ("selling to banks"), that job must make it. "Led" or "Supervisor" also backs managing people, and the reverse.
