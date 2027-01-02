@@ -271,6 +271,124 @@ class InventedJobs(Builds):
 
         self.every_path(written, check)
 
+    def test_wrong_dates_never_move_a_job_to_a_shorter_employer_name(self):
+        # A line naming "Target Optical" is that employer, even when it carries the "Target" job's dates, other dates or none
+        shorter = self.saved_role(organization="Target", start="2018", end="2019", description="Filed customer returns.")
+        self.saved_role(organization="Target Optical", start="2021", end="2022", description="Filed customer prescriptions.")
+        optical = ("Records Clerk", "Target Optical — 2021 – 2022", ["Filed customer prescriptions."])
+        plain = ("Records Clerk", "Target — 2018 – 2019", ["Filed customer returns."])  # the general résumé prints every saved job
+
+        def check(body):
+            jobs = self.jobs(body)
+            self.assertIn(optical, jobs)
+            self.assertLessEqual({j[1] for j in jobs if j != optical}, {plain[1]})
+            for job in jobs:
+                if job != optical:
+                    self.assertEqual(job, plain)  # no duty moves from one employer to the other
+            self.assertIn("Target Optical — 2021 – 2022", self.documents(body)[1])
+
+        for order in ("as saved", "reversed"):
+            if order == "reversed":
+                with self.Session() as s:
+                    s.query(Experience).filter_by(id=shorter).update({"created_at": datetime(2040, 1, 1)})
+                    s.commit()
+            for drafted in ("Target Optical — 2018 – 2019", "Target Optical — 1999 – 2000", "Target Optical"):
+                written = draft(role("Records Clerk", drafted, "Filed customer prescriptions."), summary="Records clerk.", skills=())
+                with self.subTest(order=order, drafted=drafted):
+                    self.every_path(written, check)
+
+    def test_a_second_entry_with_the_other_jobs_dates_joins_its_own_employer(self):
+        self.saved_role(organization="Target", start="2018", end="2019", description="Filed customer returns.")
+        self.saved_role(organization="Target Optical", start="2021", end="2022", description="Filed customer prescriptions.\nOrdered lenses.")
+        written = draft(role("Records Clerk", "Target Optical — 2021 – 2022", "Filed customer prescriptions."),
+                        role("Records Clerk", "Target Optical — 2018 – 2019", "Ordered lenses."), summary="Records clerk.", skills=())
+        for path in PATHS[1:]:
+            with self.subTest(path=path):
+                self.assertEqual(self.jobs(self.build(path, written)),
+                                 [("Records Clerk", "Target Optical — 2021 – 2022", ["Filed customer prescriptions.", "Ordered lenses."])])
+
+    def test_a_location_that_completes_a_longer_employer_name_does_not_move_the_job(self):
+        self.saved_role(organization="Example Archive", location="North", start="2018", end="2019", description="Filed intake cards.")
+        self.saved_role(organization="Example Archive North", start="2021", end="2022", description=CLERK)
+        here = ("Records Clerk", "Example Archive, North — 2018 – 2019", ["Filed intake cards."])
+
+        def check(body):
+            jobs = self.jobs(body)
+            self.assertIn(here, jobs)
+            self.assertNotIn("Filed intake cards.", [b for job in jobs if job != here for b in job[2]])
+
+        for drafted in ("Example Archive, North — 2018 – 2019", "Example Archive, North Region — 2018 – 2019"):
+            written = draft(role("Records Clerk", drafted, "Filed intake cards."), summary="Records clerk.", skills=())
+            with self.subTest(drafted=drafted):
+                self.every_path(written, check)
+
+    def test_an_employer_named_in_another_jobs_location_does_not_take_that_job(self):
+        north = self.saved_role(organization="North", description=CLERK)
+        self.saved_role(location="North", description=CLERK)  # Example Archive, in North
+        here = ("Records Clerk", "Example Archive, North — Apr 2021 – Sep 2022", [CLERK])
+        written = draft(role("Records Clerk", here[1], CLERK), summary="Records clerk.", skills=())
+        for order in ("as saved", "reversed"):
+            if order == "reversed":
+                with self.Session() as s:
+                    s.query(Experience).filter_by(id=north).update({"created_at": datetime(2040, 1, 1)})
+                    s.commit()
+            for path in PATHS[1:]:
+                with self.subTest(order=order, path=path):
+                    self.assertEqual(self.jobs(self.build(path, written)), [here])
+
+    def test_the_words_before_the_comma_name_the_employer_when_the_line_is_not_exactly_as_saved(self):
+        shorter = self.saved_role(organization="Target", location="Optical District", start="2021", end="2022", description="Filed customer returns.")
+        self.saved_role(organization="Target Optical", location="Optical District", start="2021", end="2022", description="Filed customer prescriptions.")
+        there = ("Records Clerk", "Target Optical, Optical District — 2021 – 2022", ["Filed customer prescriptions."])
+        written = draft(role("Records Clerk", "Target Optical Inc., Optical District — 2021 – 2022", "Filed customer prescriptions."),
+                        summary="Records clerk.", skills=())
+        for order in ("as saved", "reversed"):
+            if order == "reversed":
+                with self.Session() as s:
+                    s.query(Experience).filter_by(id=shorter).update({"created_at": datetime(2040, 1, 1)})
+                    s.commit()
+            for path in PATHS[1:]:
+                with self.subTest(order=order, path=path):
+                    self.assertEqual(self.jobs(self.build(path, written)), [there])
+
+    def test_the_shorter_employer_is_still_found_when_only_it_is_named(self):
+        self.saved_role(organization="Target", start="2018", end="2019", description="Filed customer returns.")
+        self.saved_role(organization="Target Optical", start="2021", end="2022", description="Filed customer prescriptions.")
+        written = draft(role("Records Clerk", "Target — 2021 – 2022", "Filed customer returns."), summary="Records clerk.", skills=())
+        for path in PATHS[1:]:
+            with self.subTest(path=path):
+                self.assertEqual(self.jobs(self.build(path, written)), [("Records Clerk", "Target — 2018 – 2019", ["Filed customer returns."])])
+
+    def test_a_second_entry_for_one_job_leaves_no_bigger_title_in_the_headline_or_summary(self):
+        self.saved_role(title="Assistant to the Manager", description=CLERK + "\n" + LIBRARY)
+        exact = role("Assistant to the Manager", SAVED_ROLE["subtitle"], CLERK)
+        bigger = role("Assistant Manager", SAVED_ROLE["subtitle"], LIBRARY)
+
+        def check(body):
+            (title, line, bullets), = self.jobs(body)
+            self.assertEqual((title, line, sorted(bullets)), ("Assistant to the Manager", SAVED_ROLE["subtitle"], sorted([CLERK, LIBRARY])))
+            self.assertEqual((body["resume_data"]["headline"], body["resume_data"]["summary"]), ("Records", CLERK))
+            for text in self.documents(body):
+                self.assertNotIn("Assistant Manager", text)
+            self.assertIn("now reads: Assistant to the Manager", self.told(body))
+
+        for first, second in ((exact, bigger), (bigger, exact)):
+            written = draft(first, second, headline="Assistant Manager | Records", summary=f"Assistant Manager for the archive. {CLERK}", skills=())
+            with self.subTest(first=first["title"]):
+                self.every_path(written, check)
+
+    def test_a_title_the_member_held_elsewhere_stays_when_a_split_entry_uses_it(self):
+        self.saved_role(title="Assistant to the Manager")
+        self.saved_role(title="Assistant Manager", organization="City Library", start="2019", end="2020", description=LIBRARY)
+        written = draft(role("Assistant to the Manager", SAVED_ROLE["subtitle"], CLERK), role("Assistant Manager", SAVED_ROLE["subtitle"], CLERK),
+                        role("Assistant Manager", "City Library — 2019 – 2020", LIBRARY), headline="Assistant Manager", summary=CLERK, skills=())
+
+        def check(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Assistant to the Manager", "Assistant Manager"])
+            self.assertEqual(body["resume_data"]["headline"], "Assistant Manager")
+
+        self.every_path(written, check)
+
     def test_two_stints_with_one_title_keep_their_own_dates(self):
         self.saved_role(start="2018", end="2019", description="Filed intake cards.")
         self.saved_role(start="2021", end="2022", description=CLERK)
