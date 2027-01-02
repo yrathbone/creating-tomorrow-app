@@ -457,6 +457,21 @@ class OnlyASupportedLink(Service):
         self.paths(written, left_off, include_volunteer=False)
         self.assertEqual(service_records._lines("Taught C++.", "Taught C#.", "Taught C."), ["Taught C++.", "Taught C#.", "Taught C."])
 
+    def test_paid_work_managing_volunteers_is_not_taken_for_a_record_without_that_word(self):
+        self.saved_role()
+        self.saved_role(title="Volunteer Coordinator", organization="City Library", start="2019", end="2020", description="Planned the shifts.")
+        self.volunteer(role="Coordinator", start_date="2019", end_date="2020")
+        written = draft(SAVED_ROLE, role("Volunteer Coordinator", "City Library — 2019 – 2020", "Planned the shifts."))
+        for choice in ({}, {"include_volunteer": False}):
+            def check(body):
+                self.assertEqual([j[2] for j in self.jobs(body) if j[0] == "Volunteer Coordinator"], [["Planned the shifts."]])
+                for entries in self.sections(body).values():
+                    self.assertEqual([e["bullets"] for e in entries], [["Helped adults practice reading."]])
+                self.assertEqual(body["truth_notice"]["service_items"], ["Volunteer Coordinator — City Library"])
+
+            with self.subTest(choice=choice):
+                self.paths(written, check, **choice)
+
     def test_an_explicitly_unpaid_title_is_volunteer_service_and_can_be_left_off(self):
         self.saved_role()
         self.saved_role(title="Unpaid Tutor", organization="Example Food Bank", start="2019", end="2020", description=self.TAUGHT)
@@ -476,6 +491,24 @@ class OnlyASupportedLink(Service):
 
 
 class Rules(unittest.TestCase):
+    def test_a_title_word_is_set_aside_only_where_it_says_the_work_was_unpaid(self):
+        def linked(job_title, record_role):
+            job = {"id": 1, "title": job_title, "organization": "City Library", "start_date": "2019", "end_date": "2020"}
+            record = {"organization": "City Library", "role": record_role, "start_date": "2019", "end_date": "2020"}
+            links, unclear = service_records.match([job], {"volunteer": [record]})
+            return "linked" if links else "ask" if unclear else "apart"
+
+        for job_title, record_role in (("Volunteer Tutor", "Tutor"), ("Tutor", "Volunteer Tutor"), ("Unpaid Tutor", "Tutor"),
+                                       ("Volunteer Coordinator", "Volunteer Coordinator"), ("Tutor (unpaid)", "Tutor")):
+            with self.subTest(job=job_title, record=record_role):
+                self.assertEqual(linked(job_title, record_role), "linked")
+        for job_title, record_role in (("Volunteer Coordinator", "Coordinator"), ("Coordinator", "Volunteer Coordinator"),
+                                       ("Volunteer Program Director", "Program Director"), ("Voluntary Services Manager", "Services Manager"),
+                                       ("Unpaid Claims Clerk", "Claims Clerk")):
+            with self.subTest(job=job_title, record=record_role):
+                self.assertEqual(linked(job_title, record_role), "ask")
+        self.assertEqual(linked("Director of Volunteers", "Director"), "apart")
+
     def test_the_order_of_jobs_and_records_changes_nothing(self):
         def job(i, title, start, end, description):
             return {"id": i, "title": title, "organization": "City Library", "start_date": start, "end_date": end, "description": description}

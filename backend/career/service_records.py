@@ -70,14 +70,18 @@ def _disagree(a, b) -> bool:
 def _relation(job: dict, record: dict) -> str:
     """"same", "unclear" or "different": is this saved job the work of this saved service record? The same organization and role is not
     enough by itself: both must have a start and an end saved alike (the same month and year, or a year alone on both)."""
-    def role_words(title):
-        return [w for w in _words(title) if w not in _VOLUNTARY_WORDS]
+    def role_words(title, unpaid):
+        return [w for w in _words(title) if not unpaid or w not in _VOLUNTARY_WORDS]
 
-    if _words(job.get("organization")) != _words(record.get("organization")) or role_words(job.get("title")) != role_words(record.get("role")):
+    title, role = job.get("title"), record.get("role")
+    if _words(job.get("organization")) != _words(record.get("organization")) or role_words(title, True) != role_words(role, True):
         return "different"
     pairs = [(_date(job.get(k)), _date(record.get(k))) for k in ("start_date", "end_date")]
     if any(_disagree(a, b) for a, b in pairs):
         return "different"
+    # "volunteer" is set aside only where it says the work was unpaid: a "Volunteer Coordinator" may be paid to manage volunteers
+    if role_words(title, says_volunteer(title)) != role_words(role, says_volunteer(role)):
+        return "unclear"
     # blanks left alike are enough only for a job titled as voluntary: no paid work can be moved by it
     if all(a == b for a, b in pairs) and (all(a is not None for a, _ in pairs) or says_volunteer(job.get("title"))):
         return "same"
