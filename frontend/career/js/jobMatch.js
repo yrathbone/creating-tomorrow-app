@@ -1798,7 +1798,12 @@ function renderRoleSelection(selection) {
 // Lines held back for the candidate's confirmation are listed word for word, so nothing the candidate said is lost, and they are not
 // shown as verified.
 function renderTruthNotice(notice) {
-  const el = document.getElementById("job-truth-notice");
+  showTruthNotice("job-truth", notice);
+}
+
+// The same notice on either finished resume. Its element ids start with `prefix`: "job-truth" or, for the general resume, "general-truth".
+function showTruthNotice(prefix, notice) {
+  const el = document.getElementById(prefix + "-notice");
   if (!el) return;
   const message = notice && notice.count > 0 && typeof notice.message === "string" ? notice.message : "";
   const held = notice && Array.isArray(notice.held) ? notice.held.filter((h) => h && typeof h.text === "string" && h.text) : [];
@@ -1807,11 +1812,11 @@ function renderTruthNotice(notice) {
     const node = document.getElementById(id);
     if (node) { node.textContent = text; node.hidden = !text; }
   };
-  show("job-truth-message", message);
-  show("job-truth-held-message", heldMessage);
+  show(prefix + "-message", message);
+  show(prefix + "-held-message", heldMessage);
   const restoredMessage = notice && typeof notice.restored_message === "string" ? notice.restored_message : "";
-  show("job-truth-restored-message", restoredMessage);
-  const list = document.getElementById("job-truth-held");
+  show(prefix + "-restored-message", restoredMessage);
+  const list = document.getElementById(prefix + "-held");
   if (list) {
     list.textContent = "";
     if (heldMessage) {
@@ -1826,8 +1831,8 @@ function renderTruthNotice(notice) {
   // What the provenance check changed: lines put back to the candidate's own words for that role, or left out, and why.
   const prov = notice && notice.provenance && notice.provenance.count > 0 ? notice.provenance : null;
   const provMessage = prov && typeof prov.message === "string" ? prov.message : "";
-  show("job-truth-provenance-message", provMessage);
-  const provList = document.getElementById("job-truth-provenance");
+  show(prefix + "-provenance-message", provMessage);
+  const provList = document.getElementById(prefix + "-provenance");
   if (provList) {
     provList.textContent = "";
     if (provMessage) {

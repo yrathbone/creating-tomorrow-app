@@ -24,7 +24,8 @@ screen recording is not video editing, mentoring a colleague is not working with
    word of it sits inside the *gap the question was about* (its category, e.g. "Video editing"). A contrast such as "(beyond simple screen
    recording)" is not part of the denial. One-word terms are never decided by the guard. Adjacent, genuinely evidenced activity is not removed.
 3. **Conflicts are flagged, not overridden.** A confirmed fact that repeats a denied question (3+ distinctive words in common) is held back
-   from the writer and returned as `answer_conflicts` for the candidate to clarify.
+   from the writer and returned as `answer_conflicts` for the candidate to clarify. The finished-resume notice names each held statement and
+   the No it conflicts with (#720). Handling paperwork about a denied activity does not count (see "A printed job is a saved job").
 4. **Writer instructions** (`job_match.BUILD_RESUME_SYSTEM_PROMPT`): accuracy over exact keyword insertion; keep the candidate's own wording;
    never rename a duty to match a posting; never upgrade a basic activity into a specialised one; use transferable activity honestly;
    do not mechanically insert every keyword.
@@ -65,7 +66,8 @@ screen recording is not video editing, mentoring a colleague is not working with
   posting) is kept and listed as "kept, not verified". Anything else is a new factual assertion and is put back to all of the candidate's own
   sentences it draws on, or held out. A duplicate of a line already there is dropped.
 - **Unmatched roles:** a resume role that cannot be matched to a saved role (title and employer) is kept, named in the notice as not checked
-  ("did you mean ..."), and listed in the saved truth review. Nothing true is deleted, and nothing in it is presented as verified.
+  ("did you mean ..."), and listed in the saved truth review. Nothing true is deleted, and nothing in it is presented as verified. Since #720
+  the build routes tie every job to a saved role first (below), so this applies only to direct callers that pass no saved roles.
 - **Summary:** a sentence that places the candidate in the posting's role name, or states a requirement the plan marks "none", is left out.
   A sentence that states a TRANSFERABLE plan phrase (for example "customer service" when the history only says "assisted customers") is checked with
   the same evidence decision as a Skills label: the phrase must be stated in the saved history or a confirmed fact. If it is not, the sentence is put
@@ -109,7 +111,7 @@ screen recording is not video editing, mentoring a colleague is not working with
 - **Word matching is simple** (five-letter stems). Rare spelling variants can be missed in either direction.
 - **The checks cannot prove a live model's wording.** The automated tests replace the AI with fixed answers and verify the code around it.
   Only a live rerun shows what the model writes under the new instructions.
-- **The interface does not yet show `answer_conflicts`, `claims_struck` or `claim_review`** to the candidate; they are returned by the API, saved with the resume as `truth_review`, and logged.
+- **The interface does not yet show `claims_struck` or `claim_review`** item by item to the candidate; they are returned by the API, saved with the resume as `truth_review`, and logged. (`answer_conflicts` are named in the notice since #720.)
 - A **previously saved profile skill** that the candidate later denies for a specific job is overridden for that job's résumé only; it is not
   edited in the profile.
 
@@ -145,3 +147,23 @@ Principle: discover first, verify second, communicate third. A verb stronger tha
 - **Stronger wording the candidate's evidence supports is never touched** (including a verb they typed in an interview answer).
 - **The candidate is told**: the finished-resume screen lists held lines word for word ("We held N lines out of your résumé until you confirm them ... not in your Word file yet"). They are counted apart from the left-out statements and once each.
 - Limits: there is no confirm button yet (the candidate clarifies and rebuilds); sentence replacement can lose detail from the original line (the figure, tool or place); the check covers only a short list of strong verbs; whether the prompt wording stops upgrades at the source needs a separately approved live run.
+
+## A printed job is a saved job (#720, `career/saved_roles.py`)
+
+Both build routes, general and job-targeted, tie every drafted job to one of the member's confirmed roles before the resume is saved.
+
+- **Heading:** title, employer, location, and dates come from the saved record. A renamed title, a widened date, or an added city is replaced
+  and listed in the notice, and a made-up title is also removed from the headline and summary. The same date written another way (04/21 for
+  April 2021) is left as it is. A missing end date is never filled in, and the notice says so.
+- **Jobs the member never saved** are left out and named. A saved job the writer renamed or merged is put back. The general resume prints every
+  saved job.
+- **Saved lines are not lost to a check:** when a role ends with fewer lines than were drafted for it, the member's own saved sentences that
+  nothing left on the role draws on are put back. The internal "Skill:" label is evidence only and never prints.
+- **Extra sections** the builders never ask for are folded into Education or Certifications when they match a saved record, and removed otherwise.
+- **The general resume** gets the same bullet, verb, figure, and credential checks as the job-targeted one. It has no posting, so the
+  posting-wording rules do not apply. The name check is not applied to it, because it would strip ordinary headlines.
+- **Filed paperwork:** "Filed equipment inspection forms" is not treated as conducting inspections. The exception needs a plain handling verb
+  (filed, sorted, scanned, routed, and the like) and no other mention of the activity. "Completed" or "managed" still counts as a conflict.
+- **Limits:** a renamed job is tied to a saved role only when one role can be meant, and is left out otherwise. A posting title that is long or
+  ends in a period is still not detected, so a job-targeted summary can repeat it (headline and skills are still screened). Matching compares
+  words, not meaning.

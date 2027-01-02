@@ -296,6 +296,26 @@ def _one_date(text):
     return None
 
 
+_TRAILING_DATE = re.compile(rf"(?:(?:spring|summer|fall|autumn|winter)\s+)?(?:{_DATE})\s*$", re.IGNORECASE)
+
+
+def date_key(value: str) -> str:
+    """One date in a comparable form ("04/21" and "April 2021" are both "Apr 2021"). Anything not understood is compared as written."""
+    return _one_date(value or "") or " ".join((value or "").casefold().split())
+
+
+def split_trailing_dates(text: str) -> tuple[str, list[str]]:
+    """A job's second line as (what comes before its dates, the dates at its end as comparable keys)."""
+    body = (text or "").rstrip(" ).")
+    m = _RANGE_AT_END.search(body)
+    if m:
+        return body[:m.start()], [date_key(m.group("start")), date_key(m.group("end"))]
+    m = _TRAILING_DATE.search(body)
+    if m:
+        return body[:m.start()], [date_key(m.group(0))]
+    return body, []
+
+
 def standardize_dates(text: str) -> str:
     """A date range at the END of a job's second line ("Employer, City — 02/18 - present") becomes "Feb 2018 – Present".
     Only a range whose two ends are both understood is rewritten, and only that range: nothing is guessed, no month is added to a

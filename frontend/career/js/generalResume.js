@@ -85,6 +85,12 @@ function discardGeneralResult() {
   const button = document.getElementById("general-resume-download-btn");
   if (button) button.disabled = false;
   clearResumeDownloadMessage(document.getElementById("general-download-msg"));
+  showGeneralTruthNotice(null); // (#720) what the checks changed belongs to the result, and goes with it
+}
+
+// (#720) The same notice the job-targeted resume shows (jobMatch.js).
+function showGeneralTruthNotice(notice) {
+  if (typeof showTruthNotice === "function") showTruthNotice("general-truth", notice);
 }
 
 // The approved uncertainty copy (Dot, founder approval Dec 25). It is shown only for an uncertain answer, never as a success or a failure.
@@ -452,6 +458,7 @@ document.getElementById("general-resume-build-btn").addEventListener("click", as
     const waiting = memberIsWaitingOnGeneralBuild(); // (#631, N16) read before the cards change, since hiding the form can move focus
     discardGeneralResult(); // the new result replaces nothing else on the page, and no earlier download can deliver for it
     generalResumeState.resumeData = body.resume_data;
+    showGeneralTruthNotice(body.truth_notice);
     hideAllGeneralResumeStates();
     generalResumeDone.hidden = false;
     // (#657) The version is already kept on the server for a confirmed ready result, so the approved draft notice is shown here, and only here.
