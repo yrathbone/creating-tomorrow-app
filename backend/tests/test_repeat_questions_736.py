@@ -205,9 +205,66 @@ class AQuestionAlreadyAnsweredIsNotAskedAgain(unittest.TestCase):
                 self.assertEqual(kept([ask("q2", other)], history), ["q2"])
         self.assertEqual(kept([ask("q2", "Did you train staff in your previous job?")], history), [])
 
+    def test_the_same_words_in_another_order_are_another_question(self):
+        for first, other in (
+            ("Have you managed staff training?", "Have you trained management staff?"),
+            ("Have you managed training?", "Have you trained management?"),
+            ("Have you planned reviews?", "Have you reviewed plans?"),
+        ):
+            with self.subTest(other=other):
+                self.assertEqual(kept([ask("q2", other)], [told("q1", first, "no")]), ["q2"])
+
+    def test_using_a_thing_is_not_the_same_question_as_doing_it(self):
+        for first, other in (
+            ("Have you performed risk assessments?", "Have you used risk assessments?"),
+            ("Have you done risk assessments?", "Have you used risk assessments?"),
+            ("Have you conducted audits?", "Have you worked with audits?"),
+        ):
+            with self.subTest(other=other):
+                self.assertEqual(kept([ask("q2", other)], [told("q1", first, "no")]), ["q2"])
+        # "Experience with" names neither, so it is still the same question.
+        for again in ("Do you have experience with risk assessments?", "Have you worked with risk assessments?"):
+            with self.subTest(again=again):
+                self.assertEqual(kept([ask("q2", again)], [told("q1", "Have you used risk assessments?", "no")]), [])
+
+    def test_where_and_for_whom_are_part_of_the_question(self):
+        for first, other in (
+            ("Have you worked as a chef?", "Have you worked with a chef?"),
+            ("Have you worked for a bank?", "Have you worked with a bank?"),
+            ("Have you used Spanish at work?", "Have you used Spanish?"),
+            ("Have you driven on the job?", "Do you drive?"),
+            ("Did you hire staff in that role?", "Have you hired staff?"),
+        ):
+            with self.subTest(other=other):
+                self.assertEqual(kept([ask("q2", other)], [told("q1", first, "no")]), ["q2"])
+
+    def test_words_with_a_second_meaning_are_not_treated_as_one(self):
+        for first, other in (
+            ("Have you made deliveries?", "Have you prepared deliveries?"),
+            ("Have you onboarded clients?", "Have you trained clients?"),
+            ("Have you balanced the books?", "Have you balanced the schedule?"),
+            ("Have you prepared contracts?", "Have you written contracts?"),
+            ("Have you confirmed reservations?", "Have you checked reservations?"),
+        ):
+            with self.subTest(other=other):
+                self.assertEqual(kept([ask("q2", other)], [told("q1", first, "no")]), ["q2"])
+
+    def test_words_whose_spelling_is_close_stay_different(self):
+        for first, other in (("Have you filed orders?", "Have you filled orders?"), ("Have you done any filing?", "Have you done any filling?")):
+            with self.subTest(other=other):
+                self.assertEqual(kept([ask("q2", other)], [told("q1", first, "no")]), ["q2"])
+
+    def test_an_example_in_the_middle_does_not_cut_the_question_short(self):
+        history = [told("q1", "Have you used tools?", "no")]
+        self.assertEqual(kept([ask("q2", "Have you used tools, for example Excel, to build reports?")], history), ["q2"])
+
     def test_names_that_differ_only_in_punctuation_stay_different(self):
         history = [told("q1", "Have you used C?", "no")]
         self.assertEqual(kept([ask("q2", "Have you used C++?"), ask("q3", "Have you used C#?")], history), ["q2", "q3"])
+
+    def test_a_credential_asked_the_other_way_round_is_the_same_question(self):
+        history = [told("q1", "Do you have a CPR certification?", "no")]
+        self.assertEqual(kept([ask("q2", "Are you certified in CPR?")], history), [])
 
     def test_a_credential_question_is_not_the_same_as_the_activity_question(self):
         history = [told("q1", "Have you performed CPR?", "yes")]
@@ -218,6 +275,17 @@ class AQuestionAlreadyAnsweredIsNotAskedAgain(unittest.TestCase):
     def test_one_batch_does_not_ask_the_same_thing_twice(self):
         batch = [ask("q1", "Have you checked records?"), ask("q2", "Have you verified files?"), ask("q3", "Have you sorted mail?")]
         self.assertEqual(kept(batch), ["q1", "q3"])
+
+    def test_one_batch_does_not_ask_the_same_thing_with_and_without_examples(self):
+        plain = ask("q1", "Have you handled cash?")
+        with_example = ask("q2", "Have you handled cash (for example, at a register)?")
+        self.assertEqual(kept([plain, with_example]), ["q1"])
+        self.assertEqual(kept([with_example, plain]), ["q2"])
+        # Follow-ups about two different answers stay two; about the same answer they are one.
+        history = [told("q1", "Have you trained new staff?", "yes"), told("q2", "Have you handled deliveries?", "yes")]
+        how, how_with_example = "How often did you do this?", "How often did you do this (for example, weekly)?"
+        self.assertEqual(kept([ask("q3", how, "detail", "q1"), ask("q4", how_with_example, "detail", "q2")], history), ["q3", "q4"])
+        self.assertEqual(kept([ask("q5", how, "detail", "q1"), ask("q6", how_with_example, "detail", "q1")], history), ["q5"])
 
     def test_a_question_with_no_words_to_compare_is_left_alone(self):
         self.assertEqual(kept([ask("q2", "Anything else?")], [told("q1", "Have you sorted mail?", "no")]), ["q2"])
@@ -332,10 +400,32 @@ class WorkAlreadyOnRecordIsNotAskedAbout(unittest.TestCase):
         detail = ask("q1", "How many archived records did you verify in a week?", "detail")
         self.assertEqual(kept([detail], on_record=ON_RECORD), ["q1"])
 
+    def test_a_saved_title_answers_whether_they_worked_as_it(self):
+        self.assertEqual(kept([ask("q1", "Have you worked as a records assistant?")], on_record=ON_RECORD), [])
+        self.assertEqual(kept([ask("q2", "Have you worked with a records assistant?")], on_record=ON_RECORD), ["q2"])
+
     def test_a_certificate_on_record_is_not_asked_about(self):
         record = ON_RECORD.replace("CERTIFICATIONS:\n(none recorded yet)", "CERTIFICATIONS:\n- CPR Certification — Example Provider (2025)")
         self.assertEqual(kept([ask("q1", "Do you have CPR certification?"), ask("q2", "Are you CPR certified?")], on_record=record), [])
         self.assertEqual(kept([ask("q3", "Do you have forklift certification?")], on_record=record), ["q3"])
+
+    def test_a_description_counts_only_in_the_order_the_question_asks(self):
+        question = [ask("q1", "Have you managed staff training?")]
+        record = "EXPERIENCE:\n- Aide at Example (2024)\n  * Trained management staff."
+        self.assertEqual(kept(question, on_record=record), ["q1"])
+        record = "EXPERIENCE:\n- Aide at Example (2024)\n  * Managed staff training for the branch."
+        self.assertEqual(kept(question, on_record=record), [])
+
+    def test_a_description_counts_only_when_the_words_stand_together(self):
+        record = "EXPERIENCE:\n- Aide at Example (2024)\n  * Managed a team that processed returns."
+        self.assertEqual(kept([ask("q1", "Have you managed returns?")], on_record=record), ["q1"])
+        record = "EXPERIENCE:\n- Aide at Example (2024)\n  * Trained two new cashiers."
+        self.assertEqual(kept([ask("q2", "Have you trained new cashiers?")], on_record=record), [])
+
+    def test_a_description_of_using_something_does_not_say_they_performed_it(self):
+        record = "EXPERIENCE:\n- Aide at Example (2024)\n  * Used risk assessments to prioritize cases."
+        self.assertEqual(kept([ask("q1", "Have you performed risk assessments?")], on_record=record), ["q1"])
+        self.assertEqual(kept([ask("q2", "Have you used risk assessments?")], on_record=record), [])
 
     def test_a_line_about_being_taught_does_not_say_they_taught_others(self):
         question = "Have you trained colleagues on Excel?"
