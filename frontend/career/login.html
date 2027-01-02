@@ -826,6 +826,8 @@
               </label>
               <button type="button" class="btn-secondary resume-layout-default" data-layout-default="job-build-layout" data-layout-msg="job-build-layout-msg">Make this my default</button>
               <span class="hint resume-layout-msg" id="job-build-layout-msg" role="status" hidden></span>
+              <label class="field checkbox-field"><input type="checkbox" id="job-include-military" checked /> <span>Include my saved military service</span></label>
+              <label class="field checkbox-field"><input type="checkbox" id="job-include-volunteer" checked /> <span>Include my saved volunteer service</span></label>
               <button type="button" id="job-build-btn" class="btn-crimson">Build my resume</button>
               <button type="button" id="job-keyword-check-btn" class="btn-gold">Check the posting’s keywords first (optional)</button>
               <p class="hint" id="job-keyword-saved-note" hidden></p>
@@ -1054,6 +1056,8 @@
 
             <div id="general-resume-form" hidden>
               <p class="hint">Uses the name, contact details and layout saved in Your Resume Header.</p>
+              <label class="field checkbox-field"><input type="checkbox" id="general-include-military" checked /> <span>Include my saved military service</span></label>
+              <label class="field checkbox-field"><input type="checkbox" id="general-include-volunteer" checked /> <span>Include my saved volunteer service</span></label>
               <button type="button" id="general-resume-build-btn" class="btn-crimson">Build my resume</button>
               <button type="button" id="general-resume-cancel-btn" class="btn-secondary">Cancel</button>
               <div id="general-resume-error" class="error" role="alert" hidden></div>

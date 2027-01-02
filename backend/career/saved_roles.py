@@ -177,6 +177,16 @@ def _jobs(resume: dict) -> list[dict]:
     return [dict(j) for j in resume.get("experience") or [] if isinstance(j, dict)]
 
 
+def tied_records(resume: dict, records: list[dict]) -> list[int | None]:
+    """The saved role behind each job on the resume (None when none is)."""
+    return _tie(_jobs(resume), records)
+
+
+def heading_line(record: dict) -> str:
+    """A saved record's second line: organization (and place, when saved) with its saved dates."""
+    return _heading(record)
+
+
 def drafted_lines(resume: dict, records: list[dict]) -> dict[int, int]:
     """How many lines the writer drafted for each saved role, before any check ran."""
     jobs = _jobs(resume)

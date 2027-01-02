@@ -294,6 +294,10 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     }
     hideAllGeneralResumeStates();
     generalResumeEmpty.hidden = false;
+    for (const id of ["general-include-military", "general-include-volunteer"]) { // (#730) the next account starts with both ticked
+      const box = document.getElementById(id);
+      if (box) box.checked = true;
+    }
   });
 }
 
@@ -365,6 +369,8 @@ document.getElementById("general-resume-build-btn").addEventListener("click", as
   // The name and contact details come from Your Resume Header, the one saved place for them.
   const name = (profileBasics.display_name || "").trim();
   const contact = (headerContactText(profileBasics) || "").trim();
+  // (#730) Saved military and volunteer service print unless the member unticks them.
+  const includeService = (kind) => (document.getElementById("general-include-" + kind) || {}).checked !== false;
   if (!name || !contact) {
     errorEl.textContent = "Please save your name and contact details in Your Resume Header first.";
     errorEl.hidden = false;
@@ -431,7 +437,7 @@ document.getElementById("general-resume-build-btn").addEventListener("click", as
     const res = await authedFetch("/api/career/build-general-resume", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, contact }),
+      body: JSON.stringify({ name, contact, include_military: includeService("military"), include_volunteer: includeService("volunteer") }),
     });
     status = res.status;
     body = await res.json().catch(() => undefined); // a body that is not JSON is read as no body

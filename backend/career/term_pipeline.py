@@ -17,7 +17,7 @@ fix-up fails or comes back malformed the step-3 resume is kept.
 import json
 import re
 
-from career import credential_guard, job_match, provenance, resume_quality, saved_roles
+from career import credential_guard, job_match, provenance, resume_quality, saved_roles, service_records
 from career.job_match import JobMatchError
 
 MAX_TERMS = 60  # long postings have 40+ distinct terms (one real posting filled 45 of 45); scanners such as Jobscan count them all
@@ -143,6 +143,9 @@ def resume_text(resume_data: dict) -> str:
     for job in resume_data.get("experience") or []:
         parts.append(job.get("title", ""))
         parts += list(job.get("bullets") or [])
+    for section in resume_data.get("service_sections") or []:  # (#730) printed too, so coverage counts them
+        for entry in section.get("entries") or []:
+            parts += [entry.get("title", ""), *(entry.get("bullets") or [])]
     parts += list(resume_data.get("education") or [])
     parts += list(resume_data.get("certifications") or [])
     return "\n".join(str(p) for p in parts if p)
@@ -762,6 +765,13 @@ def _final_denial_pass(resume: dict, denied: list[dict], evidence_text: str) -> 
         return resume, [], []
     resume, struck = strike_unsupported_claims(resume, [], evidence_text, denied=denied, denial_only=True)
     resume, skills = _remove_denied_skills(resume, denied, evidence_text)
+    if resume.get("service_sections"):  # (#730) the member's service lines too
+        sections = []
+        for section in resume["service_sections"]:
+            checked, more = strike_unsupported_claims({"experience": section["entries"]}, [], evidence_text, denied=denied, denial_only=True)
+            struck = struck + more
+            sections.append({**section, "entries": checked["experience"]})
+        resume = {**resume, "service_sections": sections}
     return resume, struck, skills
 
 
@@ -1022,7 +1032,8 @@ def _final_credential_check(resume: dict, credential_records) -> tuple[dict, lis
     return credential_guard.filter_credentials(resume, credential_records)
 
 
-def check_general_resume(resume_data: dict, profile_text: str, role_records: list, credential_records: list, saved_skills: list[str] | None = None) -> dict:
+def check_general_resume(resume_data: dict, profile_text: str, role_records: list, credential_records: list, saved_skills: list[str] | None = None,
+                         service: dict | None = None) -> dict:
     """The general résumé's truth checks (#720), the same plain-code ones the job-targeted résumé gets: every job heading comes from a saved
     role, every saved role is printed, each line traces to its own role, verbs are not upgraded, invented figures are left out, and only
     saved education and certifications print. Nothing here depends on a job posting. Returns the same keys a targeted build reports."""
@@ -1043,20 +1054,21 @@ def check_general_resume(resume_data: dict, profile_text: str, role_records: lis
     if saved_skills is not None:
         resume, removed = listed_skills(resume, saved_skills, [])  # (#724)
         result["skills_not_saved"] = result["provenance"]["unlisted"] + removed
-    result["resume_data"] = resume
+    result["resume_data"] = service_records.place(resume, role_records, service)  # (#730)
     result["truth_notice"] = {**truth_notice(result["claims_struck"], [], result["lines_held"], result["verbs_restored"], result["credentials_removed"]),
                               "provenance": result["provenance"]}
     return result
 
 
 def build_checked_resume(profile_text: str, job_description: str, confirmed_facts: list, name: str, contact: str, denials: list[dict] | None = None, answers_text: str = "", saved_terms: list[dict] | None = None, credential_records: list | None = None,
-                         role_records: list | None = None, saved_skills: list[str] | None = None) -> dict:
+                         role_records: list | None = None, saved_skills: list[str] | None = None, service: dict | None = None) -> dict:
     """saved_skills: the names of the member's saved skills (#724). Given, SKILLS lists only those and what the member approved for this
     resume; None skips that (direct callers only; the route always passes it).
     credential_records: the member's saved education and certifications (credential_guard.saved_credentials). Given, every education and
     certification line is checked against them before placement (#631); None skips that check (direct callers only; the route always passes it).
     role_records: the member's confirmed roles (#720). Given, every job heading comes from one of them and saved lines the checks would lose
-    are kept; None skips that (direct callers only; the route always passes it)."""
+    are kept; None skips that (direct callers only; the route always passes it).
+    service: the member's military and volunteer records and choices (#730, service_records.place); None adds no service section."""
     denials = denials or []
     # A confirmed fact that says again what the candidate denied is NOT silently used, and the denial is not silently dropped:
     # the fact is held back and the conflict is reported so the candidate can clarify.
@@ -1123,6 +1135,7 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
             resume, unsaved = listed_skills(resume, saved_skills, confirmed_facts, posting_title(job_description),
                                             denied_skill_keys(saved_skills, None, denied, evidence_text))
             result["skills_not_saved"] = result["provenance"]["unlisted"] + unsaved
+        resume = service_records.place(resume, records, service)  # (#730)
         resume, denied_struck, denied_skills = _final_denial_pass(resume, denied, evidence_text)
         struck = struck + denied_struck
         removed = removed + denied_skills
@@ -1183,6 +1196,7 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
     if saved_skills is not None:  # (#724) before the last denial pass, which still has the final say
         resume, unsaved = listed_skills(resume, saved_skills, confirmed_facts, title, denied_skill_keys(saved_skills, terms, denied, evidence_text))
         result["skills_not_saved"] = result["provenance"]["unlisted"] + unsaved
+    resume = service_records.place(resume, records, service)  # (#730)
     # (#677) The last denial pass, after the provenance restore and the credential check, as on the unavailable-plan path.
     resume, denied_struck, denied_skills = _final_denial_pass(resume, denied, evidence_text)
     struck = struck + denied_struck

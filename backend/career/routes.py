@@ -42,6 +42,7 @@ from career.linkedin_compare import compare_roles, compare_skills
 from career.resume_quality import candidate_answers_text, denials_from_history
 from career import answer_drafts
 from career import credential_guard
+from career import service_records
 from career import suggestions
 from career.term_pipeline import build_checked_resume, check_general_resume, keyword_check_with_plan, suggest_skill_keywords, tidy_candidates
 from career.skill_scan import SkillScanError, start_skill_scan
@@ -1642,7 +1643,7 @@ def _bullet_sources(db: Session, profile: CareerProfile) -> list[dict]:
     for s in db.query(Skill).filter_by(career_profile_id=profile.id).all():
         if s.experience_id:
             tied.setdefault(s.experience_id, []).append(_role_skill_line(s))
-    return [{"title": e.title, "organization": e.organization, "location": e.location, "start_date": e.start_date, "end_date": e.end_date,
+    return [{"id": e.id, "title": e.title, "organization": e.organization, "location": e.location, "start_date": e.start_date, "end_date": e.end_date,
              "description": e.description, "skill_lines": tied.get(e.id, []), "has_source": bool((e.description or "").strip()) or e.id in tied}
             for e in experiences]
 
@@ -1715,22 +1716,51 @@ def _saved_skill_names(db: Session, profile: CareerProfile) -> list[str]:
     return [s.name for s in db.query(Skill).filter_by(career_profile_id=profile.id).order_by(Skill.id).all() if s.experience_id not in flagged]
 
 
+def _resume_service(db: Session, profile: CareerProfile, req) -> dict:
+    """(#730) The member's saved military and volunteer records, newest first, and what they chose to leave off this resume. Before its
+    migration is applied a table is missing: that is logged and counts as no records."""
+    service = {"include_military": req.include_military, "include_volunteer": req.include_volunteer}
+    for kind, model in (("military", MilitaryService), ("volunteer", VolunteerService)):
+        try:
+            rows = db.query(model).filter_by(career_profile_id=profile.id).order_by(model.created_at.desc(), model.id.desc()).all()
+        except (OperationalError, ProgrammingError) as e:
+            db.rollback()
+            if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
+                raise
+            logger.error("Resume build: %s table missing (run `alembic upgrade head`): %s", model.__tablename__, e.__class__.__name__)
+            rows = []
+        service[kind] = [{"organization": r.organization, "role": r.role, "start_date": r.start_date, "end_date": r.end_date,
+                          "duties": r.duties, "achievements": r.achievements} for r in rows]
+    return service
+
+
+def _resume_inputs(db: Session, profile: CareerProfile, req) -> tuple[str, list[dict], dict]:
+    """(#730) What a resume is built from: the text the writer sees, the saved roles its job headings come from, and the member's service.
+    A job that is service of a kind the member left off is in neither the text nor the roles, so nothing is written from it."""
+    service = _resume_service(db, profile, req)
+    role_records = _bullet_sources(db, profile)  # #720: every job heading on the résumé comes from one of these
+    off = {r["id"] for r in service_records.left_off(role_records, service)}
+    return _build_profile_text(db, profile, without=off), [r for r in role_records if r["id"] not in off], service
+
+
 def _role_skill_line(skill: Skill) -> str:
     return f"Skill: {skill.name}" + (f" — {skill.source_text}" if skill.source_text else "")
 
 
-def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = False) -> str:
+def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = False, without: set[int] | frozenset[int] = frozenset()) -> str:
     """The text the AI sees. Roles that still need confirmation, and skills tied to them, are left out until the member confirms them.
-    Volunteer service is added only for the LinkedIn draft (linkedin=True) and only where the member chose it for LinkedIn."""
+    Volunteer service is added only for the LinkedIn draft (linkedin=True) and only where the member chose it for LinkedIn.
+    without: ids of roles left off this resume (#730); a skill tied to one is still listed, by name alone."""
     flagged = _flagged_role_ids(db, profile)
-    experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all() if e.id not in flagged]
+    experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all()
+                   if e.id not in flagged and e.id not in without]
     education = db.query(Education).filter_by(career_profile_id=profile.id).all()
     certifications = db.query(Certification).filter_by(career_profile_id=profile.id).all()
     skills = [s for s in db.query(Skill).filter_by(career_profile_id=profile.id).all() if s.experience_id not in flagged]
     skills_by_experience: dict[int, list[Skill]] = {}
     unassigned_skills: list[Skill] = []
     for s in skills:
-        if s.experience_id:
+        if s.experience_id and s.experience_id not in without:
             skills_by_experience.setdefault(s.experience_id, []).append(s)
         else:
             unassigned_skills.append(s)
@@ -1752,7 +1782,7 @@ def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = Fa
     lines.append("\nSKILLS (not tied to one specific role):")
     if unassigned_skills:
         for s in unassigned_skills:
-            lines.append(f"- {s.name}" + (f" — {s.source_text}" if s.source_text else ""))
+            lines.append(f"- {s.name}" + (f" — {s.source_text}" if s.source_text and s.experience_id not in without else ""))
     else:
         lines.append("(none recorded yet)")
 
@@ -1968,6 +1998,8 @@ class JobBuildResumeRequest(BaseModel):
     contact: Short
     scan_history_id: int | None = None
     qa_history: BoundedDictList = []
+    include_military: bool = True  # (#730) the member can leave either kind of service off this resume
+    include_volunteer: bool = True
 
 
 def _validate_scan_history_id(db: Session, profile: CareerProfile, scan_history_id: int | None) -> ScanHistory | None:
@@ -1999,7 +2031,6 @@ async def job_build_resume(
 
     profile = get_career_profile_or_404(db, current_user)
     scan = _validate_scan_history_id(db, profile, req.scan_history_id)
-    profile_text = _build_profile_text(db, profile)
 
     # Keep the gap-interview answers BEFORE the slow, costly AI call: if the AI is unavailable (or the allowance is spent) the
     # person's answers are already saved and nothing has to be typed again.
@@ -2015,8 +2046,8 @@ async def job_build_resume(
         saved_terms = saved["terms"]  # same posting, same roles: the keyword step's plan is reused (and re-checked) instead of asked again
 
     credential_records = _saved_credentials(db, profile)  # #631: read before the slow AI call, while the session is open
-    role_records = _bullet_sources(db, profile)  # #720: every job heading on the résumé comes from one of these
     saved_skills = _saved_skill_names(db, profile)  # #724: Skills lists only these and what the member approved
+    profile_text, role_records, service = _resume_inputs(db, profile, req)
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
         result = await run_in_threadpool(
@@ -2027,6 +2058,7 @@ async def job_build_resume(
             credential_records=credential_records,
             role_records=role_records,
             saved_skills=saved_skills,
+            service=service,
         )
     except JobMatchError as e:
         raise ai_failure(e)
@@ -2082,6 +2114,8 @@ async def job_build_resume(
 class GeneralResumeRequest(BaseModel):
     name: Short
     contact: Short
+    include_military: bool = True  # (#730) the member can leave either kind of service off this resume
+    include_volunteer: bool = True
 
 
 @router.post("/build-general-resume", dependencies=AI_ROUTE_GUARDS)
@@ -2094,10 +2128,9 @@ async def build_general_resume_route(
         raise HTTPException(status_code=400, detail="Name and contact info are both required.")
 
     profile = get_career_profile_or_404(db, current_user)
-    profile_text = _build_profile_text(db, profile)
-    role_records = _bullet_sources(db, profile)  # #720: every job heading on the résumé comes from one of these
     credential_records = _saved_credentials(db, profile)  # #631: read while the session is open, before the slow AI call
     saved_skills = _saved_skill_names(db, profile)  # #724
+    profile_text, role_records, service = _resume_inputs(db, profile, req)
 
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
@@ -2108,7 +2141,7 @@ async def build_general_resume_route(
         raise internal_error(e)
 
     # #720 and #631: the same plain-code truth checks as a job-targeted résumé, before anything is kept.
-    checked = check_general_resume(result["resume_data"], profile_text, role_records, credential_records, saved_skills)
+    checked = check_general_resume(result["resume_data"], profile_text, role_records, credential_records, saved_skills, service)
     credentials_removed = checked["credentials_removed"]
     if credentials_removed:
         logger.warning("general resume: removed %d education or certification line(s) with no saved record", len(credentials_removed))

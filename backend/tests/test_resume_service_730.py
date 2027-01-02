@@ -1,0 +1,318 @@
+"""#730: saved military and volunteer service prints on a resume under its own headings, with its saved dates, on the general build,
+on both job-targeted paths and in the Word file. Volunteer work is never listed as a job, and the member can leave either kind off.
+A stand-in writer drafts something; the real routes run. Made-up people and records only; no AI call.
+
+Run from the backend folder:  py -3.12 -m unittest discover -s tests -t .
+"""
+import copy
+import unittest
+from unittest import mock
+
+from sqlalchemy import text
+
+from career import job_match, service_records, term_pipeline
+from tests.test_resume_accuracy_720 import CLERK, PATHS, PLAN, POSTING, SAVED_ROLE, Builds, draft, role
+
+TARGETED = PATHS[1:]
+
+ARMY = {"organization": "Example Army", "role": "Supply Specialist", "start_date": "Mar 2012", "end_date": "2016",
+        "duties": "Tracked supply requests.\nMaintained the equipment register.", "achievements": "Cleared the backlog of open requests."}
+LIBRARY_HELP = {"organization": "City Library", "role": "Tutor", "start_date": "2021", "duties": "Helped adults practice reading."}
+
+ARMY_ENTRY = {"title": "Supply Specialist", "subtitle": "Example Army — Mar 2012 – 2016",
+              "bullets": ["Tracked supply requests.", "Maintained the equipment register.", "Cleared the backlog of open requests."]}
+LIBRARY_ENTRY = {"title": "Tutor", "subtitle": "City Library — 2021", "bullets": ["Helped adults practice reading."]}
+
+ARMY_TEXT = ("MILITARY SERVICE\nSupply Specialist\nExample Army — Mar 2012 – 2016\nTracked supply requests.\n"
+             "Maintained the equipment register.\nCleared the backlog of open requests.")
+LIBRARY_TEXT = "VOLUNTEER SERVICE\nTutor\nCity Library — 2021\nHelped adults practice reading."
+
+
+class Service(Builds):
+    # ---- saved records
+    def military(self, **fields):
+        res = self.call("POST", "/military-services", self.a, json={**ARMY, **fields})
+        self.assertEqual(res.status_code, 200, res.text)
+        return res.json()["id"]
+
+    def volunteer(self, **fields):
+        res = self.call("POST", "/volunteer-services", self.a, json={**LIBRARY_HELP, **fields})
+        self.assertEqual(res.status_code, 200, res.text)
+        return res.json()["id"]
+
+    # ---- one build on one path, with the member's choice of what to leave off
+    def build_choosing(self, path, written, qa=(), **choice):
+        who = {"name": "Sam Rivera", "contact": "sam@example.com"}
+        if path == "general":
+            with mock.patch("career.routes.build_general_resume", return_value={"resume_data": copy.deepcopy(written)}):
+                res = self.call("POST", "/build-general-resume", self.a, json={**who, **choice})
+        else:
+            def stand_in(name, *args, **kwargs):
+                if name == "career_term_plan" and path == "targeted with a plan":
+                    return {"terms": copy.deepcopy(PLAN)}
+                if name == "career_job_build_resume":
+                    return {"resume_data": copy.deepcopy(written)}
+                raise job_match.JobMatchError("not available in this test")
+
+            with mock.patch.object(job_match, "_call_with_retry", stand_in):
+                res = self.call("POST", "/job-build-resume", self.a, json={**who, **choice, "job_description": POSTING, "qa_history": list(qa)})
+        self.assertEqual(res.status_code, 200, res.text)
+        return res.json()
+
+    def paths(self, written, check, **kwargs):
+        for path in PATHS:
+            with self.subTest(path=path):
+                check(self.build_choosing(path, written, **kwargs))
+
+    @staticmethod
+    def sections(body):
+        return {s["heading"]: s["entries"] for s in body["resume_data"].get("service_sections") or []}
+
+
+class OwnHeadings(Service):
+    def test_saved_service_prints_under_its_own_headings_with_its_saved_dates(self):
+        self.saved_role()
+        self.military()
+        self.volunteer()
+
+        def check(body):
+            self.assertEqual(self.sections(body), {"MILITARY SERVICE": [ARMY_ENTRY], "VOLUNTEER SERVICE": [LIBRARY_ENTRY]})
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])  # neither is a job
+            for document in self.documents(body):  # built from the reply, and downloaded from the saved version
+                self.assertIn(ARMY_TEXT, document)
+                self.assertIn(LIBRARY_TEXT, document)
+                order = [document.index(h) for h in ("PROFESSIONAL EXPERIENCE", "MILITARY SERVICE", "VOLUNTEER SERVICE")]
+                self.assertEqual(order, sorted(order))
+                self.assertNotIn("Present", document)  # a missing end date is not filled in
+
+        self.paths(draft(SAVED_ROLE), check)
+
+    def test_the_member_can_leave_either_kind_off(self):
+        self.saved_role()
+        self.military()
+        self.volunteer()
+        choices = (({"include_volunteer": False}, ["MILITARY SERVICE"]), ({"include_military": False}, ["VOLUNTEER SERVICE"]),
+                   ({"include_military": False, "include_volunteer": False}, []))
+        for choice, headings in choices:
+            def check(body, headings=headings):
+                self.assertEqual(list(self.sections(body)), headings)
+                for document in self.documents(body):
+                    self.assertEqual("MILITARY SERVICE" in document, "MILITARY SERVICE" in headings)
+                    self.assertEqual("Example Army" in document, "MILITARY SERVICE" in headings)
+                    self.assertEqual("VOLUNTEER SERVICE" in document, "VOLUNTEER SERVICE" in headings)
+                    self.assertEqual("City Library" in document, "VOLUNTEER SERVICE" in headings)
+
+            with self.subTest(choice=choice):
+                self.paths(draft(SAVED_ROLE), check, **choice)
+
+    def test_with_no_service_saved_the_resume_has_no_service_section(self):
+        self.saved_role()
+
+        def check(body):
+            self.assertNotIn("service_sections", body["resume_data"])
+            for document in self.documents(body):
+                self.assertNotIn(" SERVICE", document)
+
+        self.paths(draft(SAVED_ROLE), check)
+
+    def test_only_saved_records_can_fill_a_service_section(self):
+        self.saved_role()
+        invented = [{"heading": "MILITARY SERVICE", "entries": [role("Sergeant", "Example Army — 2010 – 2020", "Led a platoon.")]}]
+
+        def check(body):
+            self.assertNotIn("service_sections", body["resume_data"])
+            for document in self.documents(body):
+                for made_up in ("Sergeant", "platoon", "MILITARY SERVICE"):
+                    self.assertNotIn(made_up, document)
+
+        self.paths(draft(SAVED_ROLE, service_sections=invented), check)
+
+    def test_a_voluntary_job_left_off_is_not_reported_as_kept(self):
+        self.saved_role()
+        self.saved_role(title="Food Bank Volunteer", organization="Example Food Bank", start="2019", end="2020", description="Packed food parcels.")
+        written = draft(SAVED_ROLE, role("Food Bank Volunteer", "Example Food Bank — 2019 – 2020", "Packed food parcels."))
+        selection = [{"title": "Records Clerk", "organization": "Example Archive", "treatment": "full", "reason": "Closest."},
+                     {"title": "Food Bank Volunteer", "organization": "Example Food Bank", "treatment": "full", "reason": "Relevant."}]
+        for path in TARGETED:
+            with self.subTest(path=path):
+                def stand_in(name, *args, path=path, **kwargs):
+                    if name == "career_term_plan" and path == "targeted with a plan":
+                        return {"terms": copy.deepcopy(PLAN)}
+                    if name == "career_job_build_resume":
+                        return {"resume_data": copy.deepcopy(written), "role_selection": copy.deepcopy(selection)}
+                    raise job_match.JobMatchError("not available in this test")
+
+                with mock.patch.object(job_match, "_call_with_retry", stand_in):
+                    res = self.call("POST", "/job-build-resume", self.a, json={
+                        "job_description": POSTING, "name": "Sam Rivera", "contact": "sam@example.com", "include_volunteer": False})
+                self.assertEqual(res.status_code, 200, res.text)
+                self.assertEqual([row["title"] for row in res.json()["role_selection"]], ["Records Clerk"])
+
+    def test_the_build_still_works_when_the_database_has_no_service_tables(self):
+        self.saved_role()
+        with self.Session() as s:
+            s.execute(text("DROP TABLE military_services"))
+            s.execute(text("DROP TABLE volunteer_services"))
+            s.commit()
+
+        def check(body):
+            self.assertNotIn("service_sections", body["resume_data"])
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+
+        self.paths(draft(SAVED_ROLE), check)
+
+
+class NeverAPaidJob(Service):
+    TUTOR = role("Tutor", "City Library — 2021", "Helped adults practice reading.")
+
+    def test_work_saved_both_as_a_job_and_as_volunteer_service_prints_once_under_volunteer_service(self):
+        self.saved_role()
+        self.saved_role(title="Volunteer Tutor", organization="City Library", start="2021", end="",
+                        description="Helped adults practice reading.\nPrepared the reading sheets.")
+        self.volunteer()
+        written = draft(SAVED_ROLE, role("Volunteer Tutor", "City Library — 2021", "Helped adults practice reading."))
+        entry = {**LIBRARY_ENTRY, "bullets": ["Helped adults practice reading.", "Prepared the reading sheets."]}  # nothing saved is lost
+
+        def check(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+            self.assertEqual(self.sections(body), {"VOLUNTEER SERVICE": [entry]})
+            for document in self.documents(body):
+                self.assertEqual(document.count("City Library"), 1)
+                self.assertEqual(document.count("Helped adults practice reading."), 1)
+
+        self.paths(written, check)
+
+        def left_off(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+            for document in self.documents(body):
+                self.assertNotIn("City Library", document)
+
+        self.paths(written, left_off, include_volunteer=False)
+
+    def test_work_left_off_is_not_given_to_the_writer_either(self):
+        self.saved_role()
+        tutor = self.saved_role(title="Volunteer Tutor", organization="City Library", start="2021", end="", description="Helped adults practice reading.")
+        self.saved_skill("Reading support", tutor)
+        for path in PATHS:
+            with self.subTest(path=path):
+                seen = []
+
+                def writer(profile_text, *args, seen=seen):
+                    seen.append(profile_text)
+                    return {"resume_data": draft(SAVED_ROLE)}
+
+                def stand_in(name, system, user_prompt, *args, seen=seen, **kwargs):
+                    seen.append(user_prompt)
+                    if name == "career_job_build_resume":
+                        return {"resume_data": draft(SAVED_ROLE)}
+                    raise job_match.JobMatchError("not available in this test")
+
+                choice = {"name": "Sam Rivera", "contact": "sam@example.com", "include_volunteer": False}
+                if path == "general":
+                    with mock.patch("career.routes.build_general_resume", writer):
+                        res = self.call("POST", "/build-general-resume", self.a, json=choice)
+                else:
+                    with mock.patch.object(job_match, "_call_with_retry", stand_in):
+                        res = self.call("POST", "/job-build-resume", self.a, json={**choice, "job_description": POSTING})
+                self.assertEqual(res.status_code, 200, res.text)
+                self.assertTrue(seen)
+                for text_seen in seen:
+                    self.assertNotIn("City Library", text_seen)
+                    self.assertNotIn("Helped adults practice reading.", text_seen)
+                self.assertIn("Reading support", res.json()["resume_data"]["skills"])  # the saved skill is still theirs
+
+    def test_an_internal_skill_label_saved_in_a_description_never_prints(self):
+        self.saved_role()
+        self.saved_role(title="Food Bank Volunteer", organization="Example Food Bank", start="2019", end="2020", description="Packed food parcels.")
+        self.military(duties="Tracked supply requests.\nSkill: Forklift operation", achievements="")
+
+        def check(body):
+            for document in self.documents(body):
+                self.assertIn("Tracked supply requests.", document)
+                self.assertNotIn("Skill:", document)
+
+        self.paths(draft(SAVED_ROLE), check)
+
+    def test_military_work_saved_both_ways_prints_once_under_military_service(self):
+        self.saved_role()
+        self.saved_role(title="Supply Specialist", organization="Example Army", start="03/2012", end="2016", description="Tracked supply requests.")
+        self.military()
+        written = draft(SAVED_ROLE, role("Supply Specialist", "Example Army — 03/2012 – 2016", "Tracked supply requests."))
+
+        def check(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+            self.assertEqual(self.sections(body), {"MILITARY SERVICE": [ARMY_ENTRY]})
+            for document in self.documents(body):
+                self.assertEqual(document.count("Example Army"), 1)
+
+        self.paths(written, check)
+
+    def test_a_job_whose_own_title_says_volunteer_is_shown_as_volunteer_service(self):
+        self.saved_role()
+        self.saved_role(title="Food Bank Volunteer", organization="Example Food Bank", start="2019", end="2020", description="Packed food parcels.")
+        written = draft(SAVED_ROLE, role("Food Bank Volunteer", "Example Food Bank — 2019 – 2020", "Packed food parcels."))
+        entry = {"title": "Food Bank Volunteer", "subtitle": "Example Food Bank — 2019 – 2020", "bullets": ["Packed food parcels."]}
+
+        def check(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+            self.assertEqual(self.sections(body), {"VOLUNTEER SERVICE": [entry]})
+            for document in self.documents(body):
+                self.assertIn("VOLUNTEER SERVICE\nFood Bank Volunteer\nExample Food Bank — 2019 – 2020\nPacked food parcels.", document)
+
+        self.paths(written, check)
+
+    def test_a_paid_job_that_manages_volunteers_stays_a_job(self):
+        self.saved_role(title="Volunteer Coordinator", organization="Example Food Bank", start="2019", end="2020", description="Planned the shifts.")
+        written = draft(role("Volunteer Coordinator", "Example Food Bank — 2019 – 2020", "Planned the shifts."),
+                        headline="Volunteer Coordinator", summary="Volunteer coordinator who planned the shifts.")
+
+        def check(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Volunteer Coordinator"])
+            self.assertNotIn("service_sections", body["resume_data"])
+
+        self.paths(written, check)
+
+    def test_paid_work_at_the_same_place_in_other_years_stays_a_job(self):
+        self.volunteer(start_date="2015", end_date="2016")
+        self.saved_role(title="Tutor", organization="City Library", start="2019", end="2021", description="Taught the evening class.")
+        written = draft(role("Tutor", "City Library — 2019 – 2021", "Taught the evening class."),
+                        headline="Tutor", summary="Tutor who taught the evening class.")
+
+        def check(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Tutor"])
+            self.assertEqual(self.sections(body), {"VOLUNTEER SERVICE": [{**LIBRARY_ENTRY, "subtitle": "City Library — 2015 – 2016"}]})
+
+        self.paths(written, check)
+
+    def test_a_qualification_the_member_said_no_to_stays_off_their_service_lines(self):
+        self.saved_role()
+        self.military(duties="Tracked supply requests. Completed forklift training.", achievements="")
+        no = [{"question": "Do you have forklift training?", "type": "yes_no", "answer": "no", "category": "Forklift training"}]
+        for path in TARGETED:
+            with self.subTest(path=path):
+                body = self.build_choosing(path, draft(SAVED_ROLE), qa=no)
+                self.assertEqual(self.sections(body)["MILITARY SERVICE"][0]["bullets"], ["Tracked supply requests."])
+                for document in self.documents(body):
+                    self.assertNotIn("forklift", document.lower())
+
+
+class Rules(unittest.TestCase):
+    def test_which_job_titles_say_the_work_was_voluntary(self):
+        for title in ("Volunteer", "Food Bank Volunteer", "Volunteer Tutor", "Volunteer Firefighter", "Tutor (Volunteer)",
+                      "Youth Mentor - Volunteer", "Youth Mentor, volunteer", "Reading Buddy (unpaid)"):
+            with self.subTest(title=title):
+                self.assertTrue(service_records.says_volunteer(title))
+        for title in ("Volunteer Coordinator", "Volunteer Manager", "Volunteer Services Specialist", "Volunteer Program Director",
+                      "Volunteer Recruitment Lead", "Director of Volunteers", "Case Worker", "Tutor", ""):
+            with self.subTest(title=title):
+                self.assertFalse(service_records.says_volunteer(title))
+
+    def test_keyword_coverage_counts_what_the_service_sections_print(self):
+        resume = {**draft(SAVED_ROLE), "service_sections": [{"heading": "MILITARY SERVICE", "entries": [ARMY_ENTRY]}]}
+        terms = [{"term": "equipment register", "support": "related"}]
+        term_pipeline.check_placement(resume, terms)
+        self.assertTrue(terms[0]["on_resume"])
+
+
+if __name__ == "__main__":
+    unittest.main()
