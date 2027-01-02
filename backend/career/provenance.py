@@ -36,6 +36,57 @@ _QUALIFICATION = re.compile(r"\b(?:certified|certificates?|certifications?|cours
 _DURING_STUDY = re.compile(r"\b(?:in|during|through|from)\s+(?:(?:an?|the|my)\s+)?(?:[\w-]+\s+){0,3}?(?:course(?:work)?|class(?:es)?|training|studies|program)\b", re.I)
 # An approved sentence that says what the person has not done ("Never handled cash") vouches for no headline phrase or heading (#724).
 _NEGATED = re.compile(r"\b(?:not|never|cannot)\b|n['\u2019]t\b", re.I)
+# (#724) Where an approved sentence names what a course was about ("a course in laminating", "completed forklift training"). The subject ends
+# at a preposition or where the sentence goes on to something the person did. A pattern that is not here leaves the sentence as it was.
+_NEXT_THOUGHT = (r"(?:at|from|with|for|during|through|in|on|to|last|this|next|where|which|that|when|while|because|so|then|and\s+(?:i|now|then|"
+                 r"also|am|have|has|was|[a-z]+ed|made|ran|kept|took|did|gave|led|uses?|makes?|runs?|works?|helps?|keeps?|handles?|serves?|"
+                 r"answers?|cooks?|cleans?|drives?|operates?|manages?|does?))\b")
+_SUBJECT_WORD = rf"(?!{_NEXT_THOUGHT})[\w&'+#/-]+"
+_SUBJECT = rf"(?P<subject>{_SUBJECT_WORD}(?:(?:\s*,\s*|\s+){_SUBJECT_WORD}){{0,7}})"
+_NOT_A_COURSE = r"(?!\s+(?:register|attendance|fees?|records?|materials?|schedule|bookings?|list|desk|room|assistant|mail|post|delivery|of)\b)"
+# The words between a study verb and its course noun. A preposition or article means the noun belongs to something else ("checks before class").
+_BEFORE_NOUN = (r"(?P<subject>(?:(?!(?:experience|in|on|of|to|for|with|and|or|at|by|from|before|after|during|near|into|over|under|since|until|"
+                r"than|then|as|per|the|a|an|my|our|up|out|all|every|each)\b)[\w&'+#/-]+\s+){0,5}?)")
+_STUDY_VERB = r"(?:took|take|taken|taking|completed?|completing|attended|attending|passed|earned|received|obtained|enrolled\s+(?:in|on))"
+_EVERYDAY_VERB = r"(?:finished|got|did|done|holds?|have|has|(?:went|been)\s+on)"
+_NOT_A_TIME = (r"(?!(?:the\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|weekends?|mornings?|evenings?|afternoons?|nights?|summer|winter|"
+               r"spring|fall|autumn)\b|(?:january|february|march|april|may|june|july|august|september|october|november|december)\b|\d)")
+_COURSE_SUBJECTS = [re.compile(p, re.I) for p in (
+    # "a course in laminating"; "a class on Fridays" names a day, not a subject
+    rf"\b(?:course(?:work|s)?|class(?:es)?|workshop|module|lessons|certificate|certification|diploma|degree|certified)\s+(?:in|on|about)\s+"
+    rf"(?:(?:how\s+to|(?:an?\s+)?introduction\s+to)\s+)?{_NOT_A_TIME}{_SUBJECT}",
+    rf"\btrained\s+in\s+(?!(?:\d+\s+)?new\b){_SUBJECT}",
+    rf"\b(?:have|has|had|received|completed|attended|took)\s+(?:(?:some|formal|basic)\s+)?training\s+(?:in|on)\s+{_SUBJECT}",
+    # study: at a school or on a course, now, or a sentence that says nothing else ("I studied bookkeeping.")
+    rf"\bstudied\s+{_SUBJECT}(?=\s+(?:at|in)\s+(?:(?:an?|the|my)\s+)?(?:[\w-]+\s+){{0,3}}?(?:school|college|university|institute|academy|course)\b)",
+    rf"(?:\b(?:am|i'm|currently|still)\s+|^(?:i\s+)?)studying\s+(?!(?:the|a|an|my|our|each|all)\b){_SUBJECT}",
+    r"^(?:(?:i|i've|i have)\s+)?studied\s+(?!(?:the|a|an|my|our|each|all)\b)(?P<subject>[\w&'+#-]+(?:\s+[\w&'+#-]+)?)[.!]?$",
+    # "took a laminating course", "completed forklift training"; the everyday verbs need "a", "an" or "my"
+    rf"\b(?:{_STUDY_VERB}\s+(?:(?:an?|the|my|our|some|this|that|\d+|one|two|three)\s+)?|{_EVERYDAY_VERB}\s+(?:an?|my)\s+)"
+    rf"{_BEFORE_NOUN}(?:course(?:work|s)?|training|module|certificate|certification|diploma|degree|licen[cs]e)\b{_NOT_A_COURSE}",
+    # a class, lessons or a workshop can also be a place or a thing run: "the" does not make it study
+    rf"\b(?:{_STUDY_VERB}\s+(?:(?:an?|my|some)\s+)?|{_EVERYDAY_VERB}\s+(?:an?|my)\s+){_BEFORE_NOUN}(?:class(?:es)?|lessons|workshop)\b{_NOT_A_COURSE}",
+    # what the course dealt with, or what was learned on it
+    rf"\b(?:course(?:work)?|class|workshop|module)\s+(?:covered|included|taught\s+(?:me\s+|us\s+)?(?:(?:how\s+to|about)\s+)?)\s*{_SUBJECT}",
+    rf"\b(?:course|class|workshop|module)\b[^.;]{{0,60}}?\b(?:where|in\s+which)\s+(?:i|we)\s+(?:learn(?:ed|t)|studied|practi[cs]ed)\s+"
+    rf"(?:(?:how\s+to|about)\s+)?{_SUBJECT}",
+    # a course named on its own: "Laminating course."
+    r"^(?:(?:an?|my)\s+)?(?P<subject>(?:(?!(?:the|a|an|on|in|at|after|to|of|my|our|and|golf|obstacle|main|race|assault|run|runs|teach|teaches|"
+    r"lead|leads|give|gives|help|helps|assist|assists|manage|manages|plan|plans|set|sets|keep|keeps|ran|led|gave|taught|kept|cut|cuts)\b)"
+    r"(?![\w-]+ed\b)[\w&'+-]+\s+){1,3})(?:course|certificate|certification|diploma)(?:\s*\(?\d{4}\)?)?\.?$",
+)]
+# The whole of it happened in a course: "Used spreadsheets in a course". A golf or obstacle course is a place.
+_IN_COURSE = re.compile(r"\b(?:(?:in|during|as part of)\s+(?:(?:an?|the|my)\s+(?:(?!(?:golf|obstacle|main|race|assault)\b)[\w-]+\s+){0,2}?"
+                        r"course(?:work)?|my\s+(?:studies|classes|degree|diploma))\b(?!\s+(?:register|of)\b)"
+                        r"|learn(?:ed|t)\b[^.]{0,60}?\bon\s+(?:an?|my)\s+(?:(?!(?:golf|obstacle)\b)[\w-]+\s+){0,2}?course\b)", re.I)
+# The sentence also says the person does it at work, or ran or taught the course: then it counts as it did before.
+_DONE_AT_WORK = re.compile(
+    r"\bat work\b|\bon[\s-]the[\s-]job\b|\bon shift\b|\b(?:at|in) my (?:job|role|position|workplace)\b|\b(?:i now|now i)\b"
+    r"|\b(?:daily|every day|each day|every shift)\b(?!\s+(?:[\w-]+\s+){0,2}?(?:course|class|lesson|training))"
+    r"|\b(?:teach(?:es|ing)?|taught|deliver(?:s|ed|ing)?|ran|runs?|lead(?:s|ing)?|led|gave|give[sn]?|giving|provid(?:e|es|ed|ing)|"
+    r"organi[sz](?:e|es|ed|ing)|design(?:s|ed|ing)?|facilitat(?:e|es|ed|ing)|conduct(?:s|ed|ing)?|assist(?:s|ed|ing)?|help(?:s|ed|ing)?|"
+    r"set(?:s|ting)? up)\b(?:\s+[\w'-]+){0,4}?\s+(?:course|class|training|workshop|lesson|module)(?:e?s)?\b", re.I)
+_CONTRAST = re.compile(r";|\b(?:but|however|although|though)\b", re.I)
 # Words any credential title uses. They do not name what was studied, so they never make a duty a "course" claim.
 _CREDENTIAL_WORDS = ("handling handle management manage service services training course class program certificate certification certified "
                      "degree diploma associate bachelor master introduction fundamentals basic basics level studies general national")
@@ -83,11 +134,31 @@ def parse_profile(profile_text: str) -> tuple[list[dict], str]:
     return out, "\n".join(general)
 
 
-def _course_only(profile_text: str, facts_text: str) -> set[str]:
-    """The subject words only a degree or certification holds (#724). A course is not work experience: such a word may not become a duty or a
-    claim of experience. The school's or issuer's name and words any credential title uses do not count, and neither does a word the person's
-    roles, skills or confirmed facts also say."""
-    course, other, section = [], [facts_text or ""], ""
+def _studies(facts_text: str) -> tuple[str, str]:
+    """(what the courses named in the approved facts were about, everything else in those facts) (#724). "I took a course on laminating" gives
+    ("laminating", "I took a course on"): the subject is study, and the rest of the sentence is still the person's own account."""
+    studied, said = [], []
+    for sentence in rq._evidence_sentences(facts_text):
+        for part in (p for p in _CONTRAST.split(sentence) if p.strip()):
+            if _DONE_AT_WORK.search(part) and not _NEGATED.search(part):  # "never used it at work" vouches for nothing
+                said.append(part)
+            elif _IN_COURSE.search(part):
+                studied.append(part)
+            else:
+                rest = list(part)
+                for found in (m for pattern in _COURSE_SUBJECTS for m in pattern.finditer(part)):
+                    studied.append(found.group("subject"))
+                    start, end = found.span("subject")
+                    rest[start:end] = " " * (end - start)
+                said.append("".join(rest))
+    return "\n".join(studied), "\n".join(said)
+
+
+def _course_only(profile_text: str, studied: str, said: str) -> set[str]:
+    """The subject words only a degree, certification or course holds (#724). A course is not work experience: such a word may not become a
+    duty or a claim of experience. The school's or issuer's name and words any credential title uses do not count, and neither does a word
+    the person's roles, skills or the rest of their confirmed facts also say. `studied` and `said` are the approved facts, split by _studies."""
+    course, other, section = [studied], [said], ""
     for line in (profile_text or "").splitlines():
         if _SECTION.match(line.strip()):
             section = line.strip()
@@ -263,6 +334,8 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
     none_terms = [t["term"] for t in terms or [] if t.get("support") == "none"]
     transferable_terms = [t["term"] for t in terms or [] if t.get("support") == "transferable"]
     facts = stems(facts_text)
+    studied, rest_of_facts = _studies(facts_text)  # (#724) what the facts' courses were about, and everything else in them
+    done = stems(rest_of_facts)  # only this may back a duty
     general_stems = stems(general) | facts
     whole = set(general_stems)
     for r in roles:
@@ -270,7 +343,7 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
     # the places a set of words can appear together in the candidate's history: a saved sentence, a skill, a certificate, a school, a confirmed fact
     units = [stems(s) for r in roles for s in r["sentences"]] + [stems(x) for x in (general + "\n" + (facts_text or "")).splitlines() if x.strip()]
     posting = stems(posting_text)
-    course = _course_only(profile_text, facts_text)
+    course = _course_only(profile_text, studied, rest_of_facts)
     # (#724) one line of the person's own at a time: a role heading or sentence, a skill, a course, a fact, a term they picked
     said = general.splitlines() + [x for x in (facts_text or "").splitlines() if not _NEGATED.search(x)]
     own_lines = ([stems(line) for r in roles for line in r["text"].splitlines() + r["sentences"]]
@@ -286,7 +359,7 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
             # Kept (nothing true is deleted) but named: its lines could not be compared with anything the candidate saved.
             report["unverified_roles"].append({"title": job.get("title", ""), "subtitle": job.get("subtitle", ""), "nearest": _nearest_role(job, roles)})
             continue
-        own = stems(role["text"]) | facts
+        own = stems(role["text"]) | done
         others: set[str] = set()
         names: dict[str, str] = {}
         for other in roles:

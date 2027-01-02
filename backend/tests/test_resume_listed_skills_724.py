@@ -307,6 +307,85 @@ class ListedSkills(Builds):
         self.every_path(draft(SAVED_ROLE, skills=["Shelf reading, Record keeping"]),
                         lambda body: self.assertEqual(listed(body), ["Record keeping"]))
 
+    def test_a_saved_sentence_the_writer_echoes_is_left_off_and_the_record_matches(self):
+        # Short parts joined by "and" or "&" got past the earlier tidy step, so the sentence printed while the record said it was left off.
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        sentences = ["I answer the front desk phone and take messages for staff",
+                     "I sort the mail and file forms and help them",
+                     "I check the log & sweep the hall & help my team",
+                     "Responsible for stamps and logs and keys and the mail"]
+        for sentence in sentences:
+            self.saved_skill(sentence)
+
+        def check(body):
+            review = body["resume_data"]["truth_review"]
+            self.assertEqual(body["resume_data"]["skills"], ["Record keeping"])
+            self.assertEqual(review["saved_skills_not_printed"], sentences)
+            self.assertNotIn("skills_not_saved", review)  # a saved sentence is not also recorded as never saved
+            for text in self.documents(body):
+                for sentence in sentences:
+                    self.assertNotIn(sentence, text)
+
+        self.every_path(draft(SAVED_ROLE, skills=sentences + ["Record keeping"]), check)
+
+    def test_the_skills_filter_treats_a_drafted_sentence_like_one_left_out(self):
+        sentence = "I answer the front desk phone and take messages for staff"
+        long_name = "Secure file transfer setup and monitoring for outside partner offices"
+        for drafted in ([sentence, long_name, "Cash"], ["Cash"]):
+            with self.subTest(drafted=drafted):
+                resume, removed = term_pipeline.listed_skills({"skills": drafted}, [sentence, long_name], [])
+                self.assertEqual((resume["skills"], removed), ([long_name], ["Cash"]))
+        # the same words also saved without the full stop read as a skill, so they print and nothing is recorded as left off
+        both = ["Kept the visitor log up to date at the front desk.", "Kept the visitor log up to date at the front desk"]
+        resume, removed = term_pipeline.listed_skills({"skills": []}, both, [])
+        self.assertEqual((resume["skills"], removed), ([both[1]], []))
+
+    def test_an_approved_sentence_that_only_mentions_a_course_is_not_work(self):
+        self.saved_role()
+        written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], CLERK, "Laminated documents."), headline="Records Clerk | Laminating",
+                        summary="Records clerk who catalogued incoming folders. Experienced with laminating.")
+        facts = ["I took a course on laminating.", "Completed a course in laminating.", "Completed laminating training.",
+                 "Studied laminating at college.", "I have a certificate in laminating.", "Laminating course.",
+                 "Used a laminator in a course.", "I took a laminating course but never used it at work."]
+        for fact in facts:
+            for path in TARGETED:
+                with self.subTest(path=path, fact=fact):
+                    body = self.build_with_facts(path, written, [{"category": "Laminating", "bullet_text": fact}])
+                    self.assertEqual(self.jobs(body)[0][2], [CLERK])
+                    self.assertEqual(body["resume_data"]["summary"], "Records clerk who catalogued incoming folders.")
+                    self.assertEqual(body["resume_data"]["headline"], "Records Clerk")
+                    for text in self.documents(body):
+                        self.assertNotIn("laminat", text.lower())
+
+    def test_a_sentence_about_work_still_counts_when_it_also_names_a_course(self):
+        self.saved_role()
+        written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], CLERK, "Laminated badges."), headline="Records Clerk | Laminating",
+                        summary="Records clerk who catalogued incoming folders. Experienced with laminating.")
+        facts = ["Has real hands-on experience with Laminating.",
+                 "I laminate badges at work, which I learned in a course.",
+                 "I took a course on laminating and now I laminate badges daily.",
+                 "I completed a laminating course and then laminated badges for the library.",
+                 "I taught a course on laminating badges.",
+                 "I ran laminating training for new starters, badges included.",
+                 "I looked after the golf course and laminated its badges."]
+        for fact in facts:
+            for path in TARGETED:
+                with self.subTest(path=path, fact=fact):
+                    body = self.build_with_facts(path, written, [{"category": "Laminating", "bullet_text": fact}])
+                    self.assertEqual(self.jobs(body)[0][2], [CLERK, "Laminated badges."])
+                    self.assertEqual(body["resume_data"]["summary"], written["summary"])
+                    self.assertEqual(body["resume_data"]["headline"], "Records Clerk | Laminating")
+
+    def test_only_the_subject_of_a_course_is_set_aside(self):
+        # the rest of the same sentence is still the member's own account of what they did
+        self.saved_role()
+        written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], CLERK, "Cooked meals.", "Maintained food hygiene."))
+        fact = [{"category": "Food", "bullet_text": "I completed a food hygiene course and cooked meals for residents."}]
+        for path in TARGETED:
+            with self.subTest(path=path):
+                self.assertEqual(self.jobs(self.build_with_facts(path, written, fact))[0][2], [CLERK, "Cooked meals."])
+
 
 if __name__ == "__main__":
     unittest.main()

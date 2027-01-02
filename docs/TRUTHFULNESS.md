@@ -181,16 +181,21 @@ Applies to the general and job-targeted builds and their Word files, after every
   `truth_review.skills_not_saved`.
 - **The posting's job title** is never added by the tool, also not as a term picked for one resume. A skill the member saved with the same words
   is theirs and stays.
-- **Every saved skill is there,** however long its name. One the draft left out is added in the member's own wording. Not added: a name longer than
-  eight words that reads as a sentence (it ends with a full stop, says I, me, my, we, they or them, or opens "Responsible for"), recorded in
-  `truth_review.saved_skills_not_printed`; a skill tied to a role that still needs confirmation; and one a No answer rules out for that job.
+- **Every saved skill is there,** however long its name. One the draft left out is added in the member's own wording. Not printed, whether or not
+  the draft repeats it: a name longer than eight words that reads as a sentence (it ends with a full stop, says I, me, my, we, they or them, or
+  opens "Responsible for"), recorded in `truth_review.saved_skills_not_printed` and not also as an unsaved label. If the same words are also
+  saved as a skill name, they print and nothing is recorded. Also not added: a skill tied to a role that still needs confirmation, and one a No
+  answer rules out for that job.
 - **Headline and group headings** name only what one line of the member's own says. An approved sentence with "not" or "never" vouches for
   neither. A heading of plain organising words ("Tools") needs no history.
-- **A course is not work experience.** A subject word that only a degree or certification holds may not become a job duty, a summary claim of
-  experience, or a one-word headline strength. The course itself still prints under Education or Certifications.
+- **A course is not work experience.** A subject word that only a degree, a certification or a course named in an approved sentence holds may not
+  become a job duty, a summary claim of experience, or a one-word headline strength. The course itself still prints under Education or
+  Certifications. In an approved sentence only what the course was about is set aside ("I took a course on laminating" sets aside "laminating");
+  the rest of the sentence still counts. A sentence that also says the person does it at work, or ran or taught the course, counts as before.
 - **Limits:** only saved skills count, not the skills of volunteer or military records (neither is on the résumé yet). A summary can still name
   a strength in other words; summaries that overstate a role are separate work. Skill names are matched word for word, so a reworded label is
   left off and the saved wording is listed instead; headline and heading words are matched loosely, by their first five letters.
-- **Also not covered:** an approved sentence that only mentions a course ("Completed a course in laminating.") still counts as evidence for the
-  summary, job duties, headline and headings, because these compare words, not meaning. A long duty with no full stop and none of the words
-  above is listed as the member saved it.
+- **Also not covered:** courses in approved sentences are recognized by set phrases, so another wording ("My training included laminating.")
+  still counts as before, as does a course mentioned in a saved job description or skill note. A summary that states the subject without words
+  such as "experienced with" or "used" is still kept, as for a course saved under Certifications. A long duty with no full stop and none of the
+  words above is listed as the member saved it.
