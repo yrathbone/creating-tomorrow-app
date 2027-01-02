@@ -488,3 +488,79 @@ class WhatCodexFoundInRoundTwo(RoleClaims):
         summary = "Brings experience training new staff."
         written = self.written("Cashier", "Processed payments.", summary=summary, skills=["Staff training"])
         self.every_path(written, lambda body: self.assertEqual(body["resume_data"]["summary"], summary))
+
+
+SCHEDULED = "Scheduled meetings and prepared reports."
+HELPED_WITH_THE_TEAM = "Managed the stockroom. Helped manage a team."
+BOSSES_TITLE = "Assistant to the Head of Operations"
+PEOPLE_CLAIMS = ("Brings leadership experience.", "Led a team.", "Managed a team.")
+
+
+class WhatCodexFoundInRoundThree(RoleClaims):
+    def test_people_someone_only_helped_with_are_not_taken_from_another_sentence(self):
+        for line in (HELPED_WITH_THE_TEAM, "Helped manage a team. Managed the stockroom.", "Managed the stockroom and helped manage a team.",
+                     "Managed inventory. Assisted in managing the team.", "Managed the stockroom. Never managed a team.",
+                     "Managed the stockroom, but did not manage a team."):
+            for claim in PEOPLE_CLAIMS:
+                with self.subTest(line=line, claim=claim):
+                    self.assertNotEqual(words(line, title="Clerk").overclaim(claim), "")
+
+    def test_people_the_member_did_manage_still_count(self):
+        for line in ("Managed and trained staff.", "Managed the stockroom. Managed a team of six.", "Helped open the store and managed the team.",
+                     "Assisted with hiring, then oversaw and coached the evening crew.", "Responsible for team management.",
+                     "Helped customers and managed the team."):
+            for claim in PEOPLE_CLAIMS:
+                with self.subTest(line=line, claim=claim):
+                    self.assertEqual(words(line, title="Clerk").overclaim(claim), "")
+
+    def test_a_title_that_names_someone_elses_position_backs_nothing(self):
+        for title in (BOSSES_TITLE, "Assistant to the Team Lead", "Assistant to Head Chef", "Executive Assistant to the Chief Financial Officer",
+                      "Secretary to the Regional Sales Team Lead", "Aide to the Captain", "Head Chef's Assistant", "Captain's Clerk",
+                      "Intern under Chief Engineer", "Line Cook reporting to Head Chef"):
+            for claim in ("Brings leadership experience.", "Led a team.", "Head of operations."):
+                with self.subTest(title=title, claim=claim):
+                    self.assertNotEqual(words(SCHEDULED, title=title).overclaim(claim), "")
+
+    def test_a_lead_or_head_title_the_member_held_still_counts(self):
+        for title in ("Head of Operations", "Assistant Head of Operations", "Team Lead", "Assistant Team Lead", "Head Chef", "Crew Chief",
+                      "Staff Sergeant", "Cashier to Shift Lead", "Promoted from Assistant to Team Lead", "Head Women's Basketball Coach",
+                      "Head of Children's Services", "Shift Lead at Rosa's Diner", "Under 12s Captain", "Under Fives Room Leader",
+                      "Intern to Team Lead", "Customer Support to Team Lead", "Owner and the Head Chef"):
+            with self.subTest(title=title):
+                self.assertEqual(words(SCHEDULED, title=title).overclaim("Led a team."), "")
+
+    def test_neither_finding_keeps_a_leadership_headline_on_any_path(self):
+        for title, line in (("Clerk", HELPED_WITH_THE_TEAM), (BOSSES_TITLE, SCHEDULED)):
+            with self.subTest(title=title):
+                rid = self.saved_role(title=title, organization="Hearth Goods", description=line)
+                written = self.written(title, line, organization="Hearth Goods", headline="Leadership",
+                                       summary="Brings team leadership experience.")
+
+                def check(body):
+                    self.assertEqual(body["resume_data"]["headline"], "")
+                    for text in (body["resume_data"]["summary"], *self.documents(body)):
+                        self.assertNotIn("leadership", text.lower())
+                    self.assertIn("Brings team leadership experience.", self.told(body))
+
+                self.every_path(written, check)
+                # the notice names the headline word too; the path without a wording plan never has (its older #621 check drops it)
+                for path in ("general", "targeted with a plan"):
+                    items = self.build(path, written)["truth_notice"]["provenance"]["items"]
+                    self.assertIn("Leadership", [item["text"] for item in items])
+                self.assertEqual(self.call("DELETE", f"/experiences/{rid}", self.a).status_code, 200)
+
+    def test_the_genuine_pair_of_each_keeps_its_leadership_headline(self):
+        for title, line in (("Clerk", "Managed and trained staff."), ("Head of Operations", SCHEDULED)):
+            with self.subTest(title=title):
+                rid = self.saved_role(title=title, organization="Hearth Goods", description=line)
+                summary = "Brings team leadership experience."
+                written = self.written(title, line, organization="Hearth Goods", headline="Leadership", summary=summary)
+                # not the path without a wording plan: its older name check (#621) drops "Leadership" for the member who led, too
+                for path in ("general", "targeted with a plan"):
+                    with self.subTest(path=path):
+                        body = self.build(path, written)
+                        self.assertEqual((body["resume_data"]["headline"], body["resume_data"]["summary"]), ("Leadership", summary))
+                        for text in self.documents(body):
+                            self.assertIn("Leadership", text)
+                            self.assertIn(summary, text)
+                self.assertEqual(self.call("DELETE", f"/experiences/{rid}", self.a).status_code, 200)

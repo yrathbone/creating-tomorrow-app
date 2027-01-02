@@ -201,16 +201,17 @@ Applies to the general and job-targeted builds and their Word files, after every
 Applies to the summary, headline, group headings and bullets on the general and job-targeted builds and their Word files. Plain code, no AI.
 
 - **The member's own words** are job titles and descriptions, saved service, saved skills, confirmed facts, picked terms and interview answers.
-  An employer's or school's name, a course, another person's job ("assisted the store manager", "told a supervisor") and what follows "not" or
-  "never" back nothing. Work done during study ("Led a team during my degree program") still counts; only the words naming the course do not.
-  A job title about sales leads, lead paint or Head Start is not a leading role.
+  An employer's or school's name, a course, another person's job ("assisted the store manager", "told a supervisor", or a title such as
+  "Assistant to the Head of Operations" or "Head Chef's Assistant") and what follows "not" or "never" back nothing. Work done during study
+  ("Led a team during my degree program") still counts; only the words naming the course do not. A job title about sales leads, lead paint or
+  Head Start is not a leading role.
 - **Saved skills named as nouns** back the same kind of claim: "Staff training" or "Classroom instruction" is training others, "Employee
   management" is managing people, "Art direction" is managing. Training they received or arranged is not training others, and in a job
   description "staff training" counts only where the words say they gave it ("Delivered staff training").
 - **Kinds of claim** (closed word lists): leading or supervising; being a head; managing; teaching or training others; selling; negotiating;
   owning or founding; and broad reach ("global", "strategic"). The member's own words must make the same kind of claim. When the statement names
   something a job is about ("selling to banks"), that job must make it. "Led" or "Supervisor" also backs managing people, and the reverse.
-  Managing a thing ("the stockroom") does not back managing people.
+  Managing a thing ("the stockroom") does not back managing people, also when the same line says they helped manage a team.
 - **Positions:** "director" and a head of something need a title or their own words that name it. "Manager" needs that, or people they led or
   managed, or managing the very thing it names ("office manager" after "Managed the office").
 - **Helping stays helping:** a past-tense action ("planned", "counted") that their words have only as helping ("Helped plan", "Assisted with

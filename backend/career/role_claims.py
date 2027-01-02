@@ -116,6 +116,11 @@ _MANAGES_PEOPLE = re.compile(
     r"(?!['\u2019]s|\s+(?:records?|calendar|schedules?|inbox|files?|accounts?|data|paperwork|requests?|budgets?|reports?|plans?))|"
     r"\b(?:team|staff|crew|people|employee|volunteer|personnel|workforce)s?\s+manag\w+", re.I)
 _LEADING_TITLE = re.compile(r"\b(?:lead|head|chief|foreman|forewoman|captain|sergeant|corporal|lieutenant|petty officer)\b", re.I)
+# A title can name a position that is not the person's: "Assistant to the Head of Operations", "Aide to Head Chef", "Head Chef's Assistant".
+# "Cashier to Shift Lead" is the person moving up, so a bare "to" or "for" counts only after a word such as "assistant".
+_SERVING = re.compile(rf"(?:\b(?:under|alongside)\s+{_UNIT}|(?<!from )\b(?:assistant|aide|secretary|liaison|advis[eo]r|deputy|reporting|pa|ea)"
+                      r"\s+(?:to|for)\s+(?:(?:the|a|an|our|their|my)\s+)?(?:[\w-]+\s+){0,4})$", re.I)
+_THEIR_OWN = re.compile(r"(?:\s+(?:chef|cook|teacher|nurse|coach|executive|officer|instructor))?['\u2019]s\b", re.I)  # "Head Chef's"
 _SOLO_MANAGER = re.compile(r"\b(?:account|case|product|project|program|relationship|portfolio|social media|content|community|brand|data|database|"
                            r"knowledge|wealth|property)\s+managers?\b", re.I)  # a manager who need not lead anyone
 _PLAIN_WORDS = frozenset(rq.distinct_roots("reliable hardworking former effective organized detail oriented friendly energetic capable motivated dedicated"))
@@ -131,9 +136,28 @@ _HELPED_PEOPLE = re.compile(
     r"schedule|order|coach|mentor|direct|oversee|count|greet|serve|pack|load)\b)", re.I)
 
 
+def _spaced(text: str) -> str:
+    """The text the clauses are cut from."""
+    return _HELPED_PEOPLE.sub(r"\1. ", re.sub(r"[^\S\n]+", " ", str(text or "")))  # one space: the split stays fast on odd input
+
+
+def _cut(spaced: str) -> list[str]:
+    return [clause.strip() for clause in _CLAUSES.split(spaced) if clause.strip()]
+
+
 def _clauses(text: str) -> list[str]:
-    text = _HELPED_PEOPLE.sub(r"\1. ", re.sub(r"[^\S\n]+", " ", str(text or "")))  # one space: the split stays fast on odd input
-    return [clause.strip() for clause in _CLAUSES.split(text) if clause.strip()]
+    return _cut(_spaced(text))
+
+
+def _someone_elses_title(clause: str, found) -> bool:
+    """A lead or head word in a job title that belongs to another person's position, by the other-person rules a sentence gets."""
+    before, after = clause[: found.start()], clause[found.end():]
+    if _THEIR_OWN.match(after):
+        return True
+    if _BECAME.search(before):
+        return False
+    someone = _SOMEONE.search(before)
+    return bool((someone and someone.group(1).lower() not in _MYSELF) or _SERVING.search(before))
 
 
 # What a claim is about: the words right before it ("client portfolio management") and after it ("selling to banks").
@@ -188,6 +212,8 @@ def _acts(clause: str, is_title: bool = False):
         if _ABSTRACT_NOUN.fullmatch(word) and _ABSTRACT_ELSEWHERE.search(before):
             continue
         if after.startswith(("'s", "\u2019s")) or _ANOTHER_WHO.search(before):
+            continue
+        if is_title and kind in ("lead", "head", "manage") and _someone_elses_title(clause, found):
             continue
         if _STUDIED.search(before) or (word not in _VERB_FORMS and (
                 _NAMES_A_COURSE.match(after) or (_ENROLLED.search(before) and _NAMES_A_PROGRAM.match(after)))):
@@ -261,8 +287,14 @@ class OwnWords:
         words = rq.distinct_roots(" ".join(c[: n.start()] if (n := _NEGATED.search(c)) else c for c in _clauses(line)))
         self._places[place] |= words
         self._vocabulary |= rq.distinct_roots(line)
-        masked = self._mask(line)
-        for clause in _clauses(masked):
+        masked = _spaced(self._mask(line))
+        # where the line manages people ("managed a team", "managed and trained staff", "team management"): only a management word inside such
+        # a stretch counts. People named elsewhere on the line, perhaps only helped with or denied, are not its own.
+        managed_people = [people.span() for people in _MANAGES_PEOPLE.finditer(masked)]
+        end = 0
+        for clause in _cut(masked):
+            start = masked.index(clause, end)  # each clause is a piece of `masked`, in order
+            end = start + len(clause)
             for kind, found in _acts(clause, is_title):
                 word = found.group(0).lower()
                 self._claims.append((place, kind, words))
@@ -270,14 +302,15 @@ class OwnWords:
                     self._positions.add(word.rstrip("s"))
                     if is_title and word.startswith("manager") and not _SOLO_MANAGER.search(clause):
                         self._claims.append((place, "lead", words))
-                # the whole line: "Managed and trained staff" manages them
-                if kind == "head" or (kind == "manage" and _MANAGES_PEOPLE.search(masked)):
+                at = start + found.start()
+                if kind == "head" or (kind == "manage" and any(first <= at < last for first, last in managed_people)):
                     self._claims.append((place, "lead", words))
             if is_title:
-                if _LEADING_TITLE.search(clause):
-                    self._claims.append((place, "lead", words))
-                if re.search(r"\bhead\b", clause, re.I):
-                    self._claims.append((place, "head", words))
+                for found in _LEADING_TITLE.finditer(clause):
+                    if not _someone_elses_title(clause, found):
+                        self._claims.append((place, "lead", words))
+                        if found.group(0).lower() == "head":
+                            self._claims.append((place, "head", words))
                 continue
             if _STUDY.search(clause):
                 continue
