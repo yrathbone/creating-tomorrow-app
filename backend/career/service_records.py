@@ -81,6 +81,12 @@ def _entry(record: dict, same_jobs: list[dict]) -> dict:
             "bullets": _lines(record.get("duties"), record.get("achievements"), *(job.get("description") for job in same_jobs))}
 
 
+def as_roles(service: dict | None) -> list[dict]:
+    """(#732) The member's included service records as the claim check reads a role: what they did in service backs what a resume says."""
+    return [{"title": str(record.get("role") or ""), "organization": str(record.get("organization") or ""), "lines": _lines(record.get("duties"), record.get("achievements"))}
+            for kind, _ in KINDS if service and service.get(f"include_{kind}", True) for record in service.get(kind) or []]
+
+
 def left_off(role_records: list[dict], service: dict) -> list[dict]:
     """The saved jobs that are service of a kind the member chose to leave off this resume."""
     found = [(job, _kind_of(job, service)) for job in role_records]

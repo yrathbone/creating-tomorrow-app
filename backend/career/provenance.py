@@ -11,6 +11,8 @@ cover figures, struck qualifications and verb strength, not those two. This modu
             matched to a saved role is kept, named as unverified and not checked.
   summary   a sentence that places the candidate in the posting's role name ("well suited to a customer success environment") when their history
             does not say it, or that states a posting requirement the plan marks "none", is left out.
+  claims    in the summary, headline, group headings and bullets: a bigger part in the work than the person's own words say (#732,
+            career/role_claims.py). Put back to their own sentence, or left out.
   skills    a skill that is a posting term the plan marks "none", is built from posting wording the history never states, or is a transferable term
             whose words are each in the history but never together ("Scheduling Calls"), and that the plan does not back, is removed.
 
@@ -21,6 +23,7 @@ history ("Scheduling Calls"); the term plan and its hedge checks cover that.
 import re
 
 from career import resume_quality as rq
+from career import role_claims
 
 # The profile text ties a saved skill to its role as "Skill: name - why". That line is evidence for the role. It is the system's own label,
 # never a duty: it is not restored onto a résumé, and a drafted line that carries it is left out.
@@ -98,6 +101,25 @@ def _course_only(profile_text: str, facts_text: str) -> set[str]:
         else:
             other.append(line)
     return stems("\n".join(course)) - stems("\n".join(other)) - stems(_CREDENTIAL_WORDS)
+
+
+def _skills_and_schools(profile_text: str) -> tuple[list[str], list[str]]:
+    """(#732) The lines of the Skills section, and who awarded each degree or certificate (a name, never a claim)."""
+    skills, schools, section = [], [], ""
+    for line in (profile_text or "").splitlines():
+        if _SECTION.match(line.strip()):
+            section = line.strip().upper()
+        elif line.startswith("- ") and section.startswith("SKILLS"):
+            skills.append(line[2:])
+        elif line.startswith("- ") and section.startswith("EDUCATION"):
+            schools.append(re.sub(r"\([^()]*\)\s*$", "", line[2:]).partition(":")[0])
+        elif line.startswith("- ") and section.startswith("CERTIFICATIONS") and " \u2014 " in line:
+            schools.append(re.sub(r"\([^()]*\)\s*$", "", line).split(" \u2014 ", 1)[1])
+    return skills, schools
+
+
+def _as_claim_role(role: dict) -> dict:
+    return {"title": role["title"], "organization": role["organization"], "lines": role["text"].split("\n")[1:]}
 
 
 def _claimed_words(sentence: str) -> str:
@@ -250,12 +272,15 @@ def _restore_summary_sentence(sentence: str, phrase: str, roles: list[dict], who
 
 
 def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_text: str = "", posting_title: str = "", terms: list[dict] | None = None,
-                     own_roles: list[dict] | None = None, picked: list[str] | None = None) -> tuple[dict, dict]:
+                     own_roles: list[dict] | None = None, picked: list[str] | None = None, own_words: str | None = None,
+                     service_roles: list[dict] | None = None) -> tuple[dict, dict]:
     """Returns (checked resume, report). report = {restored, held, skills_removed, skills_detail, notes, unverified_roles} with plain-language
     reasons; every list is empty when nothing needed to change. The input is not modified. own_roles[i] is the saved role behind job i when
     the caller already knows it (#720): names alone cannot tell "Target" from "Target Optical", or two jobs with one heading. picked (#724): the
     terms the member chose for this resume; given, every headline phrase and Skills group label must also be in the person's own words. A
-    label left off for that reason alone is listed in report["unlisted"], not in the member's notice: it is the writer's heading, not theirs."""
+    label left off for that reason alone is listed in report["unlisted"], not in the member's notice: it is the writer's heading, not theirs.
+    own_words (#732): the confirmed facts and interview answers that may back a claim, when that differs from facts_text. service_roles:
+    the member's saved service records, which back claims too."""
     from career.term_pipeline import term_in_text  # imported here: term_pipeline imports this module
 
     roles, general = parse_profile(profile_text)
@@ -276,6 +301,11 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
     own_lines = ([stems(line) for r in roles for line in r["text"].splitlines() + r["sentences"]]
                  + [stems(line) for line in said if line.strip()] + [stems(term) for term in picked or []])
     general_words = {r[:5] for r in rq._GENERAL_ROOTS}
+    # (#732) what the person may claim about their part in the work
+    skill_lines, schools = _skills_and_schools(profile_text)
+    said_lines = [x for x in (facts_text if own_words is None else own_words or "").splitlines() if x.strip()]
+    claims = role_claims.OwnWords([_as_claim_role(r) for r in roles] + list(service_roles or []), said_lines,
+                                  skill_lines + list(picked or []), schools)
     report = {"restored": [], "held": [], "skills_removed": [], "skills_detail": [], "labels": [], "notes": [], "unverified_roles": [], "unlisted": []}
     out = {**resume, "experience": [{**j, "bullets": list(j.get("bullets") or [])} for j in resume.get("experience") or []]}
 
@@ -296,6 +326,7 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
                 others.add(st)
                 names.setdefault(st, other["title"])
         where = f"bullet under \"{job.get('title', '')}\""
+        job_claims = role_claims.OwnWords([_as_claim_role(role)], said_lines, names=schools)  # (#732) this job's own words only
         kept: list[str] = []
         for drafted in job["bullets"]:
             bullet = without_skill_labels(drafted) if "skill" in str(drafted).lower() else drafted
@@ -307,7 +338,7 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
             detail = new - general_stems
             # Harmless paraphrase: no more than one new word (a different verb) and nothing from another role or the posting. Anything else is
             # a new factual assertion and is never kept as written.
-            if not borrowed and not posting_only and len(detail) < 2 and not (new & course):
+            if not borrowed and not posting_only and len(detail) < 2 and not (new & course) and not job_claims.overclaim(bullet):
                 if detail:
                     report["notes"].append({"where": where, "text": bullet, "words": _words_for(bullet, detail)})
                 kept.append(bullet)
@@ -349,6 +380,21 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
             report["held"].append({"where": "summary", "text": sentence.strip(),
                                    "problem": f"states \"{studied[0]}\", which your history does not establish"})
             continue
+        claimed = claims.overclaim(sentence)  # (#732) a bigger part than their own words say
+        if claimed:
+            saved = claims.own_sentence(sentence)
+            if saved and any(rq.distinct_roots(saved) <= rq.distinct_roots(other) for other in keep_sentences + sentences
+                             if not claims.overclaim(other)):
+                report["restored"].append({"where": "summary", "before": sentence.strip(), "after": "",
+                                           "basis": f"already stated elsewhere in your summary; this one stated \"{claimed}\", which your history does not say. {confirm}"})
+            elif saved:
+                keep_sentences.append(saved)
+                report["restored"].append({"where": "summary", "before": sentence.strip(), "after": saved,
+                                           "basis": f"put back to your own words; the draft stated \"{claimed}\", which your history does not say. {confirm}"})
+            else:
+                report["held"].append({"where": "summary", "text": sentence.strip(),
+                                       "problem": f"states \"{claimed}\", which your history does not say, and no single saved sentence of yours could replace it. {confirm}"})
+            continue
         # Fix C: a transferable posting phrase stated as fact. Backed only when the saved history or a confirmed fact states it (the same decision as a
         # Skills label or a headline phrase). Otherwise: put back to the candidate's one matching saved sentence, or held. Never reworded.
         phrase = next((t for t in transferable_terms if term_in_text(t, sentence) and not term_in_text(t, history_text)), "")
@@ -381,7 +427,8 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
             return ""
         if any(is_term(t) for t in none_terms):
             return "a requirement your history does not establish"
-        if (stems(text) - whole) & posting:
+        backed = stems(" ".join(claims.claimed(text)))  # (#732) "leadership" is said by "Led a team"
+        if (stems(text) - whole - backed) & posting:
             return "uses the posting's wording, which your history does not say"
         words = stems(next((t for t in transferable_terms if is_term(t)), ""))
         # a recombination only: every word is somewhere in the history, but never together. A label with a word the history never uses
@@ -394,7 +441,7 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
     def not_own_words(text: str) -> str:
         """(#724) A headline or a Skills group label names strengths, so each part of it must be in one line of the person's own. A single word
         only a course holds is a subject they studied, not a strength. A part with a figure is judged by the figure checks."""
-        words = stems(text) - general_words
+        words = stems(text) - general_words - stems(" ".join(claims.claimed(text)))
         if not words or re.search(r"\d", text):
             return ""
         if not (len(words) == 1 and words <= course) and any(words <= line for line in own_lines):
@@ -410,6 +457,8 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
             # a generic organising heading on a Skills group label is only a category; everything else gets the full evidence decision
             heading = where == "skills group label" and _is_heading(part, [t["term"] for t in terms or []], posting_text, posting_title)
             why = "" if heading else unsupported(part)
+            if not why and claims.overclaim(part):  # (#732)
+                why = "not established by your own history"
             # a plain organising heading ("Tools") claims nothing, so a group label made only of such words needs no history
             plain = where == "skills group label" and _vocabulary_ok(_content(_tokens(part)))
             if not why and picked is not None and not plain and not_own_words(part):

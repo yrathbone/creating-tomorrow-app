@@ -984,13 +984,18 @@ def truth_notice(struck: list, removed: list, held: list | None = None, restored
 
 
 def check_provenance(result: dict, resume: dict, profile_text: str, job_description: str, confirmed_facts: list, terms: list[dict] | None,
-                     also: dict | None = None, own_roles: list[dict] | None = None, own_headline: bool = False) -> dict:
+                     also: dict | None = None, own_roles: list[dict] | None = None, own_headline: bool = False, answers_text: str = "",
+                     service: dict | None = None) -> dict:
     """Every bullet is compared with the saved entry of its own role, the summary and Skills with the plan (see career/provenance.py). A line the
     candidate's own history does not state is put back to their own sentence for that role, or left out, and reported in result["provenance"];
     returns the checked resume. `also` adds what role alignment and the answer check changed or held to the same report, and own_roles
-    names the saved role behind each job (#720)."""
+    names the saved role behind each job (#720). answers_text and service back claims about the person's part in the work (#732); a confirmed
+    fact whose verb went beyond their own words (result["fact_verb_review"]) does not."""
+    upgraded = {f["text"] for f in result.get("fact_verb_review") or []}
+    said = [str(f.get("bullet_text", "")) for f in confirmed_facts or [] if str(f.get("bullet_text", "")).strip() not in upgraded]
     checked, report = provenance.audit_and_repair(resume, profile_text, job_description, facts_text_for(confirmed_facts), posting_title(job_description),
-                                                  terms, own_roles, approved_picks(confirmed_facts) if own_headline else None)
+                                                  terms, own_roles, approved_picks(confirmed_facts) if own_headline else None,
+                                                  own_words="\n".join([*said, answers_text]), service_roles=service_records.as_roles(service))
     extra = dict(also or {})
     report["held"] = report["held"] + extra.pop("titles_held", [])
     report.update(extra)
@@ -1046,7 +1051,7 @@ def check_general_resume(resume_data: dict, profile_text: str, role_records: lis
         print(f"[career.truth] general_roles_without_source={len(emptied)}")
     resume = check_verb_wording(result, resume, profile_text, [], "")
     resume = check_provenance(result, resume, profile_text, "", [], None, also=alignment, own_roles=[saved_roles.as_role(role_records[r]) for r in printed],
-                              own_headline=saved_skills is not None)
+                              own_headline=saved_skills is not None, service=service)
     resume, result["claims_struck"] = strike_unsupported_claims(resume, [], profile_text)  # figures the profile does not contain
     resume = saved_roles.keep_saved_lines(resume, role_records, printed, drafted)
     result["skills_not_saved"] = []
@@ -1119,7 +1124,7 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
             also.update(alignment)
             own_roles = [saved_roles.as_role(records[r]) for r in printed]
         resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, None, also=also, own_roles=own_roles,
-                                  own_headline=saved_skills is not None)
+                                  own_headline=saved_skills is not None, answers_text=answers_text, service=service)
         if role_records is not None:
             resume = saved_roles.keep_saved_lines(resume, records, printed, drafted)
             result["role_selection"] = saved_roles.saved_selection(result.get("role_selection"), records)
@@ -1186,7 +1191,7 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
         also.update(alignment)
         own_roles = [saved_roles.as_role(records[r]) for r in printed]
     resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, terms, also=also, own_roles=own_roles,
-                              own_headline=saved_skills is not None)
+                              own_headline=saved_skills is not None, answers_text=answers_text, service=service)
     if role_records is not None:
         resume = saved_roles.keep_saved_lines(resume, records, printed, drafted)
         result["role_selection"] = saved_roles.saved_selection(result.get("role_selection"), records)
