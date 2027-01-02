@@ -132,6 +132,23 @@ class ListedSkills(Builds):
             with self.subTest(path=path, asked="no question"):
                 check(self.build(path, written))
 
+    def test_a_qualification_named_after_a_true_claim_does_not_remove_the_sentence(self):
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        res = self.call("POST", "/certifications", self.a, json={"name": "Welding certificate"})
+        self.assertEqual(res.status_code, 200, res.text)
+        kept = ["Experienced with record keeping and certified in welding.", "Skilled in record keeping and holds a welding certificate.",
+                "Experienced with record keeping and a welding certificate.", "Used record keeping software during a welding course."]
+        claimed = ["Experienced with record keeping and welding.", "Experienced with certified welding.",
+                   "Experienced with record keeping, and used welding daily.", "Used welding daily after completing a course."]
+        # Without a wording plan, an older name check already removed the first two before #724 (it reads "certified" and "holds" as new names).
+        for sentence in kept + claimed:
+            written = draft(SAVED_ROLE, summary="Records clerk. " + sentence)
+            expected = "Records clerk. " + sentence if sentence in kept else "Records clerk."
+            with self.subTest(sentence=sentence):
+                self.every_path(written, lambda body: self.assertEqual(body["resume_data"]["summary"], expected),
+                                paths=PATHS[:2] if sentence in kept[:2] else PATHS)
+
     def test_a_school_name_or_an_empty_list_is_not_a_course_subject(self):
         # "(none recorded yet)" under Certifications and the school's own name are not things the person studied
         self.saved_role(description="Filed intake cards.")

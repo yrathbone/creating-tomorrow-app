@@ -28,8 +28,12 @@ _SKILL_LABEL = re.compile(r"^\s*(?:[-*\u2022]\s*)?(?:transferable\s+)?skill\s*:\
 _ROLE_HEADER = re.compile(r"^-\s+(.+?)\s+at\s+(.+?)(?:\s+\(([^)]*)\))?\s*$")
 _SECTION = re.compile(r"^[A-Z][A-Z &()/\-]+(?:\s*\([^)]*\))?:\s*$")
 _PARTS = re.compile(r"\s*(?:&|/|,|\band\b)\s*", re.I)
-# (#724) A sentence that says the person worked with something ("experienced with spreadsheets", "used spreadsheets").
-_WORK_CLAIM = re.compile(r"\b(?:(?:experienced|experience|proficient|skilled|expertise)\s+(?:in|with|of|using)|used|using|work(?:ed|ing)\s+(?:with|on))\b(.*)", re.I)
+# (#724) Where a sentence says the person worked with something ("experienced with spreadsheets", "used spreadsheets").
+_WORK_CLAIM = re.compile(r"\b(?:(?:experienced|experience|proficient|skilled|expertise)\s+(?:in|with|of|using)|used|using|work(?:ed|ing)\s+(?:with|on))\b", re.I)
+_CLAIM_PARTS = re.compile(r"\b(?:and|plus|as well as|with|while|after|before|since)\b|&", re.I)
+# Not a claim of work: a later part that names a qualification ("... and certified in welding"), or a part that says it was during study.
+_QUALIFICATION = re.compile(r"\b(?:certified|certificates?|certifications?|coursework|courses?|degree|diploma|licen[cs]ed?|studie[ds]|studying|trained (?:in|on)|holds?)\b", re.I)
+_DURING_STUDY = re.compile(r"\b(?:in|during|through|from)\s+(?:(?:an?|the|my)\s+)?(?:[\w-]+\s+){0,3}?(?:course(?:work)?|class(?:es)?|training|studies|program)\b", re.I)
 # Words any credential title uses. They do not name what was studied, so they never make a duty a "course" claim.
 _CREDENTIAL_WORDS = ("handling handle management manage service services training course class program certificate certification certified "
                      "degree diploma associate bachelor master introduction fundamentals basic basics level studies general national")
@@ -92,6 +96,16 @@ def _course_only(profile_text: str, facts_text: str) -> set[str]:
         else:
             other.append(line)
     return stems("\n".join(course)) - stems("\n".join(other)) - stems(_CREDENTIAL_WORDS)
+
+
+def _claimed_words(sentence: str) -> str:
+    """The words a sentence says the person has worked with (#724): what follows each work claim, up to the end of its clause, leaving out
+    the parts that are about a qualification or study."""
+    claimed: list[str] = []
+    for claim in _WORK_CLAIM.finditer(sentence):
+        first, *later = _CLAIM_PARTS.split(rq._clause_object(sentence[claim.end():]))
+        claimed += [part for part in (first, *(p for p in later if not _QUALIFICATION.search(p))) if not _DURING_STUDY.search(part)]
+    return " ".join(claimed)
 
 
 def _same(a: str, b: str) -> bool:
@@ -326,8 +340,7 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
             report["held"].append({"where": "summary", "text": sentence.strip(),
                                    "problem": "places you in the posting's role name" if places_in_role else f"states \"{states}\", which your history does not establish"})
             continue
-        claim = _WORK_CLAIM.search(sentence)
-        studied = _words_for(rq._clause_object(claim.group(1)), course) if claim else []
+        studied = _words_for(_claimed_words(sentence), course)
         if studied:  # (#724) named only by a course or degree: not something the person has done at work
             report["held"].append({"where": "summary", "text": sentence.strip(),
                                    "problem": f"states \"{studied[0]}\", which your history does not establish"})
