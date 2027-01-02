@@ -439,6 +439,20 @@ class ACertificateAskedForBelongsToEverySide(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(shown("CPR certification", f"  * {line}", "CPR certification"), "met")
 
+    def test_a_long_certificate_name_is_read_as_one(self):
+        held = ("I have an American Red Cross CPR certification.", "Holds an American Red Cross CPR certification.",
+                "I currently hold an American Red Cross CPR/AED certification.", "I have also completed a Red Cross CPR certification.",
+                "Maintained an active American Heart Association CPR certification.")
+        for line in held:
+            with self.subTest(held=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", "CPR"), "met")
+        for line in ("Pursuing an American Red Cross CPR certification.", "Studying for the American Heart Association CPR certification.",
+                     "Completed training for staff on American Red Cross CPR certification.",
+                     "Maintained all American Red Cross CPR certifications for staff.",
+                     "Completed coursework for the American Red Cross CPR certification."):
+            with self.subTest(not_held=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", "CPR"), "missing")
+
     def test_work_on_other_certificates_is_not_holding_one(self):
         for line, quote in (("Maintained CPR certification records for the office.", "CPR certification records"),
                             ("Maintained staff CPR certification.", "CPR certification"),

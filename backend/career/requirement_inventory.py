@@ -69,6 +69,8 @@ _PAPERWORK = {"records", "record", "files", "file", "database", "databases", "sy
 _NAMED_BY_LETTERS = {"cdl", "cpa", "cna", "emt", "pmp", "cissp", "ccna", "cpht", "rn", "lpn", "lvn", "commissioned"}
 _SOMEONE_ELSES = {"staff", "team", "teams", "employee", "employees", "volunteer", "volunteers", "student", "students", "trainee", "trainees",
                   "client", "clients", "customer", "customers", "member", "members", "vendor", "vendors", "their", "hires"}
+# Between a verb and a certificate, these make it something other than the thing held ("completed training for staff on ... certification").
+_NOT_ITS_NAME = _SOMEONE_ELSES | {"for", "on", "about", "to", "toward", "towards", "regarding", "with", "all", "every"}
 # Work done with certificates and licences, or knowing about them, is not holding one. "Maintain a current RN license" still asks for it.
 _DUTIES = ("managing|processing|preparing|tracking|issuing|verifying|administering|creating|filing|reviewing|renewing|coordinating|checking|"
            "auditing|printing|designing|entering|recording|organi[sz]ing|updating|handling|monitoring")
@@ -79,14 +81,15 @@ _ABOUT_CREDENTIALS = re.compile(rf"^\W*(?:you\s+)?(?:to\s+)?(?:{_DUTIES}|{_DUTY_
 # a certificate still being worked for, told by the words just before it ("pursuing", "studying for the") or just after it ("pending")
 _WORKING_FOR = (r"\b(?:pursuing|seeking|pending|expected|anticipated|in progress|not yet|candidate for|(?:studying|preparing|training) for|"
                 r"(?:working )?towards?)")
-_NOT_YET_HELD = re.compile(_WORKING_FOR + r"(?: \S+){0,4}? (?:certif|licen[sc]|permit|credential)|"
+_NOT_YET_HELD = re.compile(_WORKING_FOR + r"(?: \S+){0,8}? (?:certif|licen[sc]|permit|credential)|"
                            r"\b(?:certif|licen[sc]|permit|credential)\w*(?: \S+){0,2}? (?:pending|in progress|expected|anticipated|not yet)\b")
 _ALSO_WAITED_FOR = re.compile(_WORKING_FOR + r"\b")  # for a part whose certificate word comes later ("pursuing CPR and ... certification")
 _RENEWAL = re.compile(r"\b(?:renew|recertif)")
 _STATUS_ONLY = re.compile(r"(?:pending|in progress|not yet (?:completed|earned|issued|held)|(?:expected|anticipated)(?: in)?"
                           r"(?: (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)?(?: \d{4})?)$")
 # where one thing said about a certificate ends: "holds X and is preparing for Y" is two, "pursuing CPR and AED certification" is one
-_HELD_PARTS = re.compile(r"[,;]|\band\b(?=\s+(?:is|am|are|was|currently|now|also|i|we|preparing|pursuing|studying|working|seeking)\b)", re.I)
+_HELD_PARTS = re.compile(r"[,;]|\bwhile\b|\band\b(?=\s+(?:is|am|are|was|currently|now|also|i|we|preparing|pursuing|studying|working|seeking)\b)",
+                         re.I)
 _CREDENTIAL_ASKED = re.compile(r"^\s*(?:(?:a|an|current|valid|active|state|professional)\s+)*(?:certified|licensed|accredited|"
                                r"(?:certification|certificate|licen[sc]e|licensure|permit|credential)s?\s+(?:in|as|for)\b)", re.I)
 _MODIFIERS = {"excellent", "strong", "good", "great", "proven", "demonstrated", "solid", "basic", "advanced"}
@@ -349,6 +352,12 @@ def _not_yet_held(sentence: str, quote: str) -> bool:
     return bool(about) and all(waiting(i) for i in about)
 
 
+def _possession(words: list[str]) -> int | None:
+    """Where a clause's own verb is having or keeping something ("Holds ...", "I currently hold ..."), or None."""
+    at = next((i for i, w in enumerate(words) if w not in {"i", "we", "also"} and not w.endswith("ly")), None)
+    return at if at is not None and words[at] in _HELD_AS_MINE else None
+
+
 def _names_credential(sentence: str) -> bool:
     """Whether a sentence of the profile names a certificate or licence the member holds, not only the work: "Holds a CPR certification",
     "CPR certification", "CPR certified". When it ran out is _says' question, not this one."""
@@ -356,14 +365,17 @@ def _names_credential(sentence: str) -> bool:
         if set(words) & (jf._APPLICATION_WORDS | jf._NOT_CURRENT):
             continue
         duty = words[0] in jf._ACTION_VERBS | jf._ASSIST_WORDS | {"i", "we"}
+        verb = _possession(words)
         for j, word in enumerate(words):
             if word not in jf._CREDENTIAL_WORDS | _NAMED_BY_LETTERS or jf._in_denial_scope(words, j):
                 continue
             before = set(words[max(0, j - 4): j])
             if words[j + 1: j + 2] and words[j + 1] in _PAPERWORK or duty and before & _SOMEONE_ELSES:
                 continue  # "certification records", "staff certification": work on certificates, not holding one
+            # "Holds an American Red Cross CPR certification": the verb may be far off, with only the certificate's name between
+            theirs = verb is not None and verb < j and not set(words[verb + 1: j]) & _NOT_ITS_NAME and not set(words[j + 1:]) & _SOMEONE_ELSES
             # a line that only lists it names it; a line about a duty has to say it is theirs ("Trained staff for forklift certification")
-            if not duty or word in jf._SELF_CREDENTIAL or before & _HELD_AS_MINE:
+            if not duty or word in jf._SELF_CREDENTIAL or before & _HELD_AS_MINE or theirs:
                 return True
     return False
 
