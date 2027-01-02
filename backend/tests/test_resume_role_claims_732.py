@@ -619,6 +619,26 @@ class WhatWasStillOpenAfterTheExtraPass(RoleClaims):
             with self.subTest(line=line):
                 self.assertEqual(words(line, title="Clerk").overclaim("Experienced manager."), "")
 
+    def test_training_another_person_gave_is_not_the_members(self):
+        for line in ("The manager ran training on safety while I filed forms.", "The manager delivered staff training while I filed forms.",
+                     "My supervisor led training for new hires and I made copies.", "The owner provided employee training every spring.",
+                     "My manager had delivered training on returns.", "HR ran training on safety while I filed forms.",
+                     "She delivered training to new hires while I stocked shelves.", "The nurse ran training on hand washing.",
+                     "The trainer gave training on lifting.", "A coach conducted training for the crew."):
+            with self.subTest(line=line):
+                self.assertNotEqual(words(line, title="Clerk").overclaim("Trained new staff."), "")
+        for line in ("The manager was in charge of the team.", "My manager had managed the team for years.",
+                     "The team lead ran training on safety."):
+            with self.subTest(line=line):
+                self.assertNotEqual(words(line, title="Clerk").overclaim("Brings management experience."), "")
+
+    def test_training_the_member_gave_beside_someone_else_still_counts(self):
+        for line in ("I ran training on safety.", "Ran training on safety while the manager was away.", "Weekly, delivered training for the crew.",
+                     "As the manager ran training on safety each week.", "Delivered training for my manager's team.",
+                     "Successfully delivered staff training.", "I had provided training on returns."):
+            with self.subTest(line=line):
+                self.assertEqual(words(line, title="Clerk").overclaim("Trained new staff."), "")
+
     def test_their_own_study_words_can_still_be_printed(self):
         for line in (STUDIED_HOW, "Completed management training.", "Was taught to manage a team.",
                      "Showed new hires how to lead a tour."):

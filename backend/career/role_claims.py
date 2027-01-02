@@ -129,16 +129,22 @@ _NAMES_TRAINING = re.compile(rf"^(?:\s+{_NOT_IN_A_NAME}){{0,2}}\s+(?:training|or
 _THEIR_DEED = re.compile(
     r"(?:\b([\w'\u2019-]+)\s+|^\s*)(?:the|a|an|our|their|my|his|her|each|every)\s+(?:(?!(?:and|or)\b)[\w'\u2019-]+\s+){0,2}?"
     r"(?:manager|supervisor|director|owner|boss|leader|lead|teacher|trainer|coach|mentor|chef|captain|sergeant|principal|foreman)s?\s+"
-    r"(?:(?:also|then|always|usually|often|personally)\s+)?$", re.I)
+    r"(?:(?:also|then|always|usually|often|personally|had|has|have|was|is)\s+){0,2}$", re.I)
 # "A team lead trained new staff": a position that opens the sentence and is followed by what it did, and to whom or what, is the one who did it.
 # "A supervisor dedicated to service" describes the person.
 _AS_SUBJECT = re.compile(r"^\s*(?:the|a|an|our|their|my|his|her|each|every)\s+(?:(?!(?:and|or)\b)[\w'\u2019-]+\s+){0,2}$", re.I)
-_THEN_DID = re.compile(r"\s+(?:(?:also|then|always|usually|often|personally)\s+)?(?:\w{3,}ed|led|ran|sold|taught|took|made|built|wrote|kept|held|drove|spoke|"
-                       r"chose|found|sent|set|oversaw|leads|manages|oversees|supervises|trains|teaches)\b"
-                       r"(?=\s+(?:the|a|an|our|their|my|his|her|new|all|each|every|me|us|them|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b)", re.I)
+_THEN_DID = re.compile(r"\s+(?:(?:also|then|always|usually|often|personally|had|has|have)\s+){0,2}(?:\w{3,}ed|led|ran|sold|taught|took|made|built|wrote|kept|held|"
+                       r"drove|spoke|chose|found|sent|set|gave|oversaw|leads|manages|oversees|supervises|trains|teaches)\b"
+                       r"(?=\s+(?:the|a|an|our|their|my|his|her|new|all|each|every|me|us|them|staff|training|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b)|"
+                       r"\s+(?:was|is)\s+(?:in\s+charge|responsible)\b", re.I)
 _AS_MYSELF = frozenset("as was am be been being became become acting".split())
 _GOT_IT = re.compile(r"\b(?:received|got|underwent|undergoing|attended)\s+(?:(?!(?:and|or)\b)[\w-]+\s+){0,2}$", re.I)  # "received coaching"
 _LESSONS = frozenset("coaching mentoring tutoring training".split())
+# "ran staff training", "ran training on safety": one claim of several words, whose first word is what was done. Who did it is checked on that word.
+_TRAINING_VERBS = frozenset("ran delivered conducted provided gave led handled".split())
+# "Ran training on ..." names training the member gave only where nobody else is named as doing it: the line starts with it, or says "I".
+_BY_THE_MEMBER = re.compile(r"(?:^|[,:;(\u2013\u2014-]|\b(?:i|also|and|then|personally|regularly|often|frequently|weekly|monthly|daily|successfully)\b)"
+                            r"\s*(?:(?:have|had)\s+)?$|^\s*as\s+(?:a|an|the)\s+(?:[\w-]+\s+){0,3}$", re.I)
 _DEEDS = _VERB_FORMS | frozenset("supervises oversees mentors directs negotiates".split())
 # "Head Chef Assistant", "Team Lead Support", "Captain Aide": the title names the position the person served. A trainee was learning it.
 _ROLE_NOUN = (r"(?:chef|cook|teacher|cashier|nurse|coach|server|waiter|waitress|lifeguard|custodian|housekeeper|bartender|barista|baker|butcher|"
@@ -238,11 +244,15 @@ def _done_by_or_to_another(clause: str, found) -> bool:
     """Someone else is the one who did it ("my manager led"), or it was done to the person ("taught me")."""
     word, before, after = found.group(0).lower(), clause[: found.start()], clause[found.end():]
     before = before[-160:] if len(before) > 160 else before  # only the few words right before can name who did it
-    if _PERSON_NOUN.fullmatch(word) and _AS_SUBJECT.match(before) and _THEN_DID.match(after):
+    if _REFERRED.fullmatch(word) and _AS_SUBJECT.match(before) and _THEN_DID.match(after):
         return True
     if word in _LESSONS and _GOT_IT.search(before):
         return True
-    if word not in _DEEDS:
+    verb, _, rest = word.partition(" ")
+    if verb in _TRAINING_VERBS and "training" in rest:
+        if rest.endswith((" on", " in", " for", " to")) and not _BY_THE_MEMBER.search(before):
+            return True
+    elif word not in _DEEDS and word != "in charge of":
         return False
     if re.match(r"\s+me\b", after):
         return True
