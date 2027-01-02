@@ -322,6 +322,35 @@ class InventedJobs(Builds):
             with self.subTest(drafted=drafted):
                 self.every_path(written, check)
 
+    def test_an_employer_named_in_another_jobs_location_does_not_take_that_job(self):
+        north = self.saved_role(organization="North", description=CLERK)
+        self.saved_role(location="North", description=CLERK)  # Example Archive, in North
+        here = ("Records Clerk", "Example Archive, North — Apr 2021 – Sep 2022", [CLERK])
+        written = draft(role("Records Clerk", here[1], CLERK), summary="Records clerk.", skills=())
+        for order in ("as saved", "reversed"):
+            if order == "reversed":
+                with self.Session() as s:
+                    s.query(Experience).filter_by(id=north).update({"created_at": datetime(2040, 1, 1)})
+                    s.commit()
+            for path in PATHS[1:]:
+                with self.subTest(order=order, path=path):
+                    self.assertEqual(self.jobs(self.build(path, written)), [here])
+
+    def test_the_words_before_the_comma_name_the_employer_when_the_line_is_not_exactly_as_saved(self):
+        shorter = self.saved_role(organization="Target", location="Optical District", start="2021", end="2022", description="Filed customer returns.")
+        self.saved_role(organization="Target Optical", location="Optical District", start="2021", end="2022", description="Filed customer prescriptions.")
+        there = ("Records Clerk", "Target Optical, Optical District — 2021 – 2022", ["Filed customer prescriptions."])
+        written = draft(role("Records Clerk", "Target Optical Inc., Optical District — 2021 – 2022", "Filed customer prescriptions."),
+                        summary="Records clerk.", skills=())
+        for order in ("as saved", "reversed"):
+            if order == "reversed":
+                with self.Session() as s:
+                    s.query(Experience).filter_by(id=shorter).update({"created_at": datetime(2040, 1, 1)})
+                    s.commit()
+            for path in PATHS[1:]:
+                with self.subTest(order=order, path=path):
+                    self.assertEqual(self.jobs(self.build(path, written)), [there])
+
     def test_the_shorter_employer_is_still_found_when_only_it_is_named(self):
         self.saved_role(organization="Target", start="2018", end="2019", description="Filed customer returns.")
         self.saved_role(organization="Target Optical", start="2021", end="2022", description="Filed customer prescriptions.")

@@ -82,11 +82,25 @@ def _named(records: list[dict], candidates: list[int]) -> list[int]:
     return [r for r in candidates if len(_employer(records[r])) == longest]
 
 
-def _only_inside(record: dict, longer: dict) -> bool:
-    """True when the record's employer was matched only because its name sits inside the longer one. Not when the longer name's extra words are
-    this job's saved location: "Example Archive, North" may be the job at "Example Archive" in North, so its saved dates can still decide."""
-    extra = _employer(longer) - _employer(record)
-    return _employer(record) < _employer(longer) and not extra <= _words(record.get("location"))
+def _names_as_saved(job: dict, record: dict) -> bool:
+    """The drafted line, its dates aside, is exactly this job's saved employer, alone or followed by its saved location."""
+    organization = _sequence(record["organization"])
+    return _sequence(_split_heading(job, record)[0]) in (organization, organization + _sequence(record.get("location")))
+
+
+def _before_comma(job: dict, record: dict) -> bool:
+    """The words before the first comma are this job's employer: a heading reads "Employer, Location — Dates"."""
+    who = _words(_split_heading(job, record)[0].split(",", 1)[0])
+    return (who - _SUFFIXES or who) == _employer(record)
+
+
+def _employers(job: dict, records: list[dict], at: list[int]) -> list[int]:
+    """Of the saved jobs whose employer's words are on the drafted line (`at`), those the line is about. Settled before dates are looked at, so
+    a wrong date or a word in a location does not move a job to another employer: a saved heading written out exactly comes first, then the
+    words before the comma, then the longest name (a line naming "Target Optical" also contains "Target")."""
+    return ([r for r in at if _names_as_saved(job, records[r])]
+            or [r for r in at if _before_comma(job, records[r])]
+            or _named(records, at))
 
 
 def as_role(record: dict) -> dict:
@@ -110,9 +124,7 @@ def _heading(record: dict) -> str:
 def _heading_is_saved(job: dict, record: dict) -> bool:
     """The drafted line already says only what is saved: the employer's words in order, at most followed by the saved location, and the saved
     dates (or none, when none are saved). Finding the role is looser (`_at_employer`); what prints is not."""
-    before, dates_agree = _split_heading(job, record)
-    organization = _sequence(record["organization"])
-    return dates_agree and _sequence(before) in (organization, organization + _sequence(record.get("location")))
+    return _split_heading(job, record)[1] and _names_as_saved(job, record)
 
 
 def _label(title, subtitle) -> str:
@@ -133,11 +145,11 @@ def _tie(jobs: list[dict], records: list[dict]) -> list[int | None]:
         tied[i] = record
         free.remove(record)
 
-    # the same title at the same employer. The employer is settled first: wrong dates never move a job to a name that only sits inside the
-    # one the line gives (_only_inside). Then exact wording claims first, so two close titles are never swapped; then the stint whose dates agree
+    # the same title at the same employer. Which employer the line is about is settled first (_employers). Then exact wording claims first, so
+    # two close titles are never swapped; then the stint whose dates agree
     at = [[r for r, record in enumerate(records) if _at_employer(job, record)] for job in jobs]
-    inside = [{r for r in found if any(_only_inside(records[r], records[other]) for other in found)} for found in at]
-    employers = [[r for r in found if r not in shorter] for found, shorter in zip(at, inside)]
+    employers = [_employers(job, records, found) for job, found in zip(jobs, at)]
+    passed_over = [set(found) - set(chosen) for found, chosen in zip(at, employers)]  # on the line, but not the employer it is about
     for same, dated_only in ((_same_wording, True), (_same_wording, False), (_same_title, True), (_same_title, False)):
         for i, job in enumerate(jobs):
             found = [r for r in employers[i] if r in free and tied[i] is None and same(job, records[r])
@@ -154,7 +166,7 @@ def _tie(jobs: list[dict], records: list[dict]) -> list[int | None]:
             if means is _at_employer:
                 every = _named(records, every)
             found = [r for r in every if r in free]
-            dated = [r for r in found if r not in inside[i] and _dates_match(job, records[r])]  # dates never pick a name inside a longer one
+            dated = [r for r in found if r not in passed_over[i] and _dates_match(job, records[r])]  # dates never bring one of those back
             meant = dated or (found if len(every) == 1 else [])
             if len(meant) == 1:
                 take(i, meant[0])
