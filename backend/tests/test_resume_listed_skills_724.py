@@ -8,7 +8,7 @@ import copy
 import unittest
 from unittest import mock
 
-from career import job_match
+from career import job_match, term_pipeline
 from tests.test_resume_accuracy_720 import CLERK, PATHS, POSTING, SAVED_ROLE, Builds, draft, role
 
 TARGETED = PATHS[1:]
@@ -25,7 +25,7 @@ def listed(body) -> list[str]:
 
 
 class ListedSkills(Builds):
-    def build_with_facts(self, path, written, facts):
+    def build_with_facts(self, path, written, facts, qa=()):
         """A job-targeted build whose approved facts carry the category and source the page sends."""
         def stand_in(name, *args, **kwargs):
             if name == "career_term_plan" and path == "targeted with a plan":
@@ -36,7 +36,7 @@ class ListedSkills(Builds):
 
         with mock.patch.object(job_match, "_call_with_retry", stand_in):
             res = self.call("POST", "/job-build-resume", self.a, json={
-                "job_description": POSTING, "name": "Sam Rivera", "contact": "sam@example.com", "confirmed_facts": facts})
+                "job_description": POSTING, "name": "Sam Rivera", "contact": "sam@example.com", "confirmed_facts": facts, "qa_history": list(qa)})
         self.assertEqual(res.status_code, 200, res.text)
         return res.json()
 
@@ -184,8 +184,107 @@ class ListedSkills(Builds):
         for path in TARGETED:
             with self.subTest(path=path):
                 body = self.build_with_facts(path, written, facts)
-                # a topic label the interview wrote ("Front desk") is not the member's approval; words in the approved sentence are
-                self.assertEqual(sorted(listed(body)), ["Label printing", "Microfilm", "Visitor sign-in"])
+                # only the terms the member picked; neither a topic label ("Front desk") nor words inside an approved sentence are a pick
+                self.assertEqual(sorted(listed(body)), ["Label printing", "Microfilm"])
+
+    def test_words_in_an_approved_sentence_are_not_an_approved_skill(self):
+        # facts as the interview sends them, with no pick behind them: a negation, a course, and words said in passing
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        facts = [{"category": c, "bullet_text": s} for c, s in (
+            ("Microfilm", "I have not used Microfilm."), ("Cash", "Never handled cash."), ("Laminating", "I took a course on Laminating."),
+            ("Front desk", "Covered for the front desk manager on Fridays."))]
+        written = draft(SAVED_ROLE, headline="Records Clerk | Cash", skills=["Cash: Record keeping", "Microfilm, Cash, Laminating, Manager"])
+        for path in TARGETED:
+            with self.subTest(path=path):
+                body = self.build_with_facts(path, written, facts)
+                self.assertEqual(listed(body), ["Record keeping"])
+                self.assertEqual(body["resume_data"]["skills"], ["Record keeping"])  # no "Cash:" heading from "Never handled cash"
+                self.assertEqual(body["resume_data"]["headline"], "Records Clerk")
+                for text in self.documents(body):
+                    for word in ("Microfilm", "Cash", "Laminating", "Manager"):
+                        self.assertNotIn(word, text)
+
+    def test_the_posting_title_is_listed_only_when_the_member_saved_it(self):
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        written = draft(SAVED_ROLE, skills=["Operations Director, Record keeping", "Operations Director: Record keeping"])
+        picked = [{"category": "Operations Director", "bullet_text": "Has real hands-on experience with Operations Director.", "source": "typed_term"}]
+
+        def absent(body):
+            self.assertEqual(listed(body), ["Record keeping"])
+            for text in self.documents(body):
+                self.assertNotIn("Operations Director", text.split("CORE SKILLS")[1].split("PROFESSIONAL EXPERIENCE")[0])
+
+        self.every_path(written, absent)
+        for path in TARGETED:  # picked for one resume only, never saved
+            with self.subTest(path=path, picked=True):
+                absent(self.build_with_facts(path, written, picked))
+
+        self.saved_skill("Operations director")  # now it is the member's own skill: listed, once
+        self.every_path(draft(SAVED_ROLE, skills=["Record keeping"]),
+                        lambda body: self.assertEqual(sorted(listed(body)), ["Operations director", "Record keeping"]))
+        self.every_path(written, lambda body: self.assertEqual(sorted(s.lower() for s in listed(body)), ["operations director", "record keeping"]))
+
+    def test_a_long_saved_skill_name_is_listed(self):
+        self.saved_role()
+        long_names = ["Secure file transfer setup and monitoring for outside partner offices",
+                      "Cleaning and sanitizing food preparation areas to health code standards"]
+        for name in long_names:
+            self.saved_skill(name)
+
+        def check(body):
+            for name in long_names:
+                self.assertEqual(body["resume_data"]["skills"].count(name), 1)
+                for text in self.documents(body):  # built from the response, and re-downloaded from the saved version
+                    self.assertEqual(text.count(name), 1)
+            self.assertNotIn("saved_skills_not_printed", body["resume_data"].get("truth_review", {}))
+
+        for drafted in ((), long_names):  # left out by the writer, and drafted by the writer
+            self.every_path(draft(SAVED_ROLE, skills=drafted), check)
+
+    def test_a_long_saved_sentence_is_left_off_and_recorded(self):
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        sentences = ["I answer the front desk phone and take messages for staff",
+                     "Kept the visitor log up to date at the front desk.",
+                     "Responsible for ordering supplies and keeping the stock room in order"]
+        for sentence in sentences:
+            self.saved_skill(sentence)
+
+        def check(body):
+            self.assertEqual(listed(body), ["Record keeping"])
+            self.assertEqual(body["resume_data"]["truth_review"]["saved_skills_not_printed"], sentences)
+
+        self.every_path(draft(SAVED_ROLE), check)
+
+    def test_which_long_saved_names_read_as_sentences(self):
+        for name in ("Answered questions from visitors at the front desk and helped them find forms",
+                     "I sort the incoming mail and deliver it to every office",
+                     "Filed and retrieved folders for staff whenever they asked for them",
+                     "Kept the visitor log up to date at the front desk.",
+                     "Responsible for ordering supplies and keeping the stock room in order"):
+            with self.subTest(name=name):
+                self.assertTrue(term_pipeline.reads_as_sentence(name))
+        for name in ("Point of sale system operation",
+                     "I sort mail.",  # eight words or fewer are always listed
+                     "Electrical maintenance and troubleshooting for Class I hazardous locations",
+                     "Cleaning floors, windows, counters, sinks and bins in shared offices, etc.",
+                     "Preparing quarterly sales tax filings for small businesses across the U.S.",
+                     "Secure file transfer setup and monitoring (I and II) for partner offices"):
+            with self.subTest(name=name):
+                self.assertFalse(term_pipeline.reads_as_sentence(name))
+
+    def test_a_picked_term_the_member_said_no_to_stays_off(self):
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        picked = [{"category": "Equipment inspections", "bullet_text": "Has real hands-on experience with Equipment inspections.",
+                   "source": "typed_term"}]
+        no = [{"question": "Did you conduct equipment inspections?", "type": "yes_no", "answer": "no", "category": "Equipment inspections"}]
+        for path in TARGETED:
+            with self.subTest(path=path):
+                body = self.build_with_facts(path, draft(SAVED_ROLE, skills=["Equipment inspections, Record keeping"]), picked, no)
+                self.assertEqual(listed(body), ["Record keeping"])
 
     def test_a_saved_skill_the_member_said_no_to_for_this_job_stays_off(self):
         self.saved_role()

@@ -34,6 +34,8 @@ _CLAIM_PARTS = re.compile(r"\b(?:and|plus|as well as|with|while|after|before|sin
 # Not a claim of work: a later part that names a qualification ("... and certified in welding"), or a part that says it was during study.
 _QUALIFICATION = re.compile(r"\b(?:certified|certificates?|certifications?|coursework|courses?|degree|diploma|licen[cs]ed?|studie[ds]|studying|trained (?:in|on)|holds?)\b", re.I)
 _DURING_STUDY = re.compile(r"\b(?:in|during|through|from)\s+(?:(?:an?|the|my)\s+)?(?:[\w-]+\s+){0,3}?(?:course(?:work)?|class(?:es)?|training|studies|program)\b", re.I)
+# An approved sentence that says what the person has not done ("Never handled cash") vouches for no headline phrase or heading (#724).
+_NEGATED = re.compile(r"\b(?:not|never|cannot)\b|n['\u2019]t\b", re.I)
 # Words any credential title uses. They do not name what was studied, so they never make a duty a "course" claim.
 _CREDENTIAL_WORDS = ("handling handle management manage service services training course class program certificate certification certified "
                      "degree diploma associate bachelor master introduction fundamentals basic basics level studies general national")
@@ -270,7 +272,9 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
     posting = stems(posting_text)
     course = _course_only(profile_text, facts_text)
     # (#724) one line of the person's own at a time: a role heading or sentence, a skill, a course, a fact, a term they picked
-    own_lines = [stems(line) for r in roles for line in r["text"].splitlines()] + units + [stems(term) for term in picked or []]
+    said = general.splitlines() + [x for x in (facts_text or "").splitlines() if not _NEGATED.search(x)]
+    own_lines = ([stems(line) for r in roles for line in r["text"].splitlines() + r["sentences"]]
+                 + [stems(line) for line in said if line.strip()] + [stems(term) for term in picked or []])
     general_words = {r[:5] for r in rq._GENERAL_ROOTS}
     report = {"restored": [], "held": [], "skills_removed": [], "skills_detail": [], "labels": [], "notes": [], "unverified_roles": [], "unlisted": []}
     out = {**resume, "experience": [{**j, "bullets": list(j.get("bullets") or [])} for j in resume.get("experience") or []]}

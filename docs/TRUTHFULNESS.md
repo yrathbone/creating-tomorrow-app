@@ -176,13 +176,21 @@ Both build routes, general and job-targeted, tie every drafted job to one of the
 Applies to the general and job-targeted builds and their Word files, after every other check. Where it differs from the Skills rules above, this one holds.
 
 - **Skills lists only saved or approved items.** An item stays when it is a saved skill (same words; case, punctuation and plurals aside, but "C#"
-  is not "C++"), a term the member chose to add for that resume, or words in a fact they approved. A label the writer derived from their work, or
-  copied from the posting, is left off and recorded in `truth_review.skills_not_saved`. The posting's job title is listed only if it is a saved skill.
-- **Every saved skill is there.** One the draft left out is added in the member's own wording. Not added: a name longer than eight words (a
-  sentence), a skill tied to a role that still needs confirmation, and one a No answer rules out for that job.
-- **Headline and group headings** name only what one line of the member's own says. A heading of plain organising words ("Tools") needs no history.
+  is not "C++") or a term the member chose to add for that resume. Words inside a sentence they approved are not a skill they chose: "I never
+  handled cash" does not list Cash. A label the writer derived from their work, or copied from the posting, is left off and recorded in
+  `truth_review.skills_not_saved`.
+- **The posting's job title** is never added by the tool, also not as a term picked for one resume. A skill the member saved with the same words
+  is theirs and stays.
+- **Every saved skill is there,** however long its name. One the draft left out is added in the member's own wording. Not added: a name longer than
+  eight words that reads as a sentence (it ends with a full stop, says I, me, my, we, they or them, or opens "Responsible for"), recorded in
+  `truth_review.saved_skills_not_printed`; a skill tied to a role that still needs confirmation; and one a No answer rules out for that job.
+- **Headline and group headings** name only what one line of the member's own says. An approved sentence with "not" or "never" vouches for
+  neither. A heading of plain organising words ("Tools") needs no history.
 - **A course is not work experience.** A subject word that only a degree or certification holds may not become a job duty, a summary claim of
   experience, or a one-word headline strength. The course itself still prints under Education or Certifications.
 - **Limits:** only saved skills count, not the skills of volunteer or military records (neither is on the résumé yet). A summary can still name
   a strength in other words; summaries that overstate a role are separate work. Skill names are matched word for word, so a reworded label is
   left off and the saved wording is listed instead; headline and heading words are matched loosely, by their first five letters.
+- **Also not covered:** an approved sentence that only mentions a course ("Completed a course in laminating.") still counts as evidence for the
+  summary, job duties, headline and headings, because these compare words, not meaning. A long duty with no full stop and none of the words
+  above is listed as the member saved it.
