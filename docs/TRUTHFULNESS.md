@@ -190,11 +190,37 @@ Applies to the general and job-targeted builds and their Word files, after every
   experience, or a one-word headline strength. The course itself still prints under Education or Certifications.
 - **Limits:** only saved skills count, not the transferable skills of volunteer or military records (those records print their duties and
   achievements, not a skill list). A summary can still name
-  a strength in other words; summaries that overstate a role are separate work. Skill names are matched word for word, so a reworded label is
+  a strength in other words (a bigger part in the work is checked separately, #732 below). Skill names are matched word for word, so a reworded label is
   left off and the saved wording is listed instead; headline and heading words are matched loosely, by their first five letters.
 - **Also not covered:** an approved sentence that only mentions a course ("Completed a course in laminating.") still counts as evidence for the
   summary, job duties, headline and headings, because these compare words, not meaning. A long duty with no full stop and none of the words
   above is listed as the member saved it.
+
+## A bigger part in the work than the member said (#732, `career/role_claims.py`)
+
+Applies to the summary, headline, group headings and bullets on the general and job-targeted builds and their Word files. Plain code, no AI.
+
+- **The member's own words** are job titles and descriptions, saved service, saved skills, confirmed facts, picked terms and interview answers.
+  An employer's or school's name, a course, another person's job ("assisted the store manager", "told a supervisor", or a title such as
+  "Assistant to the Head of Operations" or "Head Chef's Assistant") and what follows "not" or "never" back nothing. Work done during study
+  ("Led a team during my degree program") still counts; only the words naming the course do not. A job title about sales leads, lead paint or
+  Head Start is not a leading role.
+- **Saved skills named as nouns** back the same kind of claim: "Staff training" or "Classroom instruction" is training others, "Employee
+  management" is managing people, "Art direction" is managing. Training they received or arranged is not training others, and in a job
+  description "staff training" counts only where the words say they gave it ("Delivered staff training").
+- **Kinds of claim** (closed word lists): leading or supervising; being a head; managing; teaching or training others; selling; negotiating;
+  owning or founding; and broad reach ("global", "strategic"). The member's own words must make the same kind of claim. When the statement names
+  something a job is about ("selling to banks"), that job must make it. "Led" or "Supervisor" also backs managing people, and the reverse.
+  Managing a thing ("the stockroom") does not back managing people, also when the same line says they helped manage a team.
+- **Positions:** "director" and a head of something need a title or their own words that name it. "Manager" needs that, or people they led or
+  managed, or managing the very thing it names ("office manager" after "Managed the office").
+- **Helping stays helping:** a past-tense action ("planned", "counted") that their words have only as helping ("Helped plan", "Assisted with
+  inventory counts") is not kept. Aspirations ("passionate about leading") and self-management ("manages time well") are not claims.
+- **What happens:** a summary sentence is put back to their one matching saved sentence or left out; a bullet is put back to their sentences for
+  that job or left out; a headline phrase or group heading is left off. The existing notice lists each one. No new wording was added to it.
+- **Limits:** only the listed words are checked. "Ran the desk", "drove results", "expert in" and "knows how banks buy software" are not. Words
+  are compared, not meaning. A job title backs a sales claim only when it says sales, account executive or business development. The path
+  without a wording plan can still drop a true word such as "Leadership" from a headline through its older name check (#621).
 
 ## Military and volunteer service (#730)
 
