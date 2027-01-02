@@ -126,13 +126,17 @@ def _tie(jobs: list[dict], records: list[dict]) -> list[int | None]:
         tied[i] = record
         free.remove(record)
 
-    # the same title at the same employer. Exact wording claims first, so two close titles are never swapped; then the stint whose dates agree
+    # the same title at the same employer. The employer is settled first, by its full name, so wrong dates never move a job to a shorter one.
+    # Then exact wording claims first, so two close titles are never swapped; then the stint whose dates agree
+    at = [[r for r, record in enumerate(records) if _at_employer(job, record)] for job in jobs]
+    employers = [_named(records, found) for found in at]
+    inside = [set(found) - set(named) for found, named in zip(at, employers)]  # matched only because its name sits inside the longer one
     for same, dated_only in ((_same_wording, True), (_same_wording, False), (_same_title, True), (_same_title, False)):
         for i, job in enumerate(jobs):
-            found = [r for r in free if tied[i] is None and same(job, records[r]) and _at_employer(job, records[r])
+            found = [r for r in employers[i] if r in free and tied[i] is None and same(job, records[r])
                      and (not dated_only or _split_heading(job, records[r])[1])]
             if found:  # two jobs can share a heading: the one whose saved lines the draft used
-                take(i, max(_named(records, found), key=lambda r: _drawn_on(job, records[r])))
+                take(i, max(found, key=lambda r: _drawn_on(job, records[r])))
     # then a renamed job or employer: by title, then by employer, and only when exactly one saved role can be meant. When more than one saved
     # role shares that title or employer, the drafted dates must also match.
     for means in (_same_title, _at_employer):
@@ -143,7 +147,7 @@ def _tie(jobs: list[dict], records: list[dict]) -> list[int | None]:
             if means is _at_employer:
                 every = _named(records, every)
             found = [r for r in every if r in free]
-            dated = [r for r in found if _dates_match(job, records[r])]
+            dated = [r for r in found if r not in inside[i] and _dates_match(job, records[r])]  # dates never pick a name inside a longer one
             meant = dated or (found if len(every) == 1 else [])
             if len(meant) == 1:
                 take(i, meant[0])
@@ -196,13 +200,13 @@ def align(resume: dict, records: list[dict], profile_text: str, complete: bool =
     printed: list[int] = []
     made_up: list[str] = []
     split: dict[int, list] = {}  # a saved job the writer split in two: the second entry's lines join the first
-    second: set[int] = set()
+    second: dict[int, int] = {}  # each such second entry, and the saved job it joined
     for i, (job, r) in enumerate(zip(jobs, tied)):
         twins = [p for p in tied if r is None and p is not None and _same_title(job, records[p]) and _at_employer(job, records[p])]
         if twins:
             twin = max(_named(records, twins), key=lambda p: _same_wording(job, records[p]))
             split.setdefault(twin, []).extend(job.get("bullets") or [])
-            second.add(i)
+            second[i] = twin
 
     def put(job: dict, r: int) -> None:
         experience.append(job)
@@ -219,7 +223,11 @@ def align(resume: dict, records: list[dict], profile_text: str, complete: bool =
 
     for i, (job, r) in enumerate(zip(jobs, tied)):
         title, line = str(job.get("title") or ""), str(job.get("subtitle") or "")
-        if i in second:
+        if i in second:  # its lines join the first entry, but its title is still the writer's: screened like any other renamed title
+            record = records[second[i]]
+            if not _same_wording(job, record):
+                made_up.append(title)
+                report["roles_changed"].append({"before": _label(title, line), "after": _label(record["title"], _heading(record))})
             continue
         if r is not None:
             renamed, reheaded = not _same_wording(job, records[r]), not _heading_is_saved(job, records[r])
