@@ -41,13 +41,13 @@ def discover_reply(questions):
 
 
 def q(qid, **extra):
-    base = {"id": qid, "category": "leadership", "question": "Synthetic question?", "type": "yes_no", "follow_up_to": None}
+    base = {"id": qid, "category": "leadership", "question": f"Synthetic question {qid}?", "type": "yes_no", "follow_up_to": None}
     base.update(extra)
     return base
 
 
 def history_entry(qid, answer="yes", **extra):
-    base = {"id": qid, "category": "leadership", "question": "Synthetic question?", "type": "yes_no", "follow_up_to": None, "answer": answer}
+    base = {"id": qid, "category": "leadership", "question": f"Synthetic question {qid}?", "type": "yes_no", "follow_up_to": None, "answer": answer}
     base.update(extra)
     return base
 
