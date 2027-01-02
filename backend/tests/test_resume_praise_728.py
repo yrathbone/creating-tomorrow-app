@@ -158,6 +158,8 @@ class WhatCountsAsPraise(unittest.TestCase):
             ("Highly skilled cashier with retail experience.", "Cashier with retail experience."),
             ("Award-winning, top-performing cashier with retail experience.", "Cashier with retail experience."),
             ("Cash handling is a strong point.", ""),
+            ("Cash handling and filing are strong points.", ""),
+            ("Filing and counting are strong suits.", ""),
             ("Great with people and handles cash.", ""),
             ("Cashier who goes above and beyond for every customer.", ""),
             # nothing sensible would be left, so the whole sentence goes
@@ -179,6 +181,44 @@ class WhatCountsAsPraise(unittest.TestCase):
     def test_a_sentence_without_praise_is_returned_exactly(self):
         sentence = "Cashier with five years of experience handling cash payments."
         self.assertEqual(praise.without_praise(sentence, []), (sentence, ""))
+
+    def test_removing_praise_never_changes_what_is_left_into_another_claim(self):
+        own = ["Handled cash."]
+        for drafted in (
+            # a comparison: lifting the adverb would leave "more than other staff"
+            "Handles cash more accurately than other staff.", "Handles cash as carefully as anyone.",
+            "Handles cash more quickly and accurately than other staff.",
+            # no clause boundary, or a negation: what came before is not a sentence
+            "Records clerk whose reputation for accuracy is well established.", "Records clerk who is not comfortable with phones.",
+            "Cashier who earned a reputation for accuracy.",
+        ):
+            with self.subTest(drafted=drafted):
+                self.assertEqual(praise.without_praise(drafted, own)[0], "")
+
+    def test_a_word_that_is_a_fact_there_is_left_alone(self):
+        for sentence in ("Coordinated patient referrals.", "Reviewed patient billing and patient discharge papers.",
+                         "Able to calm upset customers.", "Organized, filed, and labeled records.", "Available for a flexible schedule.",
+                         "Has reliable transportation.", "Was effectively the shift lead."):
+            with self.subTest(sentence=sentence):
+                self.assertEqual(praise.without_praise(sentence, ["Handled cash."]), (sentence, ""))
+
+    def test_the_same_words_used_of_something_else_do_not_back_praise(self):
+        for sentence, own in (("Reliable clerk who filed records.", ["Recommended reliable printers and filed records."]),
+                              ("Friendly cashier.", ["Worked with a friendly team at the counter."]),
+                              ("Known for friendly service.", ["The shop was known for friendly service."]),
+                              ("Patient cashier.", ["Scheduled patient transport."])):
+            with self.subTest(sentence=sentence, own=own):
+                self.assertTrue(praise.unsupported(sentence, own))
+        for sentence, own in (("Reliable cashier.", ["Reliability"]), ("Reliable cashier.", ["Known as a reliable clerk."]),
+                              ("Reliable cashier.", ["I am very reliable and punctual."]), ("Accurate cashier.", ["Kept accurate records."]),
+                              ("Careful cashier.", ["My supervisor praised me for careful counting."]),
+                              ("Patient and calm cashier.", ["Friendly and patient with visitors.", "Calm under pressure"])):
+            with self.subTest(sentence=sentence, own=own):
+                self.assertEqual(praise.unsupported(sentence, own), "")
+
+    def test_the_persons_own_sentence_is_never_cut(self):
+        own = ["Recommended reliable printers and filed records."]
+        self.assertEqual(praise.without_praise(own[0], own), (own[0], ""))
 
     def test_their_own_words_keep_the_praise_one_line_at_a_time(self):
         for sentence, own in (("Dependable cashier.", ["I am dependable."]),

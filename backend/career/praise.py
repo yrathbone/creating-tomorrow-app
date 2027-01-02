@@ -16,17 +16,37 @@ from career import resume_quality as rq
 
 NEGATED = re.compile(r"\b(?:not|never|cannot)\b|n['\u2019]t\b", re.I)
 
+# words for the person, for their work, and for a quality that can stand in a list with another
+_ROLE = (r"(?:cashier|clerk|worker|associate|assistant|employee|professional|specialist|representative|manager|supervisor|leader|aide|"
+         r"technician|driver|server|cook|barista|volunteer|student|graduate|attendant|operator|stocker|teller|receptionist|coordinator|"
+         r"administrator|custodian|janitor|cleaner|officer|teacher|tutor|caregiver|nurse|packer|picker|loader|mechanic|installer|painter|"
+         r"carpenter|laborer|member|person|individual|candidate|communicator|listener|learner)s?")
+_WORK = (r"(?:service|records?|work|care|support|communication|handling|counts?|counting|checking|entry|entries|documentation|reports?|"
+         r"help|attention|manner|approach|attitude|demeanou?r|way|cleaning|filing|follow[- ]up|notes?)")
+_TRAIT = (r"(?:friendly|kind|calm|caring|careful|reliable|dependable|helpful|courteous|polite|respectful|compassionate|empathetic|"
+          r"attentive|cheerful|positive|punctual|thorough|detail[- ]oriented|hard[- ]?working|honest|flexible|patient|organi[sz]ed)")
+# "patient" the quality, never the person being cared for ("patient referrals", "a patient")
+_PATIENT = (r"(?:(?<=\bis )|(?<=\bam )|(?<=\bwas )|(?<=\bbe )|(?<=\bbeing )|(?<=\bvery )|(?<=\bhighly )|(?<=\balways )|(?<=\bremains ))patient|"
+            r"patient(?=\s+with\s+(?:people|others|customers|visitors|children|kids|callers|guests|patients|residents|students|coworkers|"
+            r"the public|everyone)\b|\s+%s\b|(?:\s*,\s*|\s+and\s+)%s\b)|%s(?:\s*,\s*|\s+and\s+)(?P<p>patient)" % (_ROLE, _TRAIT, _TRAIT))
+# "Organized incoming files" is something they did; "highly organized" or "organized and calm" praises them
+_ORGANIZED = (r"(?:(?<=\bhighly )|(?<=\bvery )|(?<=\bis ))organi[sz]ed|well[- ]organi[sz]ed|"
+              r"organi[sz]ed(?=\s+%s\b|(?:\s*,\s*|\s+and\s+)%s\b)|%s(?:\s*,\s*|\s+and\s+)(?P<p>organi[sz]ed)" % (_ROLE, _TRAIT, _TRAIT))
+
 # (what the resume says, what one line of the person's own must say; None = those same words)
 # A describing word can be lifted out of a sentence and leave it whole.
 _WORDS = (
-    (r"dependable", r"\bdependab"), (r"reliable", r"\breliab"), (r"trustworthy", r"\btrustworth"), (r"hard[- ]?working", r"\bhard[- ]?work"),
-    (r"friendly", r"\bfriendl"), (r"approachable", r"\bapproachab"), (r"personable", r"\bpersonab"), (r"calm", r"\bcalm"),
+    (r"dependable", r"\bdependab"), (r"reliable(?!\s+(?:transportation|transport|vehicle|car|ride|internet)\b)", r"\breliab"), (r"trustworthy", r"\btrustworth"), (r"hard[- ]?working", r"\bhard[- ]?work"),
+    (r"friendly", r"\bfriendl"), (r"approachable", r"\bapproachab"), (r"personable", r"\bpersonab"),
+    # "to calm upset customers" is what they did
+    (r"(?<!\bto )(?<!\bcan )(?<!\bcould )(?<!\bwill )(?<!\bwould )(?<!\bhelp )(?<!\bhelps )(?<!\bhelped )calm"
+     r"(?!\s+(?:down|upset|angry|frustrated|anxious|customers?|patients?|residents?|children|people|situations?)\b)", r"\bcalm"),
     (r"upbeat", r"\bupbeat"), (r"cheerful", r"\bcheer"), (r"enthusiastic", r"\benthusias"), (r"energetic", r"\benerget"),
     (r"(?:self[- ])?motivated", r"\bmotivat"), (r"dedicated(?!\s+to\b)", r"\bdedicat"), (r"committed(?!\s+to\b)", r"\bcommit"),
     (r"passionate(?!\s+about\b)", r"\bpassion"), (r"punctual", r"\bpunctual|\bon time\b"), (r"honest", r"\bhonest"),
     (r"diligent", r"\bdiligen"), (r"conscientious", r"\bconscientious"), (r"meticulous", r"\bmeticul"), (r"thorough", r"\bthorough"),
     (r"careful", r"\bcareful"), (r"accurate", r"\baccura"), (r"efficient", r"\beffici"), (r"proactive", r"\bproactiv"),
-    (r"adaptable", r"\badapt"), (r"flexible", r"\bflexib"), (r"resourceful", r"\bresourceful"), (r"versatile", r"\bversatil"),
+    (r"adaptable", r"\badapt"), (r"flexible(?!\s+(?:schedules?|scheduling|hours?|shifts?|availability|work)\b)", r"\bflexib"), (r"resourceful", r"\bresourceful"), (r"versatile", r"\bversatil"),
     (r"empathetic", r"\bempath"), (r"compassionate", r"\bcompassion"), (r"respectful", r"\brespect"), (r"courteous", r"\bcourte"),
     (r"polite", r"\bpolite"), (r"responsible(?!\s+for\b)", r"\bresponsib(?:le\b(?!\s+for)|ility)"), (r"attentive(?!\s+to\b)", r"\battentive"), (r"creative", r"\bcreativ"), (r"innovative", r"\binnovat"),
     (r"confident", r"\bconfiden(?:t|ce)\b"), (r"talented", r"\btalent"), (r"gifted", r"\bgifted"), (r"excellent", r"\bexcellen"),
@@ -37,12 +57,7 @@ _WORDS = (
     (r"outstanding(?!\s+(?:balances?|invoices?|payments?|orders?|accounts?|debts?|items?|tickets?|requests?|amounts?|fees?|claims?)\b)",
      r"\boutstanding"),
     (r"(?:great|good)(?=\s+(?:attention|communication|communicator|people|organi[sz]ational|interpersonal|eye|attitude|work ethic)\b)", None),
-    # "Organized incoming files" is something they did; "highly organized" or "organized and calm" praises them
-    (r"(?<=highly )organi[sz]ed|(?<=very )organi[sz]ed|well[- ]organi[sz]ed|organi[sz]ed(?=\s*(?:,|and\b))", r"\borgani[sz]"),
-    # "patient" the quality, never "a patient" or "patient records"
-    (r"(?<!\ba )(?<!\bthe )(?<!\beach )(?<!\bevery )(?<!\bone )(?<!\bper )patient(?!\s+(?:care|records?|information|data|intake|"
-     r"transport|rooms?|charts?|services?|safety|check[- ]?in|registration|identification|flow|education|files?|appointments?|lists?)\b)",
-     r"\bpatien(?:ce\b|tly\b|t\s+(?:with|and)\b)|\b(?:am|was|being|i['\u2019]m)\s+(?:very\s+)?patient\b"),
+    (_ORGANIZED, r"\borgani[sz]"), (_PATIENT, r"\bpatien(?:ce|tly)\b|" + _PATIENT),
     (r"detail[- ](?:oriented|focused|minded)", r"\bdetail"),
     (r"(?:results|goal|mission|purpose)[- ]driven", None),
     # "customer service oriented" goes whole: lifting only "service oriented" would leave "customer"
@@ -51,7 +66,8 @@ _WORDS = (
 )
 # An adverb can be lifted from anywhere in a sentence.
 _ADVERBS = (
-    (r"accurately", r"\baccura"), (r"carefully", r"\bcareful"), (r"efficiently", r"\beffici"), (r"effectively", r"\beffective"),
+    (r"accurately", r"\baccura"), (r"carefully", r"\bcareful"), (r"efficiently", r"\beffici"),
+    (r"effectively(?!\s+(?:a|an|the)\b)", r"\beffective"),  # "effectively the lead" means "in effect"
     (r"successfully", r"\bsuccess"), (r"patiently", r"\bpatien(?:ce|tly)\b"), (r"calmly", r"\bcalm"), (r"cheerfully", r"\bcheer"),
     (r"diligently", r"\bdiligen"), (r"reliably", r"\breliab"), (r"meticulously", r"\bmeticul"), (r"thoroughly", r"\bthorough"),
     (r"confidently", r"\bconfiden(?:t|ce)"), (r"respectfully", r"\brespect"), (r"politely", r"\bpolite"), (r"courteously", r"\bcourte"),
@@ -59,18 +75,18 @@ _ADVERBS = (
 )
 # Anything else takes its clause, or its sentence, with it.
 _PHRASES = (
-    (r"team[- ]player", None), (r"hard worker", r"\bhard[- ]?work"), (r"people person", None), (r"self[- ]starter", None), (r"go[- ]getter", None),
+    (r"team[- ]players?", None), (r"hard workers?", r"\bhard[- ]?work"), (r"people person", None), (r"self[- ]starter", None), (r"go[- ]getter", None),
     (r"(?:natural|born) leader", None), (r"communicator", r"\bcommunicator"), (r"(?:good|great|attentive|active) listener", r"\blisten"),
     (r"(?:quick|fast) learner|quick to learn|learns? (?:new \w+ )?quickly", r"\b(?:quick|fast) learner|\bquick to learn|\blearn\w* .*quickly"),
     (r"attention to detail|eye for detail|attentive to detail", r"\bdetail"), (r"work ethic", r"\bwork ethic|\bhard[- ]?work"),
-    (r"track record", None), (r"strong (?:point|suit)", None), (r"a natural (?:with|at)", None),
+    (r"track record", None), (r"strong (?:points?|suits?)", None), (r"a natural (?:with|at)", None),
     (r"(?:great|good|excellent) with (?:people|customers|children|kids)", None),
     (r"(?:goes?|going|went) (?:above and beyond|the extra mile)", r"\b(?:above and beyond|extra mile)\b"),
     (r"(?:warm|welcoming|friendly|calm|positive|cheerful)(?: and (?:warm|welcoming|friendly|calm|positive|cheerful))? (?:presence|personality)",
      None),
     (r"(?<=with )(?:accuracy|precision)(?: and (?:care|speed|efficiency))?", r"\baccura|\bprecis"),
     (r"(?<=with )(?:great )?care(?: and (?:accuracy|precision|attention))?(?! of\b)", r"\bcareful|\bwith (?:great )?care\b"),
-    (r"(?:positive|can[- ]do|friendly|professional|warm|calm|pleasant|respectful|courteous) (?:attitude|outlook|demeanou?r|manner)", None),
+    (r"(?:positive|can[- ]do|friendly|professional|warm|calm|pleasant|respectful|courteous) (?:attitude|outlook|demeanou?r|manner)s?", None),
     (r"(?:clear|respectful|open|professional|effective) communication", r"\bcommunicat"),
     (r"patience", r"\bpatien(?:ce|t)\b"), (r"empathy", r"\bempath"), (r"compassion", r"\bcompassion"), (r"dedication", r"\bdedicat"),
     (r"enthusiasm", r"\benthusias"), (r"professionalism", r"\bprofessionalism"), (r"reliability", r"\breliab"),
@@ -135,7 +151,27 @@ _BOUNDARY = re.compile(r",|;|\s[\u2014\u2013-]\s|\s+(?:and|who|with)\b", re.I)
 _GLUE = re.compile(r"^\s*(?:(?:is|am|are|being|has|have|a|an|the|highly|very|also|widely|well|brings?|bringing|offers?|offering|"
                    r"shows?|showing)(?:\s+|$))*$", re.I)
 _NEVER_FIRST = {"and", "or", "but", "with", "of", "who", "to", "for", "in", "on", "at", "by", "is", "are", "as"}
-_NEVER_LAST = _NEVER_FIRST | {"a", "an", "the", "known", "being"}
+_NEVER_LAST = _NEVER_FIRST | {"a", "an", "the", "known", "being", "whose", "which", "that", "not", "never", "his", "her", "their", "my",
+                              "am", "was", "were", "be", "been", "has", "have", "had", "very", "so", "too", "more", "less", "than", "such",
+                              "from", "about", "into", "while", "when", "where", "because", "if"}
+_ENDS_WITH_ROLE = re.compile(r"\b%s$" % _ROLE, re.I)
+_UNFINISHED = re.compile(r"\b(?:whose|which|that)\b", re.I)
+_COMPARISON_END = re.compile(r"\b(?:than|enough)\b", re.I)
+# a praise word that is part of a comparison cannot be lifted: "more accurately than others" must not become "more than others"
+_DEGREE_BEFORE = re.compile(r"\b(?:more|less|most|least|so|too|how|such|equally|increasingly|rather|twice)\s+(?:[\w-]+\s*(?:,|\band\b)\s*)?$"
+                            r"|\bas\s+$", re.I)
+_COMPARED_AFTER = re.compile(r"^\s*(?:(?:and|,)\s*[\w-]+\s+)?(?:than|enough)\b|^\s*as\s+(?:any|anyone|others?|possible|usual|the|my|we)\b", re.I)
+# ---- is a quality in one of the person's lines said of them, or of their work? "Recommended reliable printers" says it of printers
+_SAID_OF_SELF = re.compile(r"\b(?:i am|i['\u2019]m|i was|i have been|i['\u2019]ve been|i remain|am|being|described(?: me)? as|known as|seen as|"
+                           r"considered me|(?:praised|recognized|thanked) me for(?: being)?|praised for being|i)\s+"
+                           r"(?:(?:an?|the|very|always|really|also|truly|highly)\s+)*(?:[\w-]+(?:\s*,\s*|\s+and\s+))*$", re.I)
+_OPENS = re.compile(r"\s*(?:skill\s*:\s*)?(?:(?:very|highly|always|truly|am|was|being|a|an|known as|(?:known|recognized|praised|valued|appreciated) for)"
+                    r"\s+)*(?:[\w-]+(?:\s*,\s*|\s+and\s+))*", re.I)
+_NOTHING_ELSE = re.compile(r"\s*(?:$|[.,;!?)\u2014]|-\s|(?:and|with|under|in|when|while|to|for|at|on|about|around|of|by|toward|towards)\b|"
+                           r"[- ]?(?:oriented|focused|minded)\b)", re.I)
+_NAMES = re.compile(r"\s*(?:(?:,|\band\b)\s*[\w-]+\s*)*(?:[\w-]+\s+)?(?:%s|%s)\b" % (_ROLE, _WORK), re.I)
+_QUALITY_GIVEN = re.compile(r"\b(?:showed|show|shows|demonstrated|demonstrate|demonstrates|displayed|brought|brings|bring|maintained|kept|with)"
+                            r"\s+(?:(?:an?|great)\s+)?$", re.I)
 
 
 def _said(own: list[str]) -> list[str]:
@@ -143,12 +179,17 @@ def _said(own: list[str]) -> list[str]:
     return [s for line in own or [] for s in rq._evidence_sentences(line) if not NEGATED.search(s)]
 
 
+def _span(m: re.Match) -> tuple[int, int]:
+    return m.span("p") if "p" in m.re.groupindex and m.group("p") else m.span()
+
+
 def _found(text: str) -> list[_Found]:
     found = []
     for kind, pattern, support, about in _PATTERNS:
         for m in pattern.finditer(text):
-            same = re.escape(m.group(0).lower()).replace(r"\-", "[- ]").replace(r"\ ", "[- ]")
-            found.append(_Found(m.start(), m.end(), kind, (support or rf"\b{same}\b",), about))
+            start, end = _span(m)
+            same = re.escape(text[start:end].lower()).replace(r"\-", "[- ]").replace(r"\ ", "[- ]")
+            found.append(_Found(start, end, kind, (support or rf"\b{same}\b",), about))
     for m in _SKILLS_PHRASE.finditer(text):
         named = tuple(need for skill, need in {**_SOFT, **_PLAIN}.items() if re.search(skill, m.group(0), re.I))
         found.append(_Found(m.start(), m.end(), "frame", named, False))
@@ -160,9 +201,28 @@ def _found(text: str) -> list[_Found]:
     return out
 
 
+def _asserts(line: str, m: re.Match, about: bool) -> bool:
+    """The quality at this match is said of the person or their work. A reputation or disposition (about) must be theirs outright."""
+    start, end = _span(m)
+    end += len(re.match(r"[\w'-]*", line[end:]).group(0))  # the rest of the word the pattern stopped in
+    before, after = line[:start], line[end:]
+    alone = bool(_NOTHING_ELSE.match(after))  # no noun of something else follows
+    if _SAID_OF_SELF.search(before) or (alone and (_OPENS.fullmatch(before) or len(_WORD.findall(line)) <= 4)):
+        return True
+    if about:
+        return False
+    word = line[start:end].lower()
+    how = word.endswith("ly") and word != "friendly"  # "entered data accurately": how they did it
+    return how or bool(_NAMES.match(after)) or (alone and bool(_QUALITY_GIVEN.search(before)))
+
+
 def _supported(text: str, found: _Found, said: list[str]) -> bool:
     about = rq.distinct_roots(re.split(r"[.;!?]", text[found.end:], maxsplit=1)[0]) - _PLACE_ROOTS if found.about else set()
-    return all(any(re.search(need, line, re.I) and about <= rq.distinct_roots(line) for line in said) for need in found.needs)
+
+    def says(line: str, need: str) -> bool:
+        return about <= rq.distinct_roots(line) and any(_asserts(line, m, found.about) for m in re.finditer(need, line, re.I))
+
+    return all(any(says(line, need) for line in said) for need in found.needs)
 
 
 def _unsupported(text: str, said: list[str]) -> list[_Found]:
@@ -178,9 +238,12 @@ def _cut(text: str, found: list[_Found], first: int) -> str:
             if other.start >= mark.end():
                 gap = gap[:other.start - mark.end()] + gap[other.end - mark.end():]
         if _GLUE.match(gap):
-            return text[:mark.start()].rstrip(" ,;:\u2014\u2013-") + "."
-    if found[first].about:  # "Experienced cashier known for ..." needs no comma before it
-        return _TRAILING_GLUE.sub("", text[:start]).rstrip(" ,;:\u2014\u2013-") + "."
+            head = text[:mark.start()].rstrip(" ,;:\u2014\u2013-")
+            broken = _UNFINISHED.search(head) or _COMPARISON_END.search(text[mark.start():])  # "more quickly [... than others]"
+            return "" if broken else head + "."
+    if found[first].about:  # "Experienced cashier known for ..." needs no comma before it, when a job title stands before it
+        head = _TRAILING_GLUE.sub("", text[:start]).rstrip(" ,;:\u2014\u2013-")
+        return head + "." if _ENDS_WITH_ROLE.search(head) and not _UNFINISHED.search(head) else ""
     return ""
 
 
@@ -203,6 +266,8 @@ def _lift(text: str, found: list[_Found]) -> str:
     original = text
     for start, end, describing in reversed(_chains(text, found)):
         left, right = text[:start], text[end:]
+        if _DEGREE_BEFORE.search(left) or _COMPARED_AFTER.match(right):
+            return ""
         if describing and (_LINKING.search(left) or _NOTHING_NEXT.match(right)):
             return ""
         after = _JOIN_START.match(right)
@@ -235,18 +300,33 @@ def _reads_well(text: str) -> bool:
     return len(said) >= 2 and words[0] not in _NEVER_FIRST and words[-1] not in _NEVER_LAST
 
 
-def unsupported(sentence: str, own: list[str]) -> str:
-    """The first praise in `sentence` that the person's own words do not say, or ""."""
-    found = _unsupported(sentence, _said(own))
-    return sentence[found[0].start:found[0].end] if found else ""
+def _plain(text: str) -> str:
+    return " ".join(_WORD.findall(text.lower()))
+
+
+def _their_sentences(own: list[str]) -> set[str]:
+    return {_plain(s) for line in own or [] for s in rq._evidence_sentences(line)}
+
+
+def unsupported(text: str, own: list[str]) -> str:
+    """The first praise in `text` that the person's own words do not say, or "". A sentence of theirs, word for word, has none."""
+    said, theirs = _said(own), _their_sentences(own)
+    for sentence in rq._SENTENCE_SPLIT.split(text.strip()):
+        found = [] if _plain(sentence) in theirs else _unsupported(sentence, said)
+        if found:
+            return sentence[found[0].start:found[0].end]
+    return ""
 
 
 def without_praise(sentence: str, own: list[str]) -> tuple[str, str]:
     """(what may print, the praise found). The sentence itself and "" when there is none; "" to print when nothing sensible is left."""
     said = _said(own)
-    found = _unsupported(sentence, said)
+    found = [] if _plain(sentence) in _their_sentences(own) else _unsupported(sentence, said)
     if not found:
         return sentence, ""
+    praised = sentence[found[0].start:found[0].end]
+    if NEGATED.search(sentence):  # what is left of "who is not comfortable with" would say something else
+        return "", praised
     tries = []
     frame = next((i for i, f in enumerate(found) if f.kind == "frame"), None)
     if frame is None:
@@ -257,7 +337,6 @@ def without_praise(sentence: str, own: list[str]) -> tuple[str, str]:
             rest = _unsupported(cut, said)
             tries.append(_lift(cut, rest) if rest else cut)
     tries.append(_cut(sentence, found, 0))
-    praised = sentence[found[0].start:found[0].end]
     for text in tries:
         if text and _reads_well(text) and not _unsupported(text, said):
             return text, praised

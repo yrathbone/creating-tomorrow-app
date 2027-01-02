@@ -203,10 +203,14 @@ Applies to the general and job-targeted builds and their Word files, to the summ
   "thrives on"), traits ("dependable", "detail-oriented", "team player") and words that grade the work ("excellent", "accurately").
   A posting's praise ("friendly service") counts too: a posting is never a source of facts about the candidate.
 - **It stays only in the person's own words:** one line of theirs (a job title or line, a skill, a school or certificate entry, a
-  confirmed fact, a typed interview answer, their saved headline or summary, a picked term) must say it. A line with "not" or "never"
-  says nothing for it. "Known for X" needs X in that same line. The saved headline and summary keep praise only; they are not used as facts.
+  confirmed fact, a typed interview answer, their saved headline or summary, a picked term) must say it **of them or their work**:
+  "reliable clerk", "I am reliable", or a skill entry counts; "recommended reliable printers" does not. A line with "not" or "never" says
+  nothing for it. "Known for X" needs X in that same line. A drafted sentence that is the person's own, word for word, is never touched.
+  The saved headline and summary keep praise only; they are not used as facts.
 - **What is taken out:** in a summary, only the praise when what is left still reads as a sentence ("Dependable, detail-oriented cashier"
-  becomes "Cashier with ..."); otherwise the whole sentence, which can leave no summary. A headline phrase is left out. A drafted job
+  becomes "Cashier with ..."); otherwise the whole sentence, which can leave no summary. The whole sentence also goes whenever taking a
+  word out could change what is left: a comparison ("more accurately than"), a "not" or "never", or a clause that would be left
+  unfinished. Words that are facts where they stand stay ("patient referrals", "flexible schedule"). A headline phrase is left out. A drafted job
   line is replaced with the person's own sentences for that role, or held. Nothing is added or reworded, and the notice says what changed.
 - **Limits:** praise worded another way is not recognised ("a joy to work with", "never misses a detail"). Word matching is simple, so a
   synonym does not back a claim ("busy" does not back "fast-paced"). A sentence that is cut can lose a true detail along with the praise.
