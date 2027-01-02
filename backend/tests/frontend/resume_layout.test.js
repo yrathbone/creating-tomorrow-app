@@ -73,7 +73,7 @@ test("a wrong name is never sent as-is, and a failed save keeps the old choice a
 
 test("every dashboard layout menu starts on the saved choice and has a way to change it", () => {
   const html = read("login.html");
-  const selects = [...html.matchAll(/<select id="([^"]+)" data-resume-layout>/g)].map((m) => m[1]);
+  const selects = [...html.matchAll(/<select id="([^"]+)"[^>]*\bdata-resume-layout[^>]*>/g)].map((m) => m[1]);
   assert.deepStrictEqual(selects.sort(), ["general-resume-template", "job-build-layout", "job-resume-template", "profile-resume-layout"]);
   for (const [select, msg] of [["job-resume-template", "job-layout-msg"], ["general-resume-template", "general-layout-msg"]]) {
     assert.ok(html.includes(`data-layout-default="${select}" data-layout-msg="${msg}"`), `${select}: Make this my default button`);

@@ -16,6 +16,12 @@ function layoutSavedMessage(layout) {
   return "Saved. Your resumes will start on " + RESUME_LAYOUT_NAMES[normalizeResumeLayout(layout)] + " from now on.";
 }
 
+const RESUME_LAYOUT_DESCRIPTIONS = {
+  classic: "Centered layout with shaded section headings.",
+  modern: "Clean, left-aligned layout with navy accents.",
+  traditional: "Conservative layout with a serif font.",
+};
+
 // Every menu marked data-resume-layout shows the saved choice.
 function applyPreferredLayout() {
   if (typeof document === "undefined") return;
@@ -24,13 +30,31 @@ function applyPreferredLayout() {
   if (typeof renderResumeCards === "function" && typeof resumesLoaded !== "undefined" && resumesLoaded) renderResumeCards();
 }
 
+// The visible description under the Preferred Resume Layout menu. The menu points at it with aria-describedby, so a screen
+// reader reads it once when the menu gets focus. It is deliberately not a live region, so a change is never announced twice.
+function setLayoutDescription(layout) {
+  if (typeof document === "undefined") return;
+  const el = document.getElementById("profile-resume-layout-desc");
+  if (el) el.textContent = RESUME_LAYOUT_DESCRIPTIONS[normalizeResumeLayout(layout)];
+}
+
+// Opening the profile form (after Cancel, or the first time) drops an unsaved menu choice, so the menu, preview and description show the saved layout again.
+function discardUnsavedLayoutChoice() {
+  if (typeof document === "undefined") return;
+  const menu = document.getElementById("profile-resume-layout");
+  if (menu) menu.value = preferredResumeLayout;
+  setLayoutPreview(preferredResumeLayout);
+}
+
 // The preview box beside the Your Resume Header menu shows the page for the layout chosen there. The picture holds the three
 // pages side by side, and the box shows one third: the CSS places it by data-layout.
 // The same picture also fills the enlarged view, which opens when the small preview is clicked.
+// It also keeps the visible description under the Preferred Resume Layout menu in step.
 function setLayoutPreview(layout) {
   if (typeof document === "undefined") return;
   const value = normalizeResumeLayout(layout);
   const name = RESUME_LAYOUT_NAMES[value];
+  setLayoutDescription(value);
   const small = document.getElementById("profile-layout-preview");
   const large = document.getElementById("profile-layout-large");
   for (const box of [small, large]) {

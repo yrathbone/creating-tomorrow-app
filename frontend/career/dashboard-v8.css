@@ -409,6 +409,7 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page[data-layou
 body.chrome-v6.dashboard-v4 #profile-basics-form .layout-preview-page[data-layout="traditional"] { background-position: 100% 0; }
 /* The menu matches the Your name box: the same width and height, and its top edge on the same line. */
 body.chrome-v6.dashboard-v4 #profile-basics-form #profile-resume-layout { width: 250px; min-height: 38px; height: 38px; box-sizing: border-box; margin-top: 0.4rem; }
+body.chrome-v6.dashboard-v4 #profile-basics-form .layout-desc { margin: 0.4rem 0 0; max-width: 250px; }
 /* The enlarged preview: the same picture at a larger size, in a dialog that opens when the small preview is clicked. */
 body.chrome-v6.dashboard-v4 .layout-preview-dialog { width: min(92vw, 520px); max-height: 92vh; padding: 1rem; border: 1px solid var(--v4-line); border-radius: 12px; box-shadow: var(--v4-shadow); }
 body.chrome-v6.dashboard-v4 .layout-preview-dialog::backdrop { background: var(--v4-ink); opacity: 0.5; }
@@ -429,6 +430,10 @@ body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-col
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links,
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { grid-column: 1; grid-row: auto; }
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-links { margin-left: 0; }
+  /* The preferred layout column drops its desktop offset here, so it stays inside the panel edge at phone widths. */
+  body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-layout { margin-left: 0; justify-self: stretch; }
+  /* The select fills its column instead of the fixed 250px desktop width, so it cannot run past the panel. */
+  body.chrome-v6.dashboard-v4 #profile-basics-form #profile-resume-layout { width: 100%; max-width: 100%; min-width: 0; }
   body.chrome-v6.dashboard-v4 #profile-basics-form .mc-identity-actions { grid-column: 1; }
 }
 

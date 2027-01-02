@@ -95,6 +95,7 @@ function setProfileEditorOpen(open) {
   btn.setAttribute("aria-expanded", open ? "true" : "false");
   if (open) {
     if (typeof renderProfileBasicsForm === "function") renderProfileBasicsForm();
+    if (typeof discardUnsavedLayoutChoice === "function") discardUnsavedLayoutChoice(); // an unsaved layout choice from a cancelled edit is dropped
     document.getElementById("profile-display-name").focus();
   }
 }

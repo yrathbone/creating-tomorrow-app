@@ -27,11 +27,13 @@ Use only facts that appear in the CAREER PROFILE, and in the resume text if one 
 A resume, if supplied, may add detail to a role that is already in the Career Profile (matching by title, employer and dates). It may not add a role, employer, credential or skill that the Career Profile does not already have. If the resume mentions one of those, ask about it in the questions instead.
 
 Write these five parts:
-1. headline_options: up to 3 headlines, each at most 220 characters, in the person's own terms.
-2. about: a short About draft of 3 to 5 sentences, first person, plain language. Do not use words such as "passionate" or "results-driven" unless the profile itself uses them.
-3. experience: one entry for each role in the Career Profile, in the same order, with title, organization and dates exactly as saved, and up to 4 bullets that restate what is saved. If a role has no saved description, give it no bullets and ask a question about it.
+1. headline_options: up to 3 headlines, each at most 220 characters, in the person's own terms. Make the options genuinely different from one another (for example one led by the role, one by the function or sector, one by a specific skill or workflow). Where the profile supports the actual job title, a specific function and a specific skill, include one succinct, search-oriented option that names all three. Spell out an acronym the first time it appears, but only when its meaning is clear from the profile.
+2. about: a short About draft of 3 to 5 sentences, first person, plain language. Open with a sentence that names the role, function or sector in the terms the profile uses. Weave in the supported skills and workflows naturally. Do not use words such as "passionate" or "results-driven" unless the profile itself uses them.
+3. experience: one entry for each role in the Career Profile, in the same order, with title, organization and dates exactly as saved, and up to 4 bullets that restate what is saved. Where a bullet's source supports a relevant skill or workflow term, use that term in the wording. If a role has no saved description, give it no bullets and ask a question about it.
 4. skills: the skill names already saved, in the shortest clear wording. Do not add skills.
 5. questions: up to 10 specific questions that would let the person add real detail where the profile is thin, such as a result, a number, a tool used or the scope of the work. Do not suggest an answer.
+
+Search wording rules, for every part: use only terms the profile or resume actually supports. Do not stuff keywords, repeat a term only to be found, or list terms that the source does not show. Keep support and ownership distinct: "helped", "supported" or "assisted" must not become "led", "owned" or "managed". Keep exact titles, dates, numbers and inequalities (such as "more than" or "under") as written. Never promise search ranking, recruiter attention or results.
 
 Write for LinkedIn readers: clear and specific, with no labels, no markdown and no emoji.
 
