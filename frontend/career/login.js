@@ -997,6 +997,25 @@ function showConsentStep() {
   document.getElementById("nav-signout").hidden = false;
 }
 
+// The one-time welcome for a new member. It shows only on the dashboard visit that follows this account's first consent, which the server
+// reports once (first_consent). Nothing is stored for it, so a reload, a later sign-in, another tab or another device does not show it again.
+// These words were reviewed; change them only with a new review.
+const NEW_MEMBER_WELCOME = "Thank you for joining Creating Tomorrow. We’re glad you’re here. Start with one small step, whenever you’re ready.";
+let newMemberWelcomeTimer = null;
+
+function showNewMemberWelcome() {
+  const welcome = document.getElementById("new-member-welcome");
+  // Filled just after the dashboard appears: a screen reader has to meet the empty status region first, then it reads the words once.
+  newMemberWelcomeTimer = setTimeout(() => { welcome.textContent = NEW_MEMBER_WELCOME; }, 200);
+}
+
+// Leaving the page removes it, so a copy brought back by Back or Forward does not show it a second time.
+window.addEventListener("pagehide", () => {
+  clearTimeout(newMemberWelcomeTimer);
+  const welcome = document.getElementById("new-member-welcome");
+  if (welcome) welcome.textContent = "";
+});
+
 async function showProfileStep() {
   document.body.classList.add("dashboard-v4");
   document.getElementById("step-login").hidden = true;
@@ -1325,6 +1344,9 @@ consentBtn.addEventListener("click", async () => {
       const body = await res.json();
       throw new Error(formatErrorDetail(body.detail, "Couldn’t save consent."));
     }
+    // Consent is saved. If its answer cannot be read, the dashboard still opens, without the welcome; an account change still stops here.
+    const saved = await res.json().catch((err) => { if (pageIsLocked()) throw err; return null; });
+    if (saved && saved.first_consent === true) showNewMemberWelcome(); // filled a moment after the dashboard opened below is on screen
     await showProfileStep();
   } catch (err) {
     consentError.textContent = (err && err.message) || "Couldn’t save consent.";

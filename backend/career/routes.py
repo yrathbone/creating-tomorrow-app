@@ -134,7 +134,10 @@ async def give_consent(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    if current_user.consent_given_at is None:
+    # True only for the request that records this account's first consent; the page shows its one-time welcome then. The per-person
+    # lock taken at sign-in is held until the commit below, so two requests at once (two tabs) cannot both be first (PostgreSQL).
+    first_consent = current_user.consent_given_at is None
+    if first_consent:
         current_user.consent_given_at = datetime.now(timezone.utc)
         db.add(current_user)
 
@@ -145,7 +148,7 @@ async def give_consent(
 
     db.commit()
     db.refresh(profile)
-    return {"consent_given": True, "career_profile_id": profile.id}
+    return {"consent_given": True, "career_profile_id": profile.id, "first_consent": first_consent}
 
 
 class ExperienceIn(BaseModel):
