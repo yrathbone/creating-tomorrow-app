@@ -188,9 +188,33 @@ Applies to the general and job-targeted builds and their Word files, after every
   neither. A heading of plain organising words ("Tools") needs no history.
 - **A course is not work experience.** A subject word that only a degree or certification holds may not become a job duty, a summary claim of
   experience, or a one-word headline strength. The course itself still prints under Education or Certifications.
-- **Limits:** only saved skills count, not the skills of volunteer or military records (neither is on the résumé yet). A summary can still name
+- **Limits:** only saved skills count, not the transferable skills of volunteer or military records (those records print their duties and
+  achievements, not a skill list). A summary can still name
   a strength in other words; summaries that overstate a role are separate work. Skill names are matched word for word, so a reworded label is
   left off and the saved wording is listed instead; headline and heading words are matched loosely, by their first five letters.
 - **Also not covered:** an approved sentence that only mentions a course ("Completed a course in laminating.") still counts as evidence for the
   summary, job duties, headline and headings, because these compare words, not meaning. A long duty with no full stop and none of the words
   above is listed as the member saved it.
+
+## Military and volunteer service (#730)
+
+Applies to the general and job-targeted builds and their Word files.
+
+- **Own headings, saved words.** Every saved military and volunteer record prints under MILITARY SERVICE or VOLUNTEER SERVICE with its saved
+  organization, role, dates, duties and achievements. Plain code builds these lines after the other checks; the writer never sees or writes
+  them, and a section it drafts itself is dropped. A missing date is left missing. A qualification the member answered No to is still struck.
+- **Not listed as a job.** A saved job that is clearly the same work as one saved record prints only under that heading, with anything extra
+  saved on the job. A job whose own title says it was voluntary ("Food Bank Volunteer", "Volunteer Tutor", "Unpaid Tutor", "(unpaid)")
+  prints under VOLUNTEER SERVICE. "Volunteer Coordinator" and other paid work about volunteers stays a job, and so do unpaid placements
+  ("Unpaid Intern") and family care, whose titles already say they were unpaid.
+- **Nothing is moved on a guess.** "Clearly the same work" means the same organization and role, and a start and an end saved alike on both:
+  the same month and year, or a year alone on both. A job titled as voluntary also matches when both were saved with the same blanks. If
+  anything else could fit (another record, or another job with other dates or duties), nothing is moved or left off: the job stays as it is,
+  the record prints as it is, and the member is asked to check the dates (new wording, awaiting approval). The same entry saved twice counts
+  once. If a service table cannot be read, the member is told those records are not on the resume.
+- **The member chooses.** Both boxes on the build forms start ticked. Unticking one leaves that kind off: no section, and the matching jobs
+  are not given to the writer, so the summary is not written from them either. A saved skill tied to one is still listed. The choice applies
+  to that build.
+- **Limits:** voluntary work saved as a job that neither says so in its title nor has a volunteer record still prints as a job (getting it into
+  the right place on import is separate work). The summary and headline are written without the service records. A record with only a start
+  date prints that date alone.

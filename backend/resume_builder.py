@@ -329,14 +329,10 @@ def standardize_dates(text: str) -> str:
     return f"{text[:m.start()]}{start} – {end}"
 
 
-def normalize_resume(data) -> dict:
-    """The resume as the builder needs it: only text, lists of text, and the known keys. Missing parts are empty (the
-    sections are then simply left out); nothing here changes the words of well-formed data."""
-    d = data if isinstance(data, dict) else {}
-    summary = d.get("summary")
-    summary_items = [clean_text(x).strip() for x in (summary if isinstance(summary, (list, tuple)) else [summary])]
+def _clean_jobs(value) -> list:
+    """Job-shaped entries (a title, a second line and bullets), the empty ones dropped."""
     jobs = []
-    for entry in d.get("experience") or []:
+    for entry in value or []:
         if isinstance(entry, str):
             entry = {"title": entry}
         if not isinstance(entry, dict):
@@ -344,6 +340,21 @@ def normalize_resume(data) -> dict:
         job = {"title": clean_line(entry.get("title")), "subtitle": standardize_dates(clean_line(entry.get("subtitle"))), "bullets": clean_items(entry.get("bullets"))}
         if job["title"] or job["subtitle"] or job["bullets"]:
             jobs.append(job)
+    return jobs
+
+
+def normalize_resume(data) -> dict:
+    """The resume as the builder needs it: only text, lists of text, and the known keys. Missing parts are empty (the
+    sections are then simply left out); nothing here changes the words of well-formed data."""
+    d = data if isinstance(data, dict) else {}
+    summary = d.get("summary")
+    summary_items = [clean_text(x).strip() for x in (summary if isinstance(summary, (list, tuple)) else [summary])]
+    jobs = _clean_jobs(d.get("experience"))
+    service = []
+    for section in d.get("service_sections") or []:
+        entries = _clean_jobs(section.get("entries")) if isinstance(section, dict) else []
+        if entries:
+            service.append({"heading": clean_line(section.get("heading")), "entries": entries})
     extra = []
     for section in d.get("additional_sections") or []:
         if isinstance(section, dict) and clean_items(section.get("items")):
@@ -358,6 +369,7 @@ def normalize_resume(data) -> dict:
         "skills_heading": clean_line(d.get("skills_heading")) or "CORE SKILLS & EXPERTISE",
         "skills_style": d.get("skills_style") if d.get("skills_style") in ("grouped", "columns") else "",  # "" = one column (default)
         "experience": jobs,
+        "service_sections": service,
         "education": clean_items(d.get("education")),
         "certifications": clean_items(d.get("certifications")),
         "additional_sections": extra,
@@ -546,9 +558,8 @@ def build_resume_bytes(data: dict, ats_mode: bool = False, template: str = DEFAU
             end_section_after(doc, last, columns=2, continuous=True)
             doc.sections[-1].start_type = WD_SECTION.CONTINUOUS  # everything after the list is a normal single-column section again
 
-    if resume["experience"]:
-        section_title("PROFESSIONAL EXPERIENCE")
-        for i, job in enumerate(resume["experience"]):
+    def add_jobs(jobs):
+        for i, job in enumerate(jobs):
             p = doc.add_paragraph()
             if i > 0:
                 p.paragraph_format.space_before = Pt(JOB_GAP)
@@ -569,6 +580,14 @@ def build_resume_bytes(data: dict, ats_mode: bool = False, template: str = DEFAU
                     item.paragraph_format.keep_with_next = True
                 elif count == 3 and n == 1:
                     item.paragraph_format.keep_with_next = True
+
+    if resume["experience"]:
+        section_title("PROFESSIONAL EXPERIENCE")
+        add_jobs(resume["experience"])
+
+    for section in resume["service_sections"]:  # military and volunteer service, each under its own heading (#730)
+        section_title(section["heading"])
+        add_jobs(section["entries"])
 
     if resume["education"]:
         section_title("EDUCATION")

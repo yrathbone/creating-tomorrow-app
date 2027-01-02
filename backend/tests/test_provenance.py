@@ -806,7 +806,7 @@ class F_SavedWithTheResume(OwnershipTestCase):
     def test_the_provenance_report_is_saved_in_the_truth_review_only_when_it_changed_something(self):
         report = {"restored": [{"where": "w", "before": "b", "after": "a", "basis": "x"}], "held": [], "skills_removed": [], "notes": [], "count": 1, "message": "m", "items": []}
 
-        def fake_build(profile_text, job_description, confirmed_facts, name, contact, denials, answers_text="", saved_terms=None, credential_records=None, role_records=None, saved_skills=None):
+        def fake_build(profile_text, job_description, confirmed_facts, name, contact, denials, answers_text="", saved_terms=None, credential_records=None, role_records=None, saved_skills=None, service=None):
             return {"resume_data": copy.deepcopy(WRITER_OUTPUT), "role_selection": [], "term_report": [], "ats_match": None, "provenance": report}
 
         with mock.patch("career.routes.build_checked_resume", fake_build):

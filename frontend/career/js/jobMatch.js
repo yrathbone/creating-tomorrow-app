@@ -186,6 +186,10 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
       jobBuildLoadingState.hidden = true;
       jobBuildFormState.hidden = false;
     }
+    for (const id of ["job-include-military", "job-include-volunteer"]) { // (#730) the next account starts with both ticked
+      const box = document.getElementById(id);
+      if (box) box.checked = true;
+    }
     retireJobTarget();
   });
 }
@@ -898,7 +902,8 @@ function isFinishedBuild(data) {
   if (sections.length !== (resume.additional_sections || []).length) return false;
   const listHasContent = [resume.skills, resume.education, resume.certifications]
     .some((list) => (list || []).some((item) => printableItems(item).length > 0));
-  return hasMeaning(printableText(resume.summary)) || jobs.length > 0 || sections.length > 0 || listHasContent;
+  const hasService = Array.isArray(resume.service_sections) && resume.service_sections.length > 0; // (#730) built from saved records
+  return hasMeaning(printableText(resume.summary)) || jobs.length > 0 || sections.length > 0 || listHasContent || hasService;
 }
 
 document.getElementById("job-build-btn").addEventListener("click", async () => {
@@ -921,7 +926,10 @@ document.getElementById("job-build-btn").addEventListener("click", async () => {
     return;
   }
   const snap = jobRequestSnapshot(owner);
-  const buildKey = JSON.stringify([snap, name, contact]); // (#617 D)
+  // (#730) Saved military and volunteer service print unless the member unticks them.
+  const includeService = (kind) => (document.getElementById("job-include-" + kind) || {}).checked !== false;
+  const service = { include_military: includeService("military"), include_volunteer: includeService("volunteer") };
+  const buildKey = JSON.stringify([snap, name, contact, service]); // (#617 D)
   if (jobBuildInFlightKey === buildKey) return; // (#617 D) the same build is already in flight: no second request is sent
   jobBuildInFlightKey = buildKey;
 
@@ -946,6 +954,7 @@ document.getElementById("job-build-btn").addEventListener("click", async () => {
         contact,
         scan_history_id: jobState.scanHistoryId,
         qa_history: jobState.history,
+        ...service,
       }),
     }), JOB_BUILD_UNCERTAIN);
     if (!jobRequestIsCurrent(snap)) return; // (#614) a late reply for another job, account or lock: no display, no focus
@@ -1844,7 +1853,21 @@ function showTruthNotice(prefix, notice) {
     }
     provList.hidden = !provMessage;
   }
-  el.hidden = !(message || heldMessage || restoredMessage || provMessage);
+  // (#730) Saved service that could not be matched to a job, or could not be read.
+  const serviceMessage = notice && typeof notice.service_message === "string" ? notice.service_message : "";
+  show(prefix + "-service-message", serviceMessage);
+  const serviceList = document.getElementById(prefix + "-service");
+  if (serviceList) {
+    serviceList.textContent = "";
+    const items = serviceMessage && Array.isArray(notice.service_items) ? notice.service_items.filter((i) => typeof i === "string" && i) : [];
+    for (const item of items) {
+      const li = document.createElement("li");
+      li.textContent = item;
+      serviceList.appendChild(li);
+    }
+    serviceList.hidden = !items.length;
+  }
+  el.hidden = !(message || heldMessage || restoredMessage || provMessage || serviceMessage);
 }
 
 function resetAppliedBlock() {

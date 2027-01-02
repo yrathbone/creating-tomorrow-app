@@ -76,7 +76,7 @@ test("both resume flows are wired to the saved header and still build from what 
   // the general build reads the saved header, the one place the name and contact details live
   assert.match(general, /const name = \(profileBasics\.display_name \|\| ""\)\.trim\(\);/);
   assert.match(general, /const contact = \(headerContactText\(profileBasics\) \|\| ""\)\.trim\(\);/);
-  assert.match(general, /body: JSON\.stringify\(\{ name, contact \}\)/);
+  assert.match(general, /body: JSON\.stringify\(\{ name, contact, include_military: includeService\("military"\), include_volunteer: includeService\("volunteer"\) \}\)/);
   assert.match(job, /const name = document\.getElementById\("job-build-name"\)\.value\.trim\(\);/);
   const page = fs.readFileSync(path.join(FRONTEND, "..", "login.html"), "utf8");
   assert.ok(page.indexOf("js/profileBasics.js") > page.indexOf("login.js") && page.indexOf("js/profileBasics.js") < page.indexOf("js/generalResume.js"));
