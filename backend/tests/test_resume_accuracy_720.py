@@ -195,6 +195,47 @@ class InventedJobs(Builds):
         self.assertIn(("Page", "City Library — 2019 – 2020", [LIBRARY]), self.jobs(body))
         self.assertIn("Page — City Library — 2019 – 2020", self.told(body))
 
+    def test_a_title_that_drops_or_reorders_words_is_not_the_saved_title(self):
+        # "Assistant to the Manager" is not an "Assistant Manager"
+        self.saved_role(title="Assistant to the Manager")
+        for drafted in ("Assistant Manager", "Manager Assistant"):
+            written = draft(role(drafted, SAVED_ROLE["subtitle"], CLERK), headline=drafted, summary="Catalogued incoming folders.")
+            note = [{"title": drafted, "organization": "Example Archive", "treatment": "full", "reason": "Closest."}]
+
+            def check(body):
+                self.assertEqual([j[0] for j in self.jobs(body)], ["Assistant to the Manager"])
+                for text in self.documents(body):
+                    self.assertNotIn(drafted, text)
+                self.assertIn("now reads: Assistant to the Manager", self.told(body))
+                self.assertEqual([r["title"] for r in body.get("role_selection") or []], ["Assistant to the Manager"] if "role_selection" in body else [])
+
+            self.every_path(written, check, selection=note)
+
+    def test_two_close_titles_at_one_employer_are_not_swapped(self):
+        older = self.saved_role(title="Assistant Manager", description="Opened the store.")
+        self.saved_role(title="Assistant to the Manager", description="Filed the schedule.")
+        with self.Session() as s:
+            s.query(Experience).filter_by(id=older).update({"created_at": datetime(2020, 1, 1)})
+            s.commit()
+        written = draft(role("Assistant Manager", SAVED_ROLE["subtitle"], "Negotiated contracts."),
+                        role("Assistant to the Manager", SAVED_ROLE["subtitle"], "Negotiated contracts."), summary="Records clerk.", skills=())
+
+        def check(body):
+            self.assertEqual([(title, bullets) for title, _, bullets in self.jobs(body)],
+                             [("Assistant Manager", ["Opened the store."]), ("Assistant to the Manager", ["Filed the schedule."])])
+
+        self.every_path(written, check)
+
+    def test_words_the_member_never_saved_are_not_added_to_the_employer(self):
+        self.saved_role()
+        for drafted in ("Example Archive Inc.", "Archive Example", "The Example Archive Company"):
+            written = draft(role("Records Clerk", f"{drafted} — Apr 2021 – Sep 2022", CLERK))
+
+            def check(body):
+                self.assertEqual(self.jobs(body), [("Records Clerk", SAVED_ROLE["subtitle"], [CLERK])])
+
+            self.every_path(written, check)
+
     def test_each_job_is_checked_against_its_own_saved_role(self):
         # "Target" must not be read as "Target Optical", whichever of the two the profile lists first
         optical = self.saved_role(organization="Target Optical", start="2021", end="2022", description="Filed customer prescriptions.")

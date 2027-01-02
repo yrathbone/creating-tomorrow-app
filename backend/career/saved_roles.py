@@ -20,8 +20,22 @@ def _words(text) -> set[str]:
     return set(re.findall(r"\w+", str(text or "").casefold()))  # letters of any script, so two unreadable names are never "the same"
 
 
+def _sequence(text) -> list[str]:
+    return re.findall(r"\w+", str(text or "").casefold())
+
+
+def _wording(title) -> str:
+    """A title as written, ignoring only letter case, spacing, apostrophe style and a closing mark."""
+    return " ".join(str(title or "").replace("\u2019", "'").split()).strip(" .,;:").casefold()
+
+
+def _same_wording(job: dict, record: dict) -> bool:
+    """The only drafted titles that may stay as written. "Assistant Manager" is not "Assistant to the Manager"."""
+    return _wording(job.get("title")) == _wording(record["title"])
+
+
 def _title_key(title) -> list[str]:
-    """A title's words, in any order, plurals and little words aside."""
+    """A title's words, in any order, plurals and little words aside. For finding which saved role is meant, never for what prints."""
     words = re.findall(r"\w+", str(title or "").casefold())
     return sorted(provenance._token(w) for w in words if w not in _LITTLE)
 
@@ -87,10 +101,11 @@ def _heading(record: dict) -> str:
 
 
 def _heading_is_saved(job: dict, record: dict) -> bool:
-    """The drafted line already says only what is saved: the employer, no added place, and the saved dates (or none, when none are saved)."""
+    """The drafted line already says only what is saved: the employer's words in order, at most followed by the saved location, and the saved
+    dates (or none, when none are saved). Finding the role is looser (`_at_employer`); what prints is not."""
     before, dates_agree = _split_heading(job, record)
-    added = _words(before) - _words(record["organization"]) - _words(record.get("location")) - _SUFFIXES
-    return dates_agree and _at_employer(job, record) and not added
+    organization = _sequence(record["organization"])
+    return dates_agree and _sequence(before) in (organization, organization + _sequence(record.get("location")))
 
 
 def _label(title, subtitle) -> str:
@@ -111,9 +126,10 @@ def _tie(jobs: list[dict], records: list[dict]) -> list[int | None]:
         tied[i] = record
         free.remove(record)
 
-    for dated_only in (True, False):  # same title at the same employer; the stint whose dates agree is claimed first
+    # the same title at the same employer. Exact wording claims first, so two close titles are never swapped; then the stint whose dates agree
+    for same, dated_only in ((_same_wording, True), (_same_wording, False), (_same_title, True), (_same_title, False)):
         for i, job in enumerate(jobs):
-            found = [r for r in free if tied[i] is None and _same_title(job, records[r]) and _at_employer(job, records[r])
+            found = [r for r in free if tied[i] is None and same(job, records[r]) and _at_employer(job, records[r])
                      and (not dated_only or _split_heading(job, records[r])[1])]
             if found:  # two jobs can share a heading: the one whose saved lines the draft used
                 take(i, max(_named(records, found), key=lambda r: _drawn_on(job, records[r])))
@@ -184,7 +200,7 @@ def align(resume: dict, records: list[dict], profile_text: str, complete: bool =
     for i, (job, r) in enumerate(zip(jobs, tied)):
         twins = [p for p in tied if r is None and p is not None and _same_title(job, records[p]) and _at_employer(job, records[p])]
         if twins:
-            twin = _named(records, twins)[0]
+            twin = max(_named(records, twins), key=lambda p: _same_wording(job, records[p]))
             split.setdefault(twin, []).extend(job.get("bullets") or [])
             second.add(i)
 
@@ -206,7 +222,7 @@ def align(resume: dict, records: list[dict], profile_text: str, complete: bool =
         if i in second:
             continue
         if r is not None:
-            renamed, reheaded = not _same_title(job, records[r]), not _heading_is_saved(job, records[r])
+            renamed, reheaded = not _same_wording(job, records[r]), not _heading_is_saved(job, records[r])
             if renamed:
                 job["title"] = records[r]["title"]
                 made_up.append(title)
@@ -219,7 +235,7 @@ def align(resume: dict, records: list[dict], profile_text: str, complete: bool =
             put(job, r)
             continue
         report["roles_held"].append({"text": _label(title, line)})
-        if not any(_same_title(job, record) for record in records):
+        if not any(_same_wording(job, record) for record in records):
             made_up.append(title)
         for other in _named(records, [n for n, record in enumerate(records) if _at_employer(job, record)]):
             if other not in used:
@@ -248,6 +264,13 @@ def keep_saved_lines(resume: dict, records: list[dict], printed: list[int], draf
 
 
 def saved_selection(selection: list, records: list[dict]) -> list:
-    """The writer's note on which roles it kept, without entries for roles the member never saved."""
-    return [s for s in selection or [] if isinstance(s, dict)
-            and any(_same_title(s, record) and _employer(record) <= _words(s.get("organization")) for record in records)]
+    """The writer's note on which roles it kept, shown beside a targeted result: only saved roles, under their saved title and employer."""
+    shown = []
+    for entry in selection or []:
+        if not isinstance(entry, dict):
+            continue
+        meant = [r for r in records if _same_title(entry, r) and _employer(r) <= _words(entry.get("organization"))]
+        if meant:
+            record = max(meant, key=lambda r: (_same_wording(entry, r), len(_employer(r))))
+            shown.append({**entry, "title": record["title"], "organization": record["organization"]})
+    return shown
