@@ -186,6 +186,25 @@ class AQuestionAlreadyAnsweredIsNotAskedAgain(unittest.TestCase):
             with self.subTest(again=again):
                 self.assertEqual(kept([ask("q2", again)], [told("q1", "Have you used a CRM?", "no")]), [])
 
+    def test_examples_in_the_answered_question_do_not_reopen_it_when_they_are_left_out(self):
+        for first in (
+            "Have you handled cash (for example, at a register)?",
+            "Have you handled cash, e.g. at a register?",
+            "Have you handled cash? For example, at a register.",
+        ):
+            with self.subTest(first=first):
+                self.assertEqual(kept([ask("q2", "Have you handled cash?")], [told("q1", first, "skip")]), [])
+        # Two different sets of examples may be asking about two different things.
+        history = [told("q1", "Have you operated equipment (such as a forklift)?", "no")]
+        self.assertEqual(kept([ask("q2", "Have you operated equipment (such as a pallet jack)?")], history), ["q2"])
+
+    def test_a_no_about_one_role_is_not_a_no_about_another(self):
+        history = [told("q1", "Have you trained staff in your previous role?", "no")]
+        for other in ("Have you trained staff in your current role?", "Have you trained staff?"):
+            with self.subTest(other=other):
+                self.assertEqual(kept([ask("q2", other)], history), ["q2"])
+        self.assertEqual(kept([ask("q2", "Did you train staff in your previous job?")], history), [])
+
     def test_names_that_differ_only_in_punctuation_stay_different(self):
         history = [told("q1", "Have you used C?", "no")]
         self.assertEqual(kept([ask("q2", "Have you used C++?"), ask("q3", "Have you used C#?")], history), ["q2", "q3"])
@@ -238,6 +257,23 @@ class AFollowUpStillGetsThrough(unittest.TestCase):
     def test_one_more_detail_question_may_follow_a_vague_detail_answer(self):
         history = [told("q1", self.PARENT, "yes"), told("q2", "What did you do when you trained new staff?", "helped", "detail", "q1")]
         self.assertEqual(kept([ask("q3", "How many people did you help train?", "detail", "q2")], history), ["q3"])
+
+    def test_the_same_detail_words_are_not_asked_again_anywhere_in_one_chain(self):
+        history = [
+            told("q1", self.PARENT, "yes"),
+            told("q2", "What did you do when you trained new staff?", "Showed them the till", "detail", "q1"),
+            told("q3", "How often did you train new staff?", "Weekly", "detail", "q2"),
+        ]
+        for follow_up_to in ("q1", "q2", "q3"):
+            for again in ("How often did you train new staff?", "What did you do when you trained new staff?", self.PARENT):
+                with self.subTest(follow_up_to=follow_up_to, again=again):
+                    self.assertEqual(kept([ask("q4", again, "detail", follow_up_to)], history), [])
+
+    def test_a_follow_up_chain_that_points_at_itself_or_at_nonsense_is_survived(self):
+        loop = [told("q1", self.PARENT, "yes", "detail", "q2"), told("q2", "How many?", "six", "detail", "q1")]
+        junk = [told("q1", self.PARENT, "yes", "detail", {"not": "an id"}), {**told("q2", "How many?", "six"), "id": ["q2"]}]
+        for history in (loop, junk):
+            self.assertEqual(kept([ask("q3", "How long did you do that for?", "detail", "q1")], history), ["q3"])
 
     def test_no_detail_question_follows_a_no_or_a_skip(self):
         for answer in ("no", "skip"):
@@ -300,6 +336,29 @@ class WorkAlreadyOnRecordIsNotAskedAbout(unittest.TestCase):
         record = ON_RECORD.replace("CERTIFICATIONS:\n(none recorded yet)", "CERTIFICATIONS:\n- CPR Certification — Example Provider (2025)")
         self.assertEqual(kept([ask("q1", "Do you have CPR certification?"), ask("q2", "Are you CPR certified?")], on_record=record), [])
         self.assertEqual(kept([ask("q3", "Do you have forklift certification?")], on_record=record), ["q3"])
+
+    def test_a_line_about_being_taught_does_not_say_they_taught_others(self):
+        question = "Have you trained colleagues on Excel?"
+        for line in (
+            "Trained by colleagues on Excel.",
+            "Successfully trained by colleagues on Excel.",
+            "Excel taught by colleagues.",
+            "Trained in Excel alongside new colleagues.",
+        ):
+            with self.subTest(line=line):
+                record = "EXPERIENCE:\n- Aide at Example (2024)\n  * " + line
+                self.assertEqual(kept([ask("q1", question)], on_record=record), ["q1"])
+        for line, doing in (
+            ("Hired as the first receptionist.", "Have you hired a receptionist?"),
+            ("Awarded Employee of the Month.", "Have you awarded Employee of the Month?"),
+        ):
+            with self.subTest(line=line):
+                record = "EXPERIENCE:\n- Aide at Example (2024)\n  * " + line
+                self.assertEqual(kept([ask("q1", doing)], on_record=record), ["q1"])
+        record = "EXPERIENCE:\n- Aide at Example (2024)\n  * Trained by colleagues on Excel."
+        self.assertEqual(kept([ask("q2", "Have you been trained by colleagues on Excel?")], on_record=record), [])
+        record = "EXPERIENCE:\n- Aide at Example (2024)\n  * Trained colleagues on Excel.\n  * Certified in CPR by a local provider."
+        self.assertEqual(kept([ask("q3", question), ask("q4", "Are you CPR certified?")], on_record=record), [])
 
     def test_part_of_a_longer_name_counts_only_when_it_carries_its_first_word(self):
         record = "CERTIFICATIONS:\n- Forklift Operator Safety Certification — Example Provider"

@@ -24,7 +24,7 @@ _FRAMING = tuple(
         (r"\b(each|every) (week)\b", "weekly"),
         (r"\b(each|every) (month)\b", "monthly"),
         (r"\bin (any|one|some) of your (roles|jobs|positions)\b", " "),
-        (r"\bin (your|that|this|any) (current |previous |past )?(role|job|position|capacity)\b", " "),
+        (r"\bin (your|that|this|any) ((current|previous|past) )?(role|job|position|capacity)\b", r" \2 "),  # "previous" stays
         (r"\bas part of (your|any|that|this|the) (role|job|work|position)\b", " "),
         (r"\b(at any point|at some point|at all|at work|on the job|in the past)\b", " "),
         (r"\beven (briefly|once|a little|occasionally)\b", " "),
@@ -42,9 +42,18 @@ _FRAMING = tuple(
 _EXAMPLES = re.compile(r"\([^)]*(\be\.g\.|\b(for example|for instance|such as|like)\b)[^)]*\)|[,:?]?\s*(\be\.g\.|\bfor (example|instance)\b).*$")
 
 # "Have you been trained?" is not "Have you trained?". The words below it that name a state, not something received, are left out.
+# A line of work often drops the "was": "Trained by a manager", "Trained in food safety", "Excel taught by colleagues".
+_TAUGHT = "trained|taught|shown|coached|mentored|instructed|educated|briefed|oriented|onboarded"
+_DONE_TO = (
+    "supervised|managed|guided|reviewed|evaluated|audited|observed|assessed|interviewed|selected|chosen|promoted|awarded|nominated|"
+    "recognized|appointed|hired|invited|asked|assigned|given|sent|told|recommended|approved"
+)
 _RECEIVED = re.compile(
     r"\b(been|being|was|were|get|got|gotten)\s+(you\s+)?((ever|formally)\s+)?(?!(certified|licensed|experienced|interested|skilled|qualified)\b)"
     r"(\w+ed|taught|shown|given|sent|chosen|told|made)\b"
+    rf"|^\W*(\w+ly\s+)?({_TAUGHT})\s+(by|on|in|at|under|as|with)\b"
+    r"|^\W*(\w+ly\s+)?((hired|promoted|appointed|selected|chosen|nominated|invited|asked|assigned)\s+(as|to|for)|awarded|named|honou?red)\b"
+    rf"|\b({_TAUGHT}|{_DONE_TO})\s+by\b"
 )
 
 # A question or one line of work is far shorter than this. Without the bound, and without collapsing long gaps, text from the browser
@@ -208,24 +217,41 @@ def _declined(entry: dict) -> bool:
     return str(entry.get("answer") or "").strip().lower() in ("", "no", "skip")
 
 
+def _chain_start(question_id, answered: dict):
+    """The id of the question a run of follow-ups started from. `answered` maps the ids of the history to its entries."""
+    seen = set()
+    while isinstance(question_id, str) and question_id not in seen:
+        seen.add(question_id)
+        above = answered.get(question_id, {}).get("follow_up_to")
+        if not isinstance(above, str):
+            break
+        question_id = above
+    return question_id
+
+
 def _already_asked(question: dict, history: list, on_record: str) -> bool:
     text = question.get("question")
     meaning, plain = _meaning(text), _meaning(text, without_examples=True)
+
+    def asks_the_same(entry: dict) -> bool:
+        # Examples may be left out of either side. Two different sets of examples are left to stand as two questions.
+        earlier = _meaning(entry.get("question"))
+        return bool(meaning) and (earlier in (meaning, plain) or _meaning(entry.get("question"), without_examples=True) == meaning)
+
     target = question.get("follow_up_to")
     parent = next((e for e in history if target is not None and e.get("id") == target), None)
     if parent is not None and _declined(parent):
         return True  # nothing follows a No, a Skip or an empty detail box
     if question.get("type") != "detail":
-        if meaning and any(_meaning(e.get("question")) in (meaning, plain) for e in history):
-            return True
-        return _on_record(meaning, on_record)
+        return any(asks_the_same(e) for e in history) or _on_record(meaning, on_record)
 
-    # A detail question. The same words may be asked about two different answers, so it is compared within its own follow-up chain.
+    # A detail question. The same words may be asked about two unrelated answers, so it is compared within its own follow-up chain.
+    answered = {e["id"]: e for e in history if isinstance(e.get("id"), str)}
+    start = _chain_start(target, answered)
     for entry in history:
-        same_target = target is not None and entry.get("follow_up_to") == target and entry.get("type") == "detail"
-        if same_target and _declined(entry):
+        if target is not None and entry.get("follow_up_to") == target and entry.get("type") == "detail" and _declined(entry):
             return True  # the person passed on the detail already
-        if meaning and (same_target or target is None or entry is parent) and _meaning(entry.get("question")) in (meaning, plain):
+        if (target is None or _chain_start(entry.get("id"), answered) == start) and asks_the_same(entry):
             return True
     subject = meaning - _ASKING
     return bool(subject) and any(
