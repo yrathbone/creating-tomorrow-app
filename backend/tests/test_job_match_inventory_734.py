@@ -274,6 +274,54 @@ class InterviewFacts(unittest.TestCase):
         self.assertEqual(ri.interview_facts(facts, history), facts[1:])
 
 
+def gap_fit(requirement, statement):
+    one = {"requirements_met": [], "required_qualification_gaps": [gap(requirement, "required")]}
+    return compute_job_fit(one, [{"category": requirement, "bullet_text": statement}])["pct"]
+
+
+class WhatCodexFoundInRoundOne(unittest.TestCase):
+    DENIED = "Never used Python, Java and SQL."
+    CLEAN = "Processed returns with no errors and balanced the drawer."
+
+    def test_a_denial_reaches_every_item_listed_after_it(self):
+        lines = ri._profile_lines(f"EXPERIENCE:\n- Clerk at Example (2022)\n  * {self.DENIED}\n  * {self.CLEAN}\n")
+        for requirement in ("Python", "Java", "SQL"):
+            with self.subTest(requirement):
+                self.assertEqual(ri.evidence_level(requirement, self.DENIED, lines), "missing")
+                self.assertEqual(gap_fit(requirement, self.DENIED), 0)
+        # "no errors" denies errors, not what they did next
+        self.assertEqual(ri.evidence_level("Cash balancing", self.CLEAN, lines), "met")
+
+    def test_the_question_does_not_state_the_work_for_the_member(self):
+        history = [asked("q1", "Invoice reconciliation", "yes"),
+                   asked("q2", "Invoice reconciliation", "I filed invoices in folders.", "detail", "q1")]
+        for statement in ("Reconciled invoices against payments each Friday.", "Reconciled invoices.", "Filed invoices in folders each Friday.",
+                          "Filed 500 invoices."):
+            with self.subTest(statement):
+                self.assertEqual(ri.interview_facts([drafted(statement, "q2")], history), [])
+        self.assertEqual(len(ri.interview_facts([drafted("Filed invoices in folders.", "q2")], history)), 1)
+        history[1]["answer"] = "I never reconciled; I filed invoices."
+        self.assertEqual(ri.interview_facts([drafted("Reconciled invoices.", "q2")], history), [])
+
+    def test_an_answer_that_only_adds_detail_leaves_the_question_to_name_the_work(self):
+        history = [asked("q1", "Invoice reconciliation", "yes", question="Have you done invoice reconciliation?"),
+                   asked("q2", "Invoice reconciliation", "Every Friday, for two years.", "detail", "q1")]
+        self.assertEqual(len(ri.interview_facts([drafted("Reconciled invoices each Friday for 2 years.", "q2")], history)), 1)
+        self.assertEqual(ri.interview_facts([drafted("Reconciled invoices daily.", "q2")], history), [])
+
+    def test_either_side_of_a_choice_meets_it(self):
+        posting = "Requires Python or SQL."
+        two = report(met_rows=[], gaps=[gap(r, "required", source_excerpt="Python or SQL") for r in ("Python", "SQL")], strengths=[])
+        one = report(met_rows=[], gaps=[gap("Python or SQL", "required")], strengths=[])
+        for label, raw in (("two rows", two), ("one row", one)):
+            checked = graded(raw, posting, "")[0]
+            for statement, pct in (("Used SQL to query customer records.", 100), ("Used Python for reports.", 100), ("Filed papers.", 0)):
+                with self.subTest(label, statement=statement):
+                    fact = {"category": "Python or SQL", "bullet_text": statement}
+                    self.assertEqual(compute_job_fit(checked, [fact])["pct"], pct)
+        self.assertEqual(gap_fit("Degree or equivalent experience", "Gained equivalent experience."), 0)  # not two choices
+
+
 class ThroughTheRoutes(OwnershipTestCase):
     def setUp(self):
         super().setUp()

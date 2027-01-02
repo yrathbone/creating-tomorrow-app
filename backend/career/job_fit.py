@@ -169,7 +169,8 @@ _GENERIC_ROOTS = {_root(w) for w in _GENERIC_WORDS}
 _SYNONYMS = {_root("programming"): {_root(w) for w in ("script", "scripts", "scripting", "code", "coding")}}
 # (#734) The same accounting work in other words ("balanced billing statements against payments" is invoice reconciliation), and noun forms the
 # light stemmer does not meet ("reconciliation" and "reconciled"). A short, reviewable list: anything not on it still needs the same words.
-for _group in (("reconciliation", "reconcile", "reconciled", "reconciling", "balanced", "balancing"), ("invoice", "invoices", "billing", "bill")):
+for _group in (("reconciliation", "reconcile", "reconciled", "reconciling", "balanced", "balancing", "matched", "matching"),
+               ("invoice", "invoices", "billing", "bill")):
     for _word in _group[:2]:
         _SYNONYMS.setdefault(_root(_word), set()).update(_root(w) for w in _group if _root(w) != _root(_word))
 # (#623) An application or app is programming only when the candidate built it: "Developed Python applications" shows Python programming,
@@ -203,9 +204,9 @@ _DATED_OBJECT = re.compile(r"\bnext\s+years?'s\b")
 
 
 def _segments(statement: str) -> list[tuple[list[str], str]]:
-    """(#622, #623, #625) The words of each clause, with the word that joined it to the clause before it: "and" or "or", or "" when the clause
-    starts a part. "and SQL" in "Never used Python and SQL" is a coordinated object. A clause ends at punctuation or at a contrast word;
-    "and" and "or" only join objects."""
+    """(#622, #623, #625) The words of each clause, with what joined it to the clause before it: "and" or "or", "," after a comma (#734), or ""
+    when a sentence or a contrast starts it. "and SQL" in "Never used Python and SQL" is a coordinated object. A clause ends at punctuation or
+    at a contrast word; "and" and "or" only join objects."""
     text = _DATED_OBJECT.sub(" nextobject ", (statement or "").replace("\u2019", "'").lower())
     text = _RD.sub("rnd", text.replace("'", ""))
     out: list[tuple[list[str], str]] = []
@@ -222,8 +223,12 @@ def _segments(statement: str) -> list[tuple[list[str], str]]:
         else:
             out.append((words, joiner))
 
-    for part in _CLAUSE_BREAK.split(text):
-        joiner = ""
+    comma = False
+    for number, part in enumerate(re.split(f"({_CLAUSE_BREAK.pattern})", text)):
+        if number % 2:  # the break itself
+            comma = part == ","
+            continue
+        joiner = "," if comma else ""
         last = 0
         for match in _CONJUNCT.finditer(part):
             add(_WORD.findall(part[last:match.start()]), joiner)
@@ -240,7 +245,7 @@ def _alternative_clauses(segments: list[tuple[list[str], str]]) -> set[int]:
     out: set[int] = set()
     start = 0
     for index in range(1, len(segments) + 1):
-        if index == len(segments) or segments[index][1] == "":
+        if index == len(segments) or segments[index][1] in ("", ","):
             if any(joiner == "or" for _, joiner in segments[start:index]):
                 out.update(range(start, index))
             start = index
@@ -430,6 +435,37 @@ def _starts_predicate(words: list[str]) -> bool:
     return bool(words) and words[0] in _PREDICATE_STARTS
 
 
+# (#734) Words ending in "ed" that describe the next word and are not something the candidate did.
+_ED_ADJECTIVES = {"advanced", "automated", "based", "certified", "combined", "detailed", "experienced", "licensed", "limited", "mixed",
+                  "related", "shared", "skilled", "specialized", "integrated", "qualified"}
+
+
+def _past_action(word: str) -> bool:
+    return word in _IRREGULAR_PAST or word.endswith("ed") and word not in _ED_ADJECTIVES
+
+
+def _carries(words: list[str], joiner: str, negated: bool) -> bool:
+    """(#623, #734) Whether what blocked the clause before reaches this one: it is joined on and opens no claim of its own. After "never" or
+    "did not" every listed item is denied. After "no errors", "reconciled the drawer" is still a thing the candidate did."""
+    return bool(joiner) and not _starts_predicate(words) and (negated or not (words and _past_action(words[0])))
+
+
+def clear_clauses(statement: str, blocks) -> tuple[list[list[str]], list[list[str]]]:
+    """(#734) (kept, dropped): the clauses of a statement that may be evidence, and those `blocks` rejects or an earlier denial or rejection
+    reaches."""
+    kept: list[list[str]] = []
+    dropped: list[list[str]] = []
+    blocked = negated = False
+    for words, joiner in _segments(statement):
+        if blocked and _carries(words, joiner, negated):
+            dropped.append(words)
+            continue
+        hit = bool(blocks(words))
+        blocked, negated = hit or _has_denial(words), bool(set(words) & _VERBAL_NEGATION)
+        (dropped if hit else kept).append(words)
+    return kept, dropped
+
+
 def _in_denial_scope(words: list[str], j: int) -> bool:
     """(#623) Whether the word at j is denied: a verbal negation ("was not used") reaches the whole clause, and any other denial word
     ("without", "no", "lack") reaches the words after it."""
@@ -504,18 +540,20 @@ def _fact_shows(requirement: str, fact) -> str | None:
     shown = None
     segments = _segments(statement)
     alternatives = _alternative_clauses(segments)  # (#626) clauses of an "or" part show neither alternative
-    blocked: str | None = None  # why the clause before an "and" or "or" was not evidence; its coordinated objects inherit that reason
+    blocked: str | None = None  # why the clause before an "and", "or" or comma was not evidence; its coordinated objects inherit that reason
+    negated = False  # (#734) that clause said "never", "not" or the like
     group: list[str] = []  # (#624) the words of one predicate: its clause and the coordinated objects that add to it
     parts: list[list[str]] = []  # (#734) the same words, clause by clause
     for index, (words, joiner) in enumerate(segments):
         if index in alternatives:
             continue
-        if joiner and blocked and not _starts_predicate(words):
-            continue  # "Never used Python and SQL": the object "SQL" is denied too
+        if blocked and _carries(words, joiner, negated):
+            continue  # "Never used Python, Java and SQL": the listed objects are denied too
         reason = _block_reason(words, components, learning_named)
         # Any denial word carries to the objects after "and" or "or", even one whose scope does not name the requirement ("Never used
         # Python and SQL" carries "never" to "SQL"). It is conservative: "Used Python without errors and SQL" also leaves SQL open.
         blocked = reason or ("denied" if _has_denial(words) else None)
+        negated = bool(set(words) & _VERBAL_NEGATION)
         if reason:
             group, parts = [], []
             continue
@@ -540,9 +578,21 @@ def _fact_shows(requirement: str, fact) -> str | None:
     return shown
 
 
+# (#734) What follows "or" here does not name a second choice.
+_NOT_A_CHOICE = re.compile(r"^(?:equivalent|related|similar|comparable|other)\b", re.I)
+
+
+def _choices(requirement: str) -> list[str]:
+    """(#734) "Python or SQL" offers a choice: either side meets it. "A degree or equivalent experience" stays one requirement."""
+    sides = [side.strip(" ,") for side in re.split(r"\s+(?:and\s*/\s*or|or)\s+", _PAREN.sub(" ", requirement or "").strip(), flags=re.I)]
+    if len(sides) == 2 and not any(_NOT_A_CHOICE.match(s) for s in sides) and all(1 <= len(_components(s)) <= 3 for s in sides):
+        return sides
+    return [requirement]
+
+
 def _confirmed(requirement: str, confirmed_facts: list[dict]) -> str | None:
     """A gap the candidate confirmed in the interview or typed for this resume, judged by the fact's own statement (see _fact_shows)."""
-    shown = {_fact_shows(requirement, fact) for fact in confirmed_facts or []}
+    shown = {_fact_shows(choice, fact) for choice in _choices(requirement) for fact in confirmed_facts or []}
     return "met" if "met" in shown else "partial" if "partial" in shown else None
 
 

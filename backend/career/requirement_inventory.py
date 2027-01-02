@@ -55,6 +55,19 @@ _LEARNING = jf._LEARNING_WORDS | jf._CREDENTIAL_WORDS | {"degree", "degrees", "b
                                                          "graduate", "associate", "associates", "major", "coursework"}
 _MODIFIERS = {"excellent", "strong", "good", "great", "proven", "demonstrated", "solid", "basic", "advanced"}
 _FUTURE = {"will", "intend", "intends", "intending", "hope", "hopes", "hoping", "aim", "aims", "aiming", "aspiring"}
+# Words in a drafted sentence that join its claim together and add nothing to it.
+_JOINS = {jf._root(w) for w in ("against", "each", "every", "per", "their", "its", "our", "into", "onto", "while", "during", "through",
+                                "across", "within", "between", "then", "also", "various", "multiple")}
+_LEADS_IN = {"i", "we", "was", "am", "is", "are", "were", "been", "responsible", "for", "in", "charge", "of", "the", "a", "an"}
+# Figures and how often: never the writer's to add. Each form of one meets the others ("daily", "every day").
+_FIGURES = {**{w: str(i) for i, w in enumerate(("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 1)},
+            **{w: base for base in ("day", "week", "month", "night", "quarter", "year") for w in (base, base + "s", base + "ly")},
+            "daily": "day", "annually": "year", "annual": "year", "dozen": "dozen", "dozens": "dozen", "hundred": "hundred",
+            "hundreds": "hundred", "thousand": "thousand", "thousands": "thousand",
+            **{w: day for day in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday") for w in (day, day + "s")}}
+# "I did it every Friday" states no action of its own: it adds detail to what the question named.
+_EMPTY_VERBS = {"did", "do", "does", "was", "were", "am", "is", "are", "have", "had", "has", "been", "would", "could", "usually", "also"}
+_ING_NOUNS = {"during", "morning", "evening", "thing", "something", "everything", "anything", "nothing", "spring", "king", "ring"}
 _NO_ANSWER = {"", "no", "skip", "none", "n a", "na", "not really", "i dont know", "dont know", "not sure"}
 
 
@@ -160,6 +173,22 @@ def _profile_lines(profile_text: str) -> list[tuple[str, str]]:
     return out
 
 
+def _positive_clauses(texts: list[str], blocks, components: list[str]) -> list[list[str]]:
+    """The clauses of the member's words that may show something. Where what is named was denied, or listed after a denial ("never used Python
+    and SQL"), only a clause that names it without "not" or "never" counts."""
+    kept, dropped = [], []
+    for text in texts:
+        ok, out = jf.clear_clauses(text, blocks)
+        kept, dropped = kept + ok, dropped + out
+
+    def names(words: list[str]) -> bool:
+        return any(jf._covers({jf._root(w) for w in words}, c) for c in components)
+
+    if any(names(words) for words in dropped):
+        kept = [words for words in kept if names(words) and not set(words) & jf._VERBAL_NEGATION]
+    return kept
+
+
 def evidence_level(requirement: str, quote: str, lines: list[tuple[str, str]]) -> str:
     """"met", "partial" or "missing": the most a quote from the profile can show for this requirement. It is never raised above what the
     writer proposed; whether the words mean the requirement is the writer's judgement."""
@@ -173,11 +202,9 @@ def evidence_level(requirement: str, quote: str, lines: list[tuple[str, str]]) -
         return "missing"  # a course or degree is not work done
     if kinds == {"title"} and not ({"year", "years"} & need or _roots(requirement) <= _roots(quote)):
         return "missing"  # a job title alone shows no particular duty or credential
-    segments = [words for words, _ in jf._segments(quote)]
     learning_named = bool(need & _LEARNING)
-    own = [words for words in segments
-           if not (jf._denied(words, components) or jf._about_someone_else(words) or jf._light(words, learning_named)
-                   or set(words) & (_FUTURE | jf._NOT_CURRENT))]
+    own = _positive_clauses([quote], lambda words: jf._denied(words, components) or jf._about_someone_else(words)
+                            or jf._light(words, learning_named) or set(words) & (_FUTURE | jf._NOT_CURRENT), components)
     if not own:
         return "missing"
     year = jf._expiry_for(_ordered(quote), components)[0] if need & jf._CREDENTIAL_WORDS else None
@@ -305,9 +332,54 @@ def match_the_grade(report, fit: dict | None) -> None:
         report["match_level"] = level
 
 
+def _stem(word: str) -> str:
+    return _SAME_AS.get(jf._root(word), jf._root(word))
+
+
+def _figures(text) -> set[str]:
+    return {_FIGURES.get(w, w) for w in _plain(text).split() if w.isdigit() or w in _FIGURES}
+
+
+def _states_an_action(words: list[str]) -> bool:
+    """Whether a clause of an answer says what the member did, as "I filed them" or "filing invoices" does and "every Friday" does not."""
+    for i, word in enumerate(words):
+        if word in ("i", "we"):
+            after = next((w for w in words[i + 1:] if not w.endswith("ly")), "")
+            if after and after not in _EMPTY_VERBS:
+                return True
+        elif (word in jf._ACTION_VERBS | jf._ASSIST_WORDS | jf._LIGHT_WORDS | jf._IRREGULAR_PAST
+              or len(word) > 4 and word.endswith(("ed", "ing")) and word not in _ING_NOUNS):
+            return True
+    return False
+
+
+def _actions(statement: str) -> set[str]:
+    """The stems of what a drafted sentence says the member did: its first verb, and the verb of each part joined to it."""
+    out = set()
+    for number, (words, _) in enumerate(jf._segments(statement)):
+        word = next((w for w in words if w not in _LEADS_IN and not w.endswith("ly")), "")
+        if word and (number == 0 or jf._past_action(word) or word in jf._ACTION_VERBS | jf._ASSIST_WORDS):
+            out.add(_stem(word))
+    return out
+
+
+def _answers_state(statement: str, clauses: list[list[str]], affirmed: list[str]) -> bool:
+    """Whether the member's own words (the clauses of their answers that may show something) support the drafted sentence. What it says they
+    did must be their verb or an equivalent one; only where the answers add detail and no action of their own does the question they said yes
+    to supply it. A figure or a day must be theirs, and no more than one other word may be new."""
+    answered = " ".join(word for words in clauses for word in words)
+    theirs = {_stem(w) for words in clauses for w in words}
+    if not any(_states_an_action(words) for words in clauses):
+        theirs |= {_stem(w) for w in _ordered(" ".join(affirmed))}
+    if not _actions(statement) <= theirs or not _figures(statement) <= _figures(" ".join([answered, *affirmed])):
+        return False
+    new = _roots(statement) - _roots(answered) - _roots(" ".join(affirmed)) - _JOINS - _actions(statement)
+    return len({w for w in new if _FIGURES.get(w, w) not in _figures(statement)}) <= 1
+
+
 def interview_facts(facts, history) -> list:
     """The drafted facts that the member's own answers support. Each must name the questions it came from; none of them may be a "no" or a
-    skip, one must be answered in the member's words, and those words (with the questions asked) must be about the fact and not deny it.
+    skip, one must be answered in the member's words, and those words must state what the sentence says (_answers_state) and not deny it.
     Where the answer says they helped or watched and the sentence does not, the fact is marked so that it earns no more than that."""
     answers = {h.get("id"): h for h in history or [] if isinstance(h, dict) and isinstance(h.get("id"), str)}
     kept = []
@@ -325,17 +397,11 @@ def interview_facts(facts, history) -> list:
         if not said:
             continue  # a bare "yes" states nothing
         statement = str(fact.get("bullet_text", ""))
-        about = _roots(statement)
-        asked = _roots(" ".join(f"{c.get('question', '')} {c.get('category', '')}" for c in cited))
-        clauses = [words for answer in said for words, _ in jf._segments(answer)]
-        if not about & (asked | set().union(*(_roots(a) for a in said))):
-            continue
+        affirmed = [str(c.get("question", "")) for c in cited
+                    if c.get("type") != "detail" and str(c.get("answer", "")).strip().lower() == "yes"]
         components = jf._components(statement)
-        denied = [words for words in clauses if jf._denied(words, components)]
-        own = [words for words in clauses
-               if not (words in denied or jf._about_someone_else(words) or set(words) & _FUTURE)]
-        # after a denial ("never did reconciliation, I only filed them"), only words that affirm this very thing count
-        if not own or denied and not any(about & _roots(" ".join(words)) for words in own):
+        own = _positive_clauses(said, lambda w: jf._denied(w, components) or jf._about_someone_else(w) or set(w) & _FUTURE, components)
+        if not own or not _answers_state(statement, own, affirmed):
             continue
         doing = [words for words in own if not jf._light(words, False)]
         if not doing and not jf._light(_ordered(statement), False):

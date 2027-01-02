@@ -119,11 +119,13 @@ The comparison's requirement lists are the writer's proposal. Plain code checks 
 
 - **Every requirement, once.** Lines under a "Requirements" or "Preferred" heading, and what follows "requires", "must have", "prefers" and the
   like, must each be named by a row. The posting's own word settles required or preferred. A repeated row counts once, and "X or Y" is one
-  requirement. An omitted requirement, an invented one, or one listed with two results means **no grade**: the page says it is not graded.
+  requirement that either side meets. An omitted requirement, an invented one, or one listed with two results means **no grade**: the page says it is not graded.
 - **Evidence.** A met or partial row needs words from the member's own profile. A job title alone (unless the requirement is the role itself),
-  a course or degree (unless one is asked for), observing, a denial or an expired credential shows nothing. Helping shows part.
+  a course or degree (unless one is asked for), observing, a denial or an expired credential shows nothing. A denial reaches every item listed
+  after it ("never used Python, Java and SQL"), also where the scorer reads a confirmed fact. Helping shows part.
 - **Interview answers.** A drafted fact counts, and is offered for printing, only when it names the questions it came from, none was answered
-  "no" or skipped, and the member's own words say it. Where they said they helped, it earns part, until they reword it themselves.
+  "no" or skipped, and the member's own words say it: its verb (or an equivalent), figures and days must be theirs. The question supplies the
+  verb only where the answer just adds detail ("every Friday"). Where they said they helped, it earns part, until they reword it themselves.
 - **One result.** The grade, match level and gap list come from the checked lists. The writer's sentence is kept only when it agrees with them.
 - **Limits:** a posting written as plain prose has no requirement line to check, and whether a real quote shows a requirement in other words is
   the writer's judgement. In the interview, equivalent wording counts only for a short list of word pairs. The three new member-facing strings
