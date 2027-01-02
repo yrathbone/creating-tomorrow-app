@@ -205,6 +205,23 @@ class AQuestionAlreadyAnsweredIsNotAskedAgain(unittest.TestCase):
                 self.assertEqual(kept([ask("q2", other)], history), ["q2"])
         self.assertEqual(kept([ask("q2", "Did you train staff in your previous job?")], history), [])
 
+    def test_and_is_not_or(self):
+        for first, other in (
+            ("Have you trained and supervised staff?", "Have you trained or supervised staff?"),
+            ("Have you opened or closed the store?", "Have you opened and closed the store?"),
+            ("Have you managed health and safety?", "Have you managed health or safety?"),
+        ):
+            with self.subTest(other=other):
+                self.assertEqual(kept([ask("q2", other)], [told("q1", first, "no")]), ["q2"])
+
+    def test_a_joining_word_written_another_way_is_still_the_same_question(self):
+        for first, again in (
+            ("Have you managed health and safety?", "Have you managed health & safety?"),
+            ("Have you trained new staff?", "And have you trained new staff?"),
+        ):
+            with self.subTest(again=again):
+                self.assertEqual(kept([ask("q2", again)], [told("q1", first, "no")]), [])
+
     def test_the_same_words_in_another_order_are_another_question(self):
         for first, other in (
             ("Have you managed staff training?", "Have you trained management staff?"),
@@ -354,6 +371,27 @@ class AFollowUpStillGetsThrough(unittest.TestCase):
         self.assertEqual(kept([ask("q3", "Roughly what number of people did you train?", "detail", "q1")], history), [])
         self.assertEqual(kept([ask("q3", "Can you say more about that?", "detail", "q2")], history), [])
 
+    def test_a_skipped_detail_question_does_not_silence_a_different_follow_up(self):
+        history = [told("q1", self.PARENT, "yes"), told("q2", "How many did you train?", "", "detail", "q1")]
+        for text in ("What topics did you cover with them?", "How did you train them?", "How often did you train new staff?"):
+            with self.subTest(text=text):
+                self.assertEqual(kept([ask("q3", text, "detail", "q1")], history), ["q3"])
+
+    def test_the_skipped_words_are_not_asked_again_about_the_same_answer(self):
+        history = [told("q1", self.PARENT, "yes"), told("q2", "How often did you do this?", "skip", "detail", "q1")]
+        # The browser sends ids; an entry without one still counts for the answer it followed.
+        without_id = [history[0], {**history[1], "id": None}]
+        for again in ("How often did you do this?", "How frequently did you do this?", "Roughly how often did you do this?"):
+            for name, sent in (("with id", history), ("without id", without_id)):
+                with self.subTest(again=again, history=name):
+                    self.assertEqual(kept([ask("q3", again, "detail", "q1")], sent), [])
+
+    def test_counting_people_hours_or_schedules_is_not_counting_the_thing_alone(self):
+        history = [told("q1", self.PARENT, "yes"), told("q2", "How many hours did it take?", "", "detail", "q1")]
+        self.assertEqual(kept([ask("q3", "How many people-hours did it take?", "detail", "q1")], history), ["q3"])
+        history = [told("q1", self.PARENT, "yes"), told("q2", "How many schedules did you manage?", "", "detail", "q1")]
+        self.assertEqual(kept([ask("q3", "How many people’s schedules did you manage?", "detail", "q1")], history), ["q3"])
+
     def test_an_answered_detail_question_is_not_asked_again(self):
         history = [told("q1", self.PARENT, "yes"), told("q2", "How many did you train?", "Six people", "detail", "q1")]
         self.assertEqual(kept([ask("q3", "How many did you train?", "detail", "q1")], history), [])
@@ -364,6 +402,11 @@ class AFollowUpStillGetsThrough(unittest.TestCase):
             with self.subTest(follow_up_to=follow_up_to):
                 sneaky = ask("q3", "How often did you reconcile invoices?", "detail", follow_up_to)
                 self.assertEqual(kept([sneaky], history), [])
+
+    def test_a_two_part_asking_phrase_cannot_bring_back_something_answered_no(self):
+        history = [told("q1", self.PARENT, "yes"), told("q2", "Have you reconciled invoices?", "no")]
+        again = ask("q3", "How often and for how long did you reconcile invoices?", "detail", "q1")
+        self.assertEqual(kept([again], history), [])
 
     def test_a_yes_no_question_marked_as_a_follow_up_is_still_checked(self):
         history = [told("q1", self.PARENT, "yes")]
@@ -450,6 +493,29 @@ class WorkAlreadyOnRecordIsNotAskedAbout(unittest.TestCase):
         record = "EXPERIENCE:\n- Aide at Example (2024)\n  * Trained colleagues on Excel.\n  * Certified in CPR by a local provider."
         self.assertEqual(kept([ask("q3", question), ask("q4", "Are you CPR certified?")], on_record=record), [])
 
+    def test_work_they_did_does_not_say_it_was_done_to_them(self):
+        for line, question in (
+            ("Trained colleagues on Excel.", "Have you been trained by colleagues on Excel?"),
+            ("Coached volunteers.", "Were you coached by volunteers?"),
+            ("Mentored new staff.", "Have you been mentored by new staff?"),
+        ):
+            with self.subTest(question=question):
+                record = "EXPERIENCE:\n- Aide at Example (2024)\n  * " + line
+                self.assertEqual(kept([ask("q1", question)], on_record=record), ["q1"])
+
+    def test_having_taken_part_is_not_having_it_done_to_them(self):
+        for line, question in (
+            ("Involved in hiring seasonal staff.", "Have you been involved in hiring seasonal staff?"),
+            ("Was involved in hiring seasonal staff.", "Were you involved in hiring seasonal staff?"),
+            ("Employed as a night cashier.", "Have you been employed as a night cashier?"),
+        ):
+            with self.subTest(question=question):
+                record = "EXPERIENCE:\n- Aide at Example (2024)\n  * " + line
+                self.assertEqual(kept([ask("q1", question)], on_record=record), [])
+        # Between two questions the difference still counts: "are you involved" is about now.
+        history = [told("q1", "Are you involved in hiring seasonal staff?", "no")]
+        self.assertEqual(kept([ask("q2", "Have you been involved in hiring seasonal staff?")], history), ["q2"])
+
     def test_part_of_a_longer_name_counts_only_when_it_carries_its_first_word(self):
         record = "CERTIFICATIONS:\n- Forklift Operator Safety Certification — Example Provider"
         self.assertEqual(kept([ask("q1", "Do you have a forklift certification?")], on_record=record), [])
@@ -465,6 +531,11 @@ class WorkAlreadyOnRecordIsNotAskedAbout(unittest.TestCase):
         everyday = [ask("q1", "Have you worked in a team?"), ask("q2", "Have you worked in an office?"), ask("q5", "Have you worked in a warehouse?")]
         self.assertEqual(kept(everyday, on_record=record), ["q1", "q2", "q5"])
         self.assertEqual(kept([ask("q3", "Have you used Excel?"), ask("q4", "Do you use Microsoft Teams?")], on_record=record), [])
+
+    def test_a_joining_word_does_not_make_one_word_of_a_name_count(self):
+        record = "SKILLS (not tied to one specific role):\n- Health and Safety"
+        self.assertEqual(kept([ask("q1", "Do you have health and work experience?")], on_record=record), ["q1"])
+        self.assertEqual(kept([ask("q2", "Do you have health and safety experience?")], on_record=record), [])
 
     def test_a_saved_skill_is_not_asked_about_as_knowledge_either(self):
         self.assertEqual(kept([ask("q1", "Do you know Excel?")], on_record="SKILLS (not tied to one specific role):\n- Excel"), [])

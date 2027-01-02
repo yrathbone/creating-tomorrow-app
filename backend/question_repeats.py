@@ -15,6 +15,8 @@ _FRAMING = tuple(
     (re.compile(pattern), replacement)
     for pattern, replacement in (
         (r"n['’]t\b", " not"),
+        (r"&", " and "),
+        (r"^\W*(and|or)\b", " "),  # "And have you ..." only links it to the last question
         (r"['’]s\b", ""),
         (r"\b(team members?|co-?workers?|colleagues?|employees?)\b", "staff"),
         (r"\bnew hires?\b", "new staff"),
@@ -44,6 +46,17 @@ _FRAMING = tuple(
     )
 )
 
+# Other ways to ask "how many" and "how often". Used only between two questions, never against the profile.
+_ASKED_ALIKE = tuple(
+    (re.compile(pattern), replacement)
+    for pattern, replacement in (
+        (r"\b(roughly|approximately)\b", " "),
+        (r"\bwhat number of\b", "how many"),
+        (r"\bhow many people(?![\w'’-])", "how many"),  # not "people-hours" or "people's schedules"
+        (r"\bhow frequently\b", "how often"),
+    )
+)
+
 # Examples offered to jog a memory. They are set aside only when the rest of the question matches one that was asked without them.
 _EXAMPLES = re.compile(r"\([^)]*(\be\.g\.|\b(for example|for instance|such as|like)\b)[^)]*\)|[,:?]?\s*(\be\.g\.|\bfor (example|instance)\b),?[^,]*$")
 
@@ -62,6 +75,9 @@ _RECEIVED = re.compile(
     rf"|\b({_TAUGHT}|{_DONE_TO})\s+by\b"
 )
 
+# "Been involved" or "employed" names a part the person had, not something done to them. Only for the profile comparison.
+_TOOK_PART = re.compile(r"\b(been|was|were)\s+(?=(you\s+)?((ever|formally)\s+)?(involved|employed|engaged|based)\b)", re.IGNORECASE)
+
 # A question or one line of work is far shorter than this. Without the bound, and without collapsing long gaps, text from the browser
 # could keep the patterns above busy for minutes.
 _MOST_COMPARED = 1000
@@ -69,8 +85,10 @@ _MOST_COMPARED = 1000
 _TOKEN = re.compile(r"\.?[a-z0-9]+[+#]*")  # "c", "c++", "c#" and ".net" stay different words
 
 # Words that carry no part of what is asked. Question words (how, what, which, ...) are kept, so "how did you" is not "did you".
+# "And" and "or" are kept too: "trained and supervised" is not "trained or supervised".
+_JOINS = frozenset(("and", "or"))
 _FILLER = frozenset(
-    """a an the of to in on at for with and or as by from about into onto against you your yourself their our its them they we us i me my
+    """a an the of to in on at for with as by from about into onto against you your yourself their our its them they we us i me my
     he she it this that these those some any other each is are am was were be been being do does did doing have has had having can
     could will would shall should may might must ever also please previously there here then than so if while experience experienced
     work worked working works""".split()
@@ -139,7 +157,7 @@ def _stem(word: str) -> str:
     return word
 
 
-def _words(text, without_examples: bool = False) -> list:
+def _words(text, without_examples: bool = False, as_question: bool = False) -> list:
     """The words that carry the meaning of `text`, in order. Anything that is not text has none."""
     if not isinstance(text, str):
         return []
@@ -150,7 +168,7 @@ def _words(text, without_examples: bool = False) -> list:
     if without_examples:
         text = _EXAMPLES.sub(" ", text)
     received = ["~received"] if _RECEIVED.search(text) else []  # no word of the text can be spelled like this
-    for pattern, replacement in _FRAMING:
+    for pattern, replacement in (_ASKED_ALIKE if as_question else ()) + _FRAMING:
         text = pattern.sub(replacement, text)
     words = [_SAME.get(w) or _stem(_PAST.get(w, w)) for w in _TOKEN.findall(text) if w not in _FILLER]
     if _CREDENTIALS.intersection(words):
@@ -163,7 +181,7 @@ _COUNTS = frozenset(_stem(w) for w in "one two three four five six seven eight n
 
 
 def _meaning(text, without_examples: bool = False) -> frozenset:
-    return frozenset(_words(text, without_examples))
+    return frozenset(_words(text, without_examples)) - _JOINS
 
 
 # --- the saved profile -----------------------------------------------------------------------------------------------------
@@ -232,7 +250,7 @@ def _names(name: list, asked: list) -> bool:
     if asked == name or (len(asked) == 2 and sorted(asked) == sorted(name)):  # "Cash handling" is "handled cash"
         return True
     # Part of a longer name counts only with its first word: "forklift certification" is on a forklift certificate, "safety" is not.
-    return len(asked) > 1 and name[0] in asked and _in_order(asked, name)
+    return len([w for w in asked if w not in _JOINS]) > 1 and name[0] in asked and _in_order(asked, name)
 
 
 def _on_record(words: list, on_record: str) -> bool:
@@ -248,13 +266,13 @@ def _on_record(words: list, on_record: str) -> bool:
     for is_title, name, line in names:
         if _names(_words(name), as_title if is_title else as_skill) and not _NOT_ON_RECORD.search(line.lower()):
             return True
-    if len(words) < 2:
+    if len([w for w in words if w not in _JOINS]) < 2:
         return False
     for clause in statements:
-        done = _words(clause)
-        if "~received" in done and "~received" not in words:
-            continue  # "Was shown the checklist" does not say they showed it to anyone
-        action = next((w for w in done if not w.endswith("ly")), None)  # "Successfully trained ..." is still training
+        done = _words(_TOOK_PART.sub("", clause))
+        if ("~received" in done) != ("~received" in words):
+            continue  # "Was shown the checklist" does not say they showed it, and "Showed it" does not say they were shown it
+        action = next((w for w in done if w not in _JOINS and not w.endswith("ly")), None)  # "Successfully trained ..." is still training
         said = [w for w in words if w != "~received"]
         if action in words and (_turned(words, done) or (said and _together(said, done))) and not _NOT_ON_RECORD.search(clause.lower()):
             return True
@@ -298,9 +316,19 @@ def _same_words(one: list, other: list) -> bool:
 def _asks_the_same(text, earlier) -> bool:
     """True when two questions say the same thing. Added examples may be left out of either one; two different sets of examples are
     left to stand as two questions."""
-    words, plain = _words(text), _words(text, without_examples=True)
-    before, before_plain = _words(earlier), _words(earlier, without_examples=True)
+    words, plain = _words(text, as_question=True), _words(text, without_examples=True, as_question=True)
+    before, before_plain = _words(earlier, as_question=True), _words(earlier, without_examples=True, as_question=True)
     return _same_words(words, before) or _same_words(plain, before) or _same_words(words, before_plain)
+
+
+def _subject(text) -> list:
+    """What a question is about: its words without the asking ones, so "how often and how long did you X" is about X."""
+    words = [w for w in _words(text, as_question=True) if w not in _ASKING]
+    while words and words[0] in _JOINS:
+        words = words[1:]
+    while words and words[-1] in _JOINS:
+        words = words[:-1]
+    return words
 
 
 def _already_asked(question: dict, history: list, answered: dict, on_record: str) -> bool:
@@ -310,20 +338,18 @@ def _already_asked(question: dict, history: list, answered: dict, on_record: str
     if parent is not None and _declined(parent):
         return True  # nothing follows a No, a Skip or an empty detail box
     if question.get("type") != "detail":
-        return any(_asks_the_same(text, e.get("question")) for e in history) or _on_record(_words(text), on_record)
+        asked_of_record = _words(_TOOK_PART.sub("", text))
+        return any(_asks_the_same(text, e.get("question")) for e in history) or _on_record(asked_of_record, on_record)
 
     # A detail question. The same words may be asked about two unrelated answers, so it is compared within its own follow-up chain.
+    # A detail the person skipped is one of those entries: its words are not asked again, and a different follow-up still may be.
     start = _chain_start(target, answered)
     for entry in history:
-        if target is not None and entry.get("follow_up_to") == target and entry.get("type") == "detail" and _declined(entry):
-            return True  # the person passed on the detail already
-        if (target is None or _chain_start(entry.get("id"), answered) == start) and _asks_the_same(text, entry.get("question")):
+        related = target is None or entry.get("follow_up_to") == target or _chain_start(entry.get("id"), answered) == start
+        if related and _asks_the_same(text, entry.get("question")):
             return True
-    subject = [w for w in _words(text) if w not in _ASKING]
-    return any(
-        e.get("type") != "detail" and _declined(e) and _same_words(subject, [w for w in _words(e.get("question")) if w not in _ASKING])
-        for e in history
-    )
+    subject = _subject(text)
+    return any(e.get("type") != "detail" and _declined(e) and _same_words(subject, _subject(e.get("question"))) for e in history)
 
 
 def drop_repeats(questions, history=(), on_record: str = "") -> list:
