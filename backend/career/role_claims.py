@@ -108,6 +108,9 @@ _VERB_FORMS = frozenset("led lead leads managed manage manages taught teach teac
 # A clause that only reports finishing a course: nothing in it is something they did on a job.
 _STUDY = re.compile(r"\b(?:completed|attended|took|taken|finished|studied|studying|enrolled)\b[^.;]{0,60}"
                     r"\b(?:course|class(?:es)?|workshop|seminar|program|degree|diploma|certificate|certification)\b", re.I)
+# Words that may stand between a receiving verb and what was received ("completed the annual ..."). A preposition or "and" ends that:
+# "received recognition for leadership" received recognition.
+_BETWEEN = r"(?:(?!(?:for|of|in|on|to|with|from|about|by|and|or|as)\b)[\w'\u2019-]+\s+)"
 # What follows these names what was studied, read about, shown or hoped for, not what the person did: "studied how to manage a team",
 # "learned about team leadership". "Studied at night, ..." says when, not what.
 _TOPIC = re.compile(
@@ -116,15 +119,19 @@ _TOPIC = re.compile(
     r"(?:paper|essay|thesis|report|article|presentation|project|case study) (?:on|about)|in training to|"
     r"(?:was|were|been|being|got) (?:taught|shown|coached|mentored) (?:how )?to|(?:taught|trained|coached|mentored|showed) me (?:how )?to|"
     r"how to|ways to|what it takes to|"
-    r"(?:attended|completed|received|took|had|got|underwent|undergoing) (?:[\w-]+ ){0,2}?(?:training|instruction|orientation|coaching|mentoring) (?:on|in|about)|"
+    rf"(?:attended|completed|received|took|had|got|underwent|undergoing) {_BETWEEN}{{0,2}}?(?:training|instruction|orientation|coaching|mentoring|sessions?) (?:on|in|about)|"
     r"(?:^|(?:was|were|been|being|got|am|is|fully|formally|also) |cross-)trained (?:on|in)|"
     r"(?:practic(?:e|es|ed|ing)|role[- ]?play(?:s|ed|ing)?)(?= (?:leading|managing|supervising|teaching|selling|negotiating)\b))\b", re.I)
 # Where that stops and the person's own activity starts again: "... while leading the shift", "... and leading the closing shift", "the team I led".
 _ACTIVITY = r"(?=\w+ing (?:the|our|my|a team of|\d+|two|three|four|five|six|seven|eight|nine|ten)\b)"
 _TOPIC_ENDS = re.compile(rf"\b(?:while|whilst|when|during|then|but)\b|(?-i:\bI\b)|(?:,\s*|\band\s+){_ACTIVITY}", re.I)
 # "Completed management training", "received leadership training": training they had. "Delivered staff training" is not this.
-_RECEIVED = re.compile(r"\b(?:completed|attended|took|finished|enrolled|received|had|got|underwent|undergoing)\b", re.I)
-_NAMES_TRAINING = re.compile(rf"^(?:\s+{_NOT_IN_A_NAME}){{0,2}}\s+(?:training|orientation)\b(?!\s+(?:duties|responsibilit))", re.I)
+_RECEIVED = re.compile(rf"\b(?:completed|attended|took|finished|enrolled(?:\s+in)?|received|had|got|underwent|undergoing)\s+{_BETWEEN}{{0,3}}$", re.I)
+# the rest of a training's name, such as "skills training" or "and service training", never an award or duty that only stands near one
+_PART = (r"(?!(?:a|an|the|my|our|their|during|while|in|for|at|with|to|of|on|as|and|or|after|before|until|when|since|awards?|roles?|position|duties|"
+         r"reports?|recognition|bonus|prize|goals?|targets?|logs?|records?)\b)[\w'\u2019&-]+")
+_NAMES_TRAINING = re.compile(rf"^(?:\s+{_PART})?(?:\s+(?:and|&)\s+{_PART})?(?:\s+{_PART}){{0,2}}\s+(?:training|orientation)\b"
+                             r"(?!\s+(?:duties|responsibilit|logs?|records?|materials?|room|team))", re.I)
 # "The manager led the team", "my supervisor managed it": the sentence is about someone else. "As a team lead trained ..." is the person.
 _THEIR_DEED = re.compile(
     r"(?:\b([\w'\u2019-]+)\s+|^\s*)(?:the|a|an|our|their|my|his|her|each|every)\s+(?:(?!(?:and|or)\b)[\w'\u2019-]+\s+){0,2}?"
@@ -138,7 +145,7 @@ _THEN_DID = re.compile(r"\s+(?:(?:also|then|always|usually|often|personally|had|
                        r"(?=\s+(?:the|a|an|our|their|my|his|her|new|all|each|every|me|us|them|staff|training|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b)|"
                        r"\s+(?:was|is)\s+(?:in\s+charge|responsible)\b", re.I)
 _AS_MYSELF = frozenset("as was am be been being became become acting".split())
-_GOT_IT = re.compile(r"\b(?:received|got|underwent|undergoing|attended)\s+(?:(?!(?:and|or)\b)[\w-]+\s+){0,2}$", re.I)  # "received coaching"
+_GOT_IT = re.compile(rf"\b(?:received|got|underwent|undergoing|attended)\s+{_BETWEEN}{{0,2}}$", re.I)  # "received coaching"
 _LESSONS = frozenset("coaching mentoring tutoring training".split())
 # "ran staff training", "ran training on safety": one claim of several words, whose first word is what was done. Who did it is checked on that word.
 _TRAINING_VERBS = frozenset("ran delivered conducted provided gave led handled".split())

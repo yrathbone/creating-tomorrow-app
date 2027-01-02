@@ -639,6 +639,26 @@ class WhatWasStillOpenAfterTheExtraPass(RoleClaims):
             with self.subTest(line=line):
                 self.assertEqual(words(line, title="Clerk").overclaim("Trained new staff."), "")
 
+    def test_only_the_training_itself_is_what_was_received(self):
+        # "received" or "got" something else near the word "training" takes no real work away
+        for line, claim in (("Received recognition for leadership and employee training.", "Brings leadership experience."),
+                            ("Received recognition for coaching new staff.", "Trained new staff."),
+                            ("Received praise for training new staff.", "Trained new staff."),
+                            ("Got praise for sales and customer training.", "Brings sales experience."),
+                            ("Received the leadership award after training.", "Brings leadership experience."),
+                            ("Completed management reports and training logs.", "Brings management experience."),
+                            ("Took on leadership and employee training.", "Brings leadership experience.")):
+            with self.subTest(line=line):
+                self.assertEqual(words(line, title="Clerk").overclaim(claim), "")
+        for line, claim in (("Completed sales and service training.", "Brings sales experience."),
+                            ("Attended annual leadership development training.", "Brings leadership experience."),
+                            ("Received management and leadership skills training.", "Brings management experience."),
+                            ("Completed leadership and employee training.", "Brings leadership experience."),
+                            ("Enrolled in management training.", "Brings management experience."),
+                            ("Attended sessions on leadership and employee training.", "Brings leadership experience.")):
+            with self.subTest(line=line):
+                self.assertNotEqual(words(line, title="Clerk").overclaim(claim), "")
+
     def test_their_own_study_words_can_still_be_printed(self):
         for line in (STUDIED_HOW, "Completed management training.", "Was taught to manage a team.",
                      "Showed new hires how to lead a tour."):
@@ -730,6 +750,18 @@ class WhatWasStillOpenAfterTheExtraPass(RoleClaims):
 
                 self.every_path(written, check)
                 self.assertEqual(self.call("DELETE", f"/experiences/{rid}", self.a).status_code, 200)
+
+    def test_recognition_for_leading_keeps_its_leadership_headline_on_every_path(self):
+        line = "Received recognition for leadership and employee training."
+        self.saved_role(title="Clerk", organization="Hearth Goods", description=line)
+        written = self.written("Clerk", line, organization="Hearth Goods", headline="Leadership", summary="Brings leadership experience.")
+
+        def check(body):
+            self.assertEqual((body["resume_data"]["headline"], body["resume_data"]["summary"]), ("Leadership", "Brings leadership experience."))
+            for text in self.documents(body):
+                self.assertRegex(text, re.compile(r"^Leadership$", re.M))
+
+        self.every_path(written, check)
 
     def test_a_tool_the_history_never_names_is_still_left_out_beside_a_claim(self):
         self.saved_role(title="Team Lead", organization="Hearth Goods", description=DISHES)
