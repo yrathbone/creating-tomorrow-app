@@ -5,6 +5,7 @@ A stand-in writer drafts something; the real routes run. Made-up people and reco
 Run from the backend folder:  py -3.12 -m unittest discover -s tests -t .
 """
 import copy
+import itertools
 import unittest
 from unittest import mock
 
@@ -162,6 +163,11 @@ class OwnHeadings(Service):
             self.assertEqual(body["truth_notice"]["service_message"], service_records.unread_message(["military", "volunteer"]))
 
         self.paths(draft(SAVED_ROLE), check)
+
+        def left_off(body):  # what was unticked could not be matched to jobs either, and that is said too
+            self.assertIn(service_records.STILL_LISTED, body["truth_notice"]["service_message"])
+
+        self.paths(draft(SAVED_ROLE), left_off, include_volunteer=False)
 
 
 class NeverAPaidJob(Service):
@@ -369,10 +375,48 @@ class OnlyASupportedLink(Service):
         self.volunteer(start_date="Jan 2024", end_date="Mar 2024", duties="Ran the story hour.")
         self.moved(self.tutor_job("Jan 2024", "Mar 2024"), "VOLUNTEER SERVICE", "City Library — Jan 2024 – Mar 2024", "Ran the story hour.")
 
-    def test_years_against_months_still_match_over_several_years(self):
+    def test_a_year_alone_is_not_taken_for_a_month_even_over_several_years(self):
         self.volunteer(start_date="Mar 2019", end_date="Aug 2021")
-        self.moved(self.tutor_job("2019", "2021"), "VOLUNTEER SERVICE", "City Library — Mar 2019 – Aug 2021",
+        self.kept_a_job(self.tutor_job("2019", "2021"), self.FLAG)
+
+    def test_the_same_dates_written_another_way_still_match(self):
+        self.volunteer(start_date="03/2019", end_date="August 2021")
+        self.moved(self.tutor_job("Mar 2019", "Aug 2021"), "VOLUNTEER SERVICE", "City Library — 03/2019 – August 2021",
                    "Helped adults practice reading.")
+
+    def test_a_second_record_that_might_fit_blocks_the_move(self):
+        self.volunteer(start_date="Jan 2024", end_date="Mar 2024")
+        self.military(organization="City Library", role="Tutor", start_date=None, end_date=None, duties="Ran the study hall.", achievements="")
+        self.kept_a_job(self.tutor_job("Jan 2024", "Mar 2024"), self.FLAG,
+                        choices=({}, {"include_volunteer": False}, {"include_military": False}))
+
+    def test_a_second_job_that_might_fit_blocks_the_move(self):
+        self.volunteer(start_date="Jan 2024", end_date="Mar 2024")
+        written = self.tutor_job("Jan 2024", "Mar 2024")
+        self.saved_role(title="Tutor", organization="City Library", start="", end="", description="Read with adults.")
+        written["experience"].append(role("Tutor", "City Library", "Read with adults."))
+
+        def check(body):
+            self.assertEqual(sorted(j[2] for j in self.jobs(body) if j[0] == "Tutor"), [["Read with adults."], [self.TAUGHT]])
+            self.assertEqual([e["bullets"] for e in self.sections(body)["VOLUNTEER SERVICE"]], [["Helped adults practice reading."]])
+            self.assertEqual(body["truth_notice"]["service_items"], self.FLAG * 2)
+
+        self.paths(written, check)
+
+    def test_two_jobs_with_the_same_dates_and_different_duties_are_not_both_moved(self):
+        self.volunteer(start_date="Jan 2024", end_date="Mar 2024")
+        written = self.tutor_job("Jan 2024", "Mar 2024")
+        self.saved_role(title="Tutor", organization="City Library", start="Jan 2024", end="Mar 2024", description="Ran the front desk.")
+        written["experience"].append(role("Tutor", "City Library — Jan 2024 – Mar 2024", "Ran the front desk."))
+        for choice in ({}, {"include_volunteer": False}):
+            def check(body):
+                self.assertEqual(sorted(j[2] for j in self.jobs(body) if j[0] == "Tutor"), [["Ran the front desk."], [self.TAUGHT]])
+                for entries in self.sections(body).values():
+                    self.assertEqual([e["bullets"] for e in entries], [["Helped adults practice reading."]])
+                self.assertEqual(body["truth_notice"]["service_items"], self.FLAG * 2)
+
+            with self.subTest(choice=choice):
+                self.paths(written, check, **choice)
 
     def test_a_paid_and_a_voluntary_job_with_the_same_dates_are_not_both_taken_for_one_record(self):
         self.volunteer(start_date="Jan 2024", end_date="Mar 2024")
@@ -432,6 +476,23 @@ class OnlyASupportedLink(Service):
 
 
 class Rules(unittest.TestCase):
+    def test_the_order_of_jobs_and_records_changes_nothing(self):
+        def job(i, title, start, end, description):
+            return {"id": i, "title": title, "organization": "City Library", "start_date": start, "end_date": end, "description": description}
+
+        def record(title, start, end):
+            return {"organization": "City Library", "role": title, "start_date": start, "end_date": end}
+
+        jobs = [job(1, "Tutor", "Jan 2024", "Mar 2024", "a"), job(2, "C++ Tutor", "2020", "2021", "b"), job(3, "Tutor", "", "", "c"),
+                job(4, "Mentor", "2022", "2023", "d")]
+        volunteer = [record("Tutor", "Jan 2024", "Mar 2024"), record("C# Tutor", "2020", "2021"), record("Mentor", "2022", "2023")]
+        seen = set()
+        for ordered_jobs in itertools.permutations(jobs):
+            for ordered in itertools.permutations(volunteer):
+                links, unclear = service_records.match(list(ordered_jobs), {"volunteer": list(ordered), "military": []})
+                seen.add((frozenset((job_id, ordered[i]["role"]) for job_id, (_, i) in links.items()), frozenset(j["id"] for j in unclear)))
+        self.assertEqual(seen, {(frozenset({(4, "Mentor")}), frozenset({1, 3}))})
+
     def test_which_job_titles_say_the_work_was_voluntary(self):
         for title in ("Volunteer", "Food Bank Volunteer", "Volunteer Tutor", "Volunteer Firefighter", "Tutor (Volunteer)",
                       "Youth Mentor - Volunteer", "Youth Mentor, volunteer", "Reading Buddy (unpaid)", "Unpaid Tutor", "Voluntary Tutor",

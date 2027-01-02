@@ -14,6 +14,7 @@ KINDS = (("military", "MILITARY SERVICE"), ("volunteer", "VOLUNTEER SERVICE"))
 # New member-facing wording, which the founder has not approved.
 UNCLEAR = ("We couldn\u2019t tell whether these are the same work as your saved military or volunteer service, so we kept them as separate "
            "entries. Check their dates before you use this resume.")
+STILL_LISTED = "Some of that work may still be listed as a job, so check your jobs before you use this resume."
 
 # "Volunteer Tutor" is voluntary work. A title that starts with "Volunteer" and has one of these words is the work of running volunteers.
 _RUNS_VOLUNTEERS = frozenset(
@@ -68,7 +69,7 @@ def _disagree(a, b) -> bool:
 
 def _relation(job: dict, record: dict) -> str:
     """"same", "unclear" or "different": is this saved job the work of this saved service record? The same organization and role is not
-    enough by itself; the dates must show it too, to the month where both give one."""
+    enough by itself: both must have a start and an end saved alike (the same month and year, or a year alone on both)."""
     def role_words(title):
         return [w for w in _words(title) if w not in _VOLUNTARY_WORDS]
 
@@ -77,34 +78,27 @@ def _relation(job: dict, record: dict) -> str:
     pairs = [(_date(job.get(k)), _date(record.get(k))) for k in ("start_date", "end_date")]
     if any(_disagree(a, b) for a, b in pairs):
         return "different"
-    alike = all(a == b for a, b in pairs)
-    if alike and says_volunteer(job.get("title")):
-        return "same"  # the title already says it was voluntary, and the two were saved with the same dates
-    if any(a is None or b is None for a, b in pairs):
-        return "unclear"
-    if alike:
+    # blanks left alike are enough only for a job titled as voluntary: no paid work can be moved by it
+    if all(a == b for a, b in pairs) and (all(a is not None for a, _ in pairs) or says_volunteer(job.get("title"))):
         return "same"
-    if not all(a == b or (isinstance(a, tuple) and isinstance(b, tuple)) for a, b in pairs):
-        return "unclear"  # words the date reader does not understand
-    # one gives a month where the other gives only a year: inside a single year that cannot tell two stints apart
-    years = {d[0] for pair in pairs for d in pair if isinstance(d, tuple)}
-    return "same" if len(years) > 1 or ("Present", "Present") in pairs else "unclear"
+    return "unclear"
 
 
 def match(role_records: list[dict], service: dict) -> tuple[dict, list[dict]]:
     """({job id: (kind, which record)} for the saved jobs that are one saved record, the jobs that might be one and cannot be told). A job is
-    linked only when exactly one record fits it and no different job fits that record, so the order records were saved in decides nothing."""
+    linked only when each is the only thing the other could be: one record could fit the job, and every job that could fit that record is
+    that same entry. The order jobs and records were saved in decides nothing."""
     records = [((kind, i), record) for kind, _ in KINDS for i, record in enumerate(service.get(kind) or [])]
-    found = {job["id"]: [(key, _relation(job, record)) for key, record in records] for job in role_records}
-    same = {job_id: [key for key, how in rows if how == "same"] for job_id, rows in found.items()}
-    # the same entry saved twice is one claim on a record; other dates, or one titled as voluntary beside one that is not, are two
-    entry = {job["id"]: (_date(job.get("start_date")), _date(job.get("end_date")), says_volunteer(job.get("title"))) for job in role_records}
+    could = {job["id"]: [(key, how) for key, record in records if (how := _relation(job, record)) != "different"] for job in role_records}
+    # the same entry saved twice (title kind and duties) counts once; anything else that could be the record competes for it
+    entry = {job["id"]: (says_volunteer(job.get("title")), frozenset(_words(line) for line in str(job.get("description") or "").split("\n")) - {()})
+             for job in role_records}
     claims: dict = {}
-    for job_id, keys in same.items():
-        for key in keys:
-            claims.setdefault(key, set()).add(entry[job_id])
-    links = {job_id: keys[0] for job_id, keys in same.items() if len(keys) == 1 and len(claims[keys[0]]) == 1}
-    unclear = [job for job in role_records if job["id"] not in links and any(how != "different" for _, how in found[job["id"]])]
+    for job_id, rows in could.items():
+        for key, how in rows:
+            claims.setdefault(key, set()).add((how, entry[job_id]))
+    links = {job_id: rows[0][0] for job_id, rows in could.items() if len(rows) == 1 and rows[0][1] == "same" and len(claims[rows[0][0]]) == 1}
+    unclear = [job for job in role_records if job["id"] not in links and could[job["id"]]]
     return links, unclear
 
 
@@ -121,19 +115,22 @@ def _kind_of(job: dict, links: dict) -> tuple[str, int | None] | None:
     return ("volunteer", None) if says_volunteer(job.get("title")) else None
 
 
-def unread_message(kinds: list[str]) -> str:
-    """What is shown when saved records could not be read (new wording, not yet approved)."""
+def unread_message(kinds: list[str], unticked: bool = False) -> str:
+    """What is shown when saved records could not be read (new wording, not yet approved). `unticked`: one of them was to be left off."""
     if not kinds:
         return ""
-    return (f"We couldn\u2019t read your saved {' and '.join(kinds)} service, so {'it is' if len(kinds) == 1 else 'they are'} "
-            "not on this resume.")
+    message = (f"We couldn\u2019t read your saved {' and '.join(kinds)} service, so {'it is' if len(kinds) == 1 else 'they are'} "
+               "not on this resume.")
+    return f"{message} {STILL_LISTED}" if unticked else message
 
 
 def notice(service: dict) -> dict:
     """What the member is told about their saved service, as extra keys of the resume's truth notice: nothing when there is nothing to say."""
     unclear = [" \u2014 ".join(str(part).strip() for part in (job.get("title"), job.get("organization")) if str(part or "").strip())
                for job in service.get("unclear") or []]
-    message = " ".join(m for m in (UNCLEAR if unclear else "", unread_message(service.get("unread") or [])) if m)
+    unread = service.get("unread") or []
+    unticked = any(not service.get(f"include_{kind}", True) for kind in unread)
+    message = " ".join(m for m in (UNCLEAR if unclear else "", unread_message(unread, unticked)) if m)
     return {"service_message": message, "service_items": unclear} if message else {}
 
 

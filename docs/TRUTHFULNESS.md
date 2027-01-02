@@ -207,11 +207,11 @@ Applies to the general and job-targeted builds and their Word files.
   saved on the job. A job whose own title says it was voluntary ("Food Bank Volunteer", "Volunteer Tutor", "Unpaid Tutor", "(unpaid)")
   prints under VOLUNTEER SERVICE. "Volunteer Coordinator" and other paid work about volunteers stays a job, and so do unpaid placements
   ("Unpaid Intern") and family care, whose titles already say they were unpaid.
-- **Nothing is moved on a guess.** "Clearly the same work" means the same organization and role, and dates that show it: a start and an end
-  on both, agreeing to the month where both give a month (a year alone matches months only over more than one year). A job titled as
-  voluntary also matches when its dates are saved exactly as the record's are. Exactly one record must fit the job, and no job with other
-  dates (or with the other kind of title) may fit that record too; the same entry saved twice counts once. Otherwise the job is not moved and not left off, the record prints as it is, and the member is asked to check
-  the dates (new wording, awaiting approval). If a service table cannot be read, the member is told those records are not on the resume.
+- **Nothing is moved on a guess.** "Clearly the same work" means the same organization and role, and a start and an end saved alike on both:
+  the same month and year, or a year alone on both. A job titled as voluntary also matches when both were saved with the same blanks. If
+  anything else could fit (another record, or another job with other dates or duties), nothing is moved or left off: the job stays as it is,
+  the record prints as it is, and the member is asked to check the dates (new wording, awaiting approval). The same entry saved twice counts
+  once. If a service table cannot be read, the member is told those records are not on the resume.
 - **The member chooses.** Both boxes on the build forms start ticked. Unticking one leaves that kind off: no section, and the matching jobs
   are not given to the writer, so the summary is not written from them either. A saved skill tied to one is still listed. The choice applies
   to that build.
