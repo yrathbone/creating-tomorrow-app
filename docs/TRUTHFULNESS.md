@@ -130,13 +130,14 @@ The comparison's requirement lists are the writer's proposal. Plain code checks 
   holding it.
 - **Interview answers.** A drafted fact counts, and is offered for printing, only when it names the questions it came from, none was answered
   "no" or skipped, and the member's own words say it: its verb (or an equivalent), figures and days must be theirs, and every other word but
-  joining words ("the", "into") must be theirs or in a question they said yes to. The question supplies the verb only where the answer just adds
+  joining words ("the", "into") and "about" must be theirs or in a question they said yes to. The question supplies the verb only where the answer just adds
   detail ("every Friday"). Where they said they helped, it earns part, until they reword it themselves.
 - **One result.** The grade, match level and gap list come from the checked lists. The writer's sentence is kept only when it agrees with them.
 - **Limits:** a posting written as plain prose has no requirement line to check, and whether a real quote shows a requirement in other words is
   the writer's judgement. A figure asked for is not compared with how much the member has: "2 years" can still meet "5 years", as it could
-  before this check. In the interview, equivalent wording counts only for a short list of word pairs, so a fair rewording is dropped. The three
-  new member-facing strings are not approved wording yet.
+  before this check. A job title that only implies a licence ("worked as an EMT") is not a line that names one. In the interview, equivalent
+  wording counts only for a short list of word pairs, so a fair rewording is dropped. The three new member-facing strings are not approved
+  wording yet.
 
 ## Fixes from the live Daniel Reyes rerun (2026-11-03)
 The first live run on the deployed code (saved resume version 31) kept every denied claim out and kept the genuine collaboration with fellow

@@ -59,13 +59,29 @@ _SERVES_ANOTHER = re.compile(r"\b(?:assistant|aide|secretary|intern|apprentice|l
                              r"\bunder\s+(?:the\s+)?", re.I)
 _STUDY_WORDS = {"degree", "degrees", "diploma", "ged", "bachelor", "bachelors", "coursework", "course", "courses", "education"}
 _LEVEL_LETTER = re.compile(r"\b(?:class|category|grade|level|tier|type)\s+([a-z])\b")
+# Having or keeping a certificate, in the tenses a profile uses, and the words that make it a task about certificates instead.
+_HELD_AS_MINE = jf._HOLD_WORDS | {"my", "maintained", "maintaining", "possessed", "got", "kept", "keep", "keeps", "renewed", "received",
+                                  "acquired", "attained", "achieved", "retained", "carried", "carry", "carries"}
+_PAPERWORK = {"records", "record", "files", "file", "database", "databases", "system", "systems", "tracking", "log", "logs", "documentation",
+              "process", "processes", "requirements", "schedule", "schedules", "renewals", "roster", "rosters", "list", "lists", "spreadsheet",
+              "audits", "reports", "folders", "forms"}
+# Credentials a profile names by their letters or their own word: "Holds a CDL", "Commissioned notary public".
+_NAMED_BY_LETTERS = {"cdl", "cpa", "cna", "emt", "pmp", "cissp", "ccna", "cpht", "rn", "lpn", "lvn", "commissioned"}
+_SOMEONE_ELSES = {"staff", "team", "teams", "employee", "employees", "volunteer", "volunteers", "student", "students", "trainee", "trainees",
+                  "client", "clients", "customer", "customers", "member", "members", "vendor", "vendors", "their", "hires"}
 # Work done with certificates and licences, or knowing about them, is not holding one. "Maintain a current RN license" still asks for it.
 _DUTIES = ("managing|processing|preparing|tracking|issuing|verifying|administering|creating|filing|reviewing|renewing|coordinating|checking|"
            "auditing|printing|designing|entering|recording|organi[sz]ing|updating|handling|monitoring")
-_ABOUT_CREDENTIALS = re.compile(rf"^\W*(?:{_DUTIES})\b|\b(?:experience|knowledge|familiarity|understanding|skills?|ability|able)\s+"
+_DUTY_VERBS = "manage|process|prepare|track|issue|verify|administer|create|review|renew|coordinate|audit|organi[sz]e|update|handle|monitor"
+_ABOUT_CREDENTIALS = re.compile(rf"^\W*(?:you\s+)?(?:to\s+)?(?:{_DUTIES}|{_DUTY_VERBS})\b|\bto\s+(?:{_DUTY_VERBS})\b(?=.*\b(?:certif|licen[sc]|"
+                                rf"permit|credential))|\b(?:experience|knowledge|familiarity|understanding|skills?|ability|able)\s+"
                                 rf"(?:in|with|of|to|{_DUTIES})\b(?=.*\b(?:certif|licen[sc]|permit|credential))", re.I)
-_NOT_YET_HELD = re.compile(r"\b(?:pursuing|seeking|pending|expected|anticipated|in progress|not yet|candidate for|"
-                           r"(?:studying|preparing|training) for|(?:working )?towards?)\b")
+# a certificate still being worked for, told by the words just before it ("pursuing", "studying for the") or just after it ("pending")
+_WORKING_FOR = (r"\b(?:pursuing|seeking|pending|expected|anticipated|in progress|not yet|candidate for|(?:studying|preparing|training) for|"
+                r"(?:working )?towards?)")
+_NOT_YET_HELD = re.compile(_WORKING_FOR + r"(?: \S+){0,4}? (?:certif|licen[sc]|permit|credential)|"
+                           r"\b(?:certif|licen[sc]|permit|credential)\w*(?: \S+){0,2}? (?:pending|in progress|expected|anticipated|not yet)\b")
+_ALSO_WAITED_FOR = re.compile(_WORKING_FOR + r"\b")  # for a part whose certificate word comes later ("pursuing CPR and ... certification")
 _RENEWAL = re.compile(r"\b(?:renew|recertif)")
 _STATUS_ONLY = re.compile(r"(?:pending|in progress|not yet (?:completed|earned|issued|held)|(?:expected|anticipated)(?: in)?"
                           r"(?: (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)?(?: \d{4})?)$")
@@ -78,7 +94,8 @@ _FUTURE = {"will", "intend", "intends", "intending", "hope", "hopes", "hoping", 
 # Words that join a drafted sentence together and claim nothing. Every other word in it has to be the member's, or the affirmed question's.
 _JOINS = {"a", "an", "and", "the", "of", "to", "in", "on", "at", "by", "for", "from", "with", "as", "into", "onto", "against", "during",
           "while", "through", "across", "within", "between", "each", "every", "per", "their", "its", "his", "her", "my", "our", "this",
-          "that", "these", "those", "which", "who", "i", "we", "was", "were", "is", "are", "am", "be", "been", "then", "also"}
+          "that", "these", "those", "which", "who", "i", "we", "was", "were", "is", "are", "am", "be", "been", "then", "also",
+          "about", "around", "approximately"}  # which only make a figure less exact
 _LEADS_IN = {"i", "we", "was", "am", "is", "are", "were", "been", "responsible", "for", "in", "charge", "of", "the", "a", "an"}
 # Figures and how often: never the writer's to add. Each form of one meets the others ("daily", "every day").
 _FIGURES = {**{w: str(i) for i, w in enumerate(("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 1)},
@@ -325,7 +342,7 @@ def _not_yet_held(sentence: str, quote: str) -> bool:
     about = [i for i, part in enumerate(parts) if f" {plain} " in f" {part} "] or [i for i, credential in enumerate(named) if credential]
 
     def waiting(i: int) -> bool:
-        if _NOT_YET_HELD.search(parts[i]) and not _RENEWAL.search(parts[i]):
+        if (_NOT_YET_HELD if named[i] else _ALSO_WAITED_FOR).search(parts[i]) and not _RENEWAL.search(parts[i]):
             return True
         return i + 1 < len(parts) and not named[i + 1] and bool(_STATUS_ONLY.match(parts[i + 1]))
 
@@ -340,10 +357,13 @@ def _names_credential(sentence: str) -> bool:
             continue
         duty = words[0] in jf._ACTION_VERBS | jf._ASSIST_WORDS | {"i", "we"}
         for j, word in enumerate(words):
-            if word not in jf._CREDENTIAL_WORDS or jf._in_denial_scope(words, j):
+            if word not in jf._CREDENTIAL_WORDS | _NAMED_BY_LETTERS or jf._in_denial_scope(words, j):
                 continue
+            before = set(words[max(0, j - 4): j])
+            if words[j + 1: j + 2] and words[j + 1] in _PAPERWORK or duty and before & _SOMEONE_ELSES:
+                continue  # "certification records", "staff certification": work on certificates, not holding one
             # a line that only lists it names it; a line about a duty has to say it is theirs ("Trained staff for forklift certification")
-            if not duty or word in jf._SELF_CREDENTIAL or set(words[max(0, j - 4): j]) & (jf._HOLD_WORDS | {"my"}):
+            if not duty or word in jf._SELF_CREDENTIAL or before & _HELD_AS_MINE:
                 return True
     return False
 

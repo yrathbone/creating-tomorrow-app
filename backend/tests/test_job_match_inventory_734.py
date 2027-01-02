@@ -417,6 +417,10 @@ class ACertificateAskedForBelongsToEverySide(unittest.TestCase):
                 ("CPR certification", one_job("My CPR certification is current."), "My CPR certification"),
                 ("Experience creating certificates for students", one_job("Created certificates for students."), "Created certificates"),
                 ("Experience managing software licenses", one_job("Managed software licenses for 40 users."), "Managed software licenses"),
+                ("Manage software licenses", one_job("Managed software licenses for 40 users."), "Managed software licenses"),
+                ("Commercial driver's license", one_job("Holds a CDL."), "Holds a CDL"),
+                ("PMP certification", one_job("PMP, 2025."), "PMP"),
+                ("Notary license", one_job("Commissioned notary public."), "Commissioned notary public"),
                 ("Preparing certificates", one_job("Prepared certificates for clients."), "Prepared certificates"),
                 ("Experience with forklift certification", one_job("Scheduled forklift certification classes."), "forklift certification")):
             with self.subTest(requirement=requirement, quote=quote):
@@ -429,6 +433,20 @@ class ACertificateAskedForBelongsToEverySide(unittest.TestCase):
             with self.subTest(requirement=requirement):
                 self.assertEqual(shown(requirement, "  * Worked as an RN on nights.", "Worked as an RN"), "missing")
 
+    def test_having_kept_a_certificate_up_is_holding_it(self):
+        for line in ("Maintained CPR certification throughout employment.", "I renewed CPR certification.", "I received CPR certification.",
+                     "I got CPR certification.", "Completed CPR certification course.", "CPR certification status: active."):
+            with self.subTest(line=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", "CPR certification"), "met")
+
+    def test_work_on_other_certificates_is_not_holding_one(self):
+        for line, quote in (("Maintained CPR certification records for the office.", "CPR certification records"),
+                            ("Maintained staff CPR certification.", "CPR certification"),
+                            ("Maintained CPR certification database.", "CPR certification database"),
+                            ("Tracked CPR certification renewals.", "CPR certification renewals")):
+            with self.subTest(line=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", quote), "missing")
+
     def test_a_certificate_not_yet_held_does_not_count(self):
         for line in ("Pursuing CPR certification.", "Working toward CPR certification.", "Studying for CPR certification.",
                      "CPR certification (pending).", "CPR certification in progress.", "CPR certification, expected 2027."):
@@ -440,8 +458,11 @@ class ACertificateAskedForBelongsToEverySide(unittest.TestCase):
         self.assertEqual(shown("CPR certification", f"  * {both}", "Holds a CPR certification"), "met")
         other = "Holds an AED certification, pursuing CPR certification."
         self.assertEqual(shown("CPR certification", f"  * {other}", "CPR certification"), "missing")
+        shared = "Pursuing CPR and studying for AED certification."  # the certificate word comes in the next part
+        self.assertEqual(shown("CPR certification", f"  * {shared}", "CPR"), "missing")
         for line in ("Holds a CPR certification, pending renewal.", "CPR certification, expected to renew in 2028.",
-                     "Holds a CPR certification and is preparing for an AED course.", "Holds a CPR certification; working toward a promotion."):
+                     "Holds a CPR certification and is preparing for an AED course.", "Holds a CPR certification; working toward a promotion.",
+                     "Holds a CPR certification and provides training for new hires.", "CPR certification used daily working toward our safety goals."):
             with self.subTest(held=line):
                 self.assertEqual(shown("CPR certification", f"  * {line}", "CPR certification"), "met")
 
@@ -518,6 +539,10 @@ class NoWordThePersonDidNotSay(unittest.TestCase):
                           "Filed invoices in folders for clients.", "Expertly filed invoices."):
             with self.subTest(statement):
                 self.assertEqual(ri.interview_facts([drafted(statement, "q2")], self.FILED), [])
+
+    def test_saying_about_how_many_claims_nothing_more(self):
+        history = [asked("q1", "Orders", "I processed 50 orders a day.", "detail")]
+        self.assertEqual(len(ri.interview_facts([drafted("Processed about 50 orders daily.", "q1")], history)), 1)
 
     def test_their_words_joined_differently_are_kept(self):
         for statement in ("Filed invoices in folders.", "Filed the invoices into their folders."):
