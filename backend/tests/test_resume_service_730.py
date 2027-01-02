@@ -490,7 +490,89 @@ class OnlyASupportedLink(Service):
         self.paths(written, left_off, include_volunteer=False)
 
 
+class VoluntaryWorkIsNeverMilitary(Service):
+    """The founder's rule for #730: a job whose own title says it was voluntary follows the volunteer choice, whatever military record looks like it."""
+    PARCELS = "Packed parcels with local families."
+    CHOICES = [dict(include_military=m, include_volunteer=v) for m in (True, False) for v in (True, False)]
+
+    def saved_work(self, title, military_first):
+        """One paid job, one job titled as voluntary, and a military record with the same organization, role and dates."""
+        saves = [lambda: self.military(organization="Example Relief Corps", role="Tutor", start_date="2019", end_date="2020"),
+                 lambda: self.saved_role(title=title, organization="Example Relief Corps", start="2019", end="2020", description=self.PARCELS)]
+        self.saved_role()
+        for save in saves if military_first else reversed(saves):
+            save()
+        return draft(SAVED_ROLE, role(title, "Example Relief Corps \u2014 2019 \u2013 2020", self.PARCELS))
+
+    def check_title(self, title, military_first):
+        written = self.saved_work(title, military_first)
+        for choice in self.CHOICES:
+            def check(body, choice=choice):
+                expected = {}
+                if choice["include_military"]:
+                    expected["MILITARY SERVICE"] = [("Tutor", ARMY_ENTRY["bullets"])]  # only its own saved words
+                if choice["include_volunteer"]:
+                    expected["VOLUNTEER SERVICE"] = [(title, [self.PARCELS])]
+                self.assertEqual({h: [(e["title"], e["bullets"]) for e in entries] for h, entries in self.sections(body).items()}, expected)
+                self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+                for document in self.documents(body):  # built from the reply, and downloaded from the saved version
+                    self.assertEqual(document.count(self.PARCELS), int(choice["include_volunteer"]))
+                    self.assertEqual(document.count("Tracked supply requests."), int(choice["include_military"]))
+
+            with self.subTest(title=title, military_first=military_first, **choice):
+                self.paths(written, check, **choice)
+
+    def test_a_volunteer_title_saved_before_the_military_record(self):
+        self.check_title("Volunteer Tutor", military_first=False)
+
+    def test_a_volunteer_title_saved_after_the_military_record(self):
+        self.check_title("Volunteer Tutor", military_first=True)
+
+    def test_an_unpaid_title_saved_before_the_military_record(self):
+        self.check_title("Unpaid Tutor", military_first=False)
+
+    def test_an_unpaid_title_saved_after_the_military_record(self):
+        self.check_title("Unpaid Tutor", military_first=True)
+
+    def test_real_military_work_saved_as_a_job_too_still_prints_once(self):
+        """The voluntary job beside it does not stop the real one from being matched."""
+        written = self.saved_work("Volunteer Tutor", military_first=True)
+        self.saved_role(title="Tutor", organization="Example Relief Corps", start="2019", end="2020", description="Trained new recruits.")
+        written["experience"].append(role("Tutor", "Example Relief Corps \u2014 2019 \u2013 2020", "Trained new recruits."))
+
+        def check(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+            self.assertEqual([e["bullets"] for e in self.sections(body)["MILITARY SERVICE"]], [ARMY_ENTRY["bullets"] + ["Trained new recruits."]])
+            self.assertEqual([e["bullets"] for e in self.sections(body)["VOLUNTEER SERVICE"]], [[self.PARCELS]])
+            for document in self.documents(body):
+                self.assertEqual(document.count("Trained new recruits."), 1)
+
+        def military_off(body):
+            for document in self.documents(body):
+                self.assertNotIn("Trained new recruits.", document)
+                self.assertEqual(document.count(self.PARCELS), 1)
+
+        self.paths(written, check)
+        self.paths(written, military_off, include_military=False)
+
+
 class Rules(unittest.TestCase):
+    def test_a_voluntary_title_never_links_to_a_military_record(self):
+        def found(job_title, record_role, **service):
+            job = {"id": 1, "title": job_title, "organization": "City Library", "start_date": "2019", "end_date": "2020"}
+            record = {"organization": "City Library", "role": record_role, "start_date": "2019", "end_date": "2020"}
+            links, unclear = service_records.match([job], {kind: [record] for kind in service["kinds"]})
+            return links.get(1), len(unclear)
+
+        for title in ("Volunteer Tutor", "Unpaid Tutor", "Tutor (unpaid)"):
+            with self.subTest(title=title):
+                self.assertEqual(found(title, "Tutor", kinds=["military"]), (None, 0))
+                # a matching volunteer record still takes it, even beside a military one
+                self.assertEqual(found(title, "Tutor", kinds=["military", "volunteer"]), (("volunteer", 0), 0))
+                # when the military record itself says it was voluntary, they stay apart and the member is told
+                self.assertEqual(found(title, "Volunteer Tutor", kinds=["military"]), (None, 1))
+        self.assertEqual(found("Tutor", "Tutor", kinds=["military"]), (("military", 0), 0))
+
     def test_a_title_word_is_set_aside_only_where_it_says_the_work_was_unpaid(self):
         def linked(job_title, record_role):
             job = {"id": 1, "title": job_title, "organization": "City Library", "start_date": "2019", "end_date": "2020"}

@@ -88,12 +88,21 @@ def _relation(job: dict, record: dict) -> str:
     return "unclear"
 
 
+def _related(job: dict, record: dict, kind: str) -> str:
+    """_relation, except that a job whose own title says it was voluntary is never the work of a military record: it follows the volunteer
+    choice. Only where the military record itself says it was voluntary can they not be told apart, and the member is told."""
+    how = _relation(job, record)
+    if kind == "military" and how != "different" and says_volunteer(job.get("title")):
+        return "unclear" if says_volunteer(record.get("role")) else "different"
+    return how
+
+
 def match(role_records: list[dict], service: dict) -> tuple[dict, list[dict]]:
     """({job id: (kind, which record)} for the saved jobs that are one saved record, the jobs that might be one and cannot be told). A job is
     linked only when each is the only thing the other could be: one record could fit the job, and every job that could fit that record is
     that same entry. The order jobs and records were saved in decides nothing."""
     records = [((kind, i), record) for kind, _ in KINDS for i, record in enumerate(service.get(kind) or [])]
-    could = {job["id"]: [(key, how) for key, record in records if (how := _relation(job, record)) != "different"] for job in role_records}
+    could = {job["id"]: [(key, how) for key, record in records if (how := _related(job, record, key[0])) != "different"] for job in role_records}
     # the same entry saved twice (title kind and duties) counts once; anything else that could be the record competes for it
     entry = {job["id"]: (says_volunteer(job.get("title")), frozenset(_words(line) for line in str(job.get("description") or "").split("\n")) - {()})
              for job in role_records}
