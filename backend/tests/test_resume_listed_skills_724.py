@@ -8,7 +8,7 @@ import copy
 import unittest
 from unittest import mock
 
-from career import job_match, term_pipeline
+from career import job_match, provenance, term_pipeline
 from tests.test_resume_accuracy_720 import CLERK, PATHS, POSTING, SAVED_ROLE, Builds, draft, role
 
 TARGETED = PATHS[1:]
@@ -306,6 +306,142 @@ class ListedSkills(Builds):
         self.saved_skill("Record keeping")
         self.every_path(draft(SAVED_ROLE, skills=["Shelf reading, Record keeping"]),
                         lambda body: self.assertEqual(listed(body), ["Record keeping"]))
+
+    def test_a_saved_sentence_the_writer_echoes_is_left_off_and_the_record_matches(self):
+        # Short parts joined by "and" or "&" got past the earlier tidy step, so the sentence printed while the record said it was left off.
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        sentences = ["I answer the front desk phone and take messages for staff",
+                     "I sort the mail and file forms and help them",
+                     "I check the log & sweep the hall & help my team",
+                     "Responsible for stamps and logs and keys and the mail"]
+        for sentence in sentences:
+            self.saved_skill(sentence)
+
+        def check(body):
+            review = body["resume_data"]["truth_review"]
+            self.assertEqual(body["resume_data"]["skills"], ["Record keeping"])
+            self.assertEqual(review["saved_skills_not_printed"], sentences)
+            self.assertNotIn("skills_not_saved", review)  # a saved sentence is not also recorded as never saved
+            for text in self.documents(body):
+                for sentence in sentences:
+                    self.assertNotIn(sentence, text)
+
+        self.every_path(draft(SAVED_ROLE, skills=sentences + ["Record keeping"]), check)
+
+    def test_the_skills_filter_treats_a_drafted_sentence_like_one_left_out(self):
+        sentence = "I answer the front desk phone and take messages for staff"
+        long_name = "Secure file transfer setup and monitoring for outside partner offices"
+        for drafted in ([sentence, long_name, "Cash"], ["Cash"]):
+            with self.subTest(drafted=drafted):
+                resume, removed = term_pipeline.listed_skills({"skills": drafted}, [sentence, long_name], [])
+                self.assertEqual((resume["skills"], removed), ([long_name], ["Cash"]))
+        # the same words also saved without the full stop read as a skill, so they print and nothing is recorded as left off
+        both = ["Kept the visitor log up to date at the front desk.", "Kept the visitor log up to date at the front desk"]
+        resume, removed = term_pipeline.listed_skills({"skills": []}, both, [])
+        self.assertEqual((resume["skills"], removed), ([both[1]], []))
+
+    def test_an_approved_sentence_that_only_mentions_a_course_is_not_work(self):
+        self.saved_role()
+        written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], CLERK, "Laminated documents."), headline="Records Clerk | Laminating",
+                        summary="Records clerk who catalogued incoming folders. Experienced with laminating.")
+        facts = ["I took a course on laminating.", "Completed a course in laminating.", "Completed laminating training.",
+                 "Studied laminating at college.", "I have a certificate in laminating.", "Laminating course.",
+                 "Used a laminator in a course.", "I took a laminating course but never used it at work.",
+                 "I took a course in filing and laminating.", "As part of my coursework, I practiced laminating."]
+        for fact in facts:
+            for path in TARGETED:
+                with self.subTest(path=path, fact=fact):
+                    body = self.build_with_facts(path, written, [{"category": "Laminating", "bullet_text": fact}])
+                    self.assertEqual(self.jobs(body)[0][2], [CLERK])
+                    self.assertEqual(body["resume_data"]["summary"], "Records clerk who catalogued incoming folders.")
+                    self.assertEqual(body["resume_data"]["headline"], "Records Clerk")
+                    for text in self.documents(body):
+                        self.assertNotIn("laminat", text.lower())
+
+    def test_a_sentence_about_work_still_counts_when_it_also_names_a_course(self):
+        self.saved_role()
+        written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], CLERK, "Laminated badges."), headline="Records Clerk | Laminating",
+                        summary="Records clerk who catalogued incoming folders. Experienced with laminating.")
+        facts = ["Has real hands-on experience with Laminating.",
+                 "I laminate badges at work, which I learned in a course.",
+                 "I took a course on laminating and now I laminate badges daily.",
+                 "I completed a laminating course and then laminated badges for the library.",
+                 "I taught a course on laminating badges.",
+                 "I ran laminating training for new starters, badges included.",
+                 "I looked after the golf course and laminated its badges."]
+        for fact in facts:
+            for path in TARGETED:
+                with self.subTest(path=path, fact=fact):
+                    body = self.build_with_facts(path, written, [{"category": "Laminating", "bullet_text": fact}])
+                    self.assertEqual(self.jobs(body)[0][2], [CLERK, "Laminated badges."])
+                    self.assertEqual(body["resume_data"]["summary"], written["summary"])
+                    self.assertEqual(body["resume_data"]["headline"], "Records Clerk | Laminating")
+
+    def test_only_the_subject_of_a_course_is_set_aside(self):
+        # the rest of the same sentence is still the member's own account of what they did
+        self.saved_role()
+        written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], CLERK, "Cooked meals.", "Maintained food hygiene."))
+        fact = [{"category": "Food", "bullet_text": "I completed a food hygiene course and cooked meals for residents."}]
+        for path in TARGETED:
+            with self.subTest(path=path):
+                self.assertEqual(self.jobs(self.build_with_facts(path, written, fact))[0][2], [CLERK, "Cooked meals."])
+
+    def test_what_else_the_person_did_in_the_same_sentence_still_counts(self):
+        # the course's subject ends where the sentence goes on, and only the clause that happened in a course is set aside
+        self.saved_role()
+        cases = [("I completed a course in laminating and wrote reports for residents.", "Wrote reports."),
+                 ("I completed a course in laminating and sent letters to residents.", "Sent letters."),
+                 ("I took a course in laminating and cook meals for residents.", "Cooked meals."),
+                 ("I took a course in laminating, built shelves for the library.", "Built shelves."),
+                 ("After practicing laminating in a course, I cooked meals for residents.", "Cooked meals."),
+                 ("I practiced laminating in a course and cook meals for residents.", "Cooked meals."),
+                 ("I used a laminator in a course and later sold tickets at the door.", "Sold tickets."),
+                 ("In my course I practiced laminating and then wrote reports for residents.", "Wrote reports."),
+                 ("I took a course in laminating after cooking meals for residents.", "Cooked meals."),
+                 ("I took a course in laminating before writing reports for residents.", "Wrote reports.")]
+        for fact, bullet in cases:
+            written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], CLERK, bullet, "Laminated documents."))
+            for path in TARGETED:
+                with self.subTest(path=path, fact=fact):
+                    body = self.build_with_facts(path, written, [{"category": "Laminating", "bullet_text": fact}])
+                    self.assertEqual(self.jobs(body)[0][2], [CLERK, bullet])
+
+    def test_a_course_subject_does_not_swallow_what_the_person_did(self):
+        # the check alone, so that many ways of going on from a course to real work stay quick to run
+        profile = "EXPERIENCE:\n- Records Clerk at Example Archive (Apr 2021 – Sep 2022)\n  * " + CLERK
+
+        def kept(fact, bullet):
+            resume = {"experience": [role("Records Clerk", SAVED_ROLE["subtitle"], bullet)]}
+            return provenance.audit_and_repair(resume, profile, "", "- " + fact)[0]["experience"][0]["bullets"] == [bullet]
+
+        worked = [("I took a course in laminating since cooking meals every weekend.", "Cooked meals."),
+                  ("I took a course in laminating as a kitchen porter.", "Cleaned kitchens."),
+                  ("I took a course in laminating plus cooking meals.", "Cooked meals."),
+                  ("I took a course in laminating following two years of cooking.", "Cooked meals."),
+                  ("I took a course in laminating, cleaning floors between sessions.", "Cleaned floors."),
+                  ("I took a course in laminating and cleaning floors was my job.", "Cleaned floors."),
+                  ("I took a course in laminating - cooked meals for residents too.", "Cooked meals."),
+                  ("I took a course in laminating now cooking is my job.", "Cooked meals."),
+                  ("I took a course on site and swept the yard.", "Swept the site."),
+                  ("I took a course in the library where I shelve books.", "Shelved library books."),
+                  ("I was trained in the kitchen to cook meals.", "Cooked kitchen meals."),
+                  ("I cooked meals before practicing laminating in a course.", "Cooked meals."),
+                  ("I cooked meals after practicing laminating in a course.", "Cooked meals."),
+                  ("I cooked meals while practicing laminating in a course.", "Cooked meals."),
+                  ("In my course, I practiced laminating after cooking meals for residents.", "Cooked meals."),
+                  ("In my course, I practiced laminating while working as a cleaner.", "Cleaned offices."),
+                  ("I completed delivery runs requiring certification.", "Made delivery runs."),
+                  ("I completed cleaning - forklift course booked next.", "Cleaned floors.")]
+        for fact, bullet in worked:
+            with self.subTest(fact=fact):
+                self.assertTrue(kept(fact, bullet))
+        studied = [("I took a course in filing and bookkeeping.", "Kept bookkeeping records."),
+                   ("I took a course in health and safety.", "Wrote safety reports."),
+                   ("In my course, I learned to look after laminating machines.", "Maintained laminating machines.")]
+        for fact, bullet in studied:
+            with self.subTest(fact=fact):
+                self.assertFalse(kept(fact, bullet))
 
 
 if __name__ == "__main__":

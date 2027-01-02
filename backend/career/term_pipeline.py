@@ -793,13 +793,22 @@ def reads_as_sentence(name: str) -> bool:
     return bool(_SENTENCE_END.search(plain)) or words[0] == "i" or not _PERSON_WORDS.isdisjoint(words) or words[:2] == ["responsible", "for"]
 
 
+def unprintable_skills(saved: list[str]) -> list[str]:
+    """The saved names Skills never prints: each reads as a sentence, and no other saved name has the same words written as a skill. One rule
+    for what the section accepts and for the record of what it left off, so the two cannot disagree."""
+    as_skills = {skill_key(name) for name in saved if not reads_as_sentence(name)}
+    return [name for name in saved if reads_as_sentence(name) and skill_key(name) not in as_skills]
+
+
 def listed_skills(resume: dict, saved: list[str], confirmed_facts: list, title: str = "", blocked: set[str] = frozenset()) -> tuple[dict, list[str]]:
     """A drafted skill stays when it is one of the member's saved skills (same words) or a term they chose for this resume; anything else is
     left off and returned. Words inside a sentence they approved are not a skill they chose: "I never handled cash" must not list Cash. Every
-    saved skill not already listed is then added in the member's own wording, except a long sentence and one their No answers rule out for
-    this job (`blocked`, as skill keys). The posting's own job title is listed only when it is a saved skill."""
-    saved_keys = {skill_key(name) for name in saved}
-    picked = {skill_key(term) for term in approved_picks(confirmed_facts)}
+    saved skill not already listed is then added in the member's own wording, except one their No answers rule out for this job (`blocked`,
+    as skill keys). A saved sentence is left off whether or not the draft repeats it, and is not returned with the unsaved labels. The
+    posting's own job title is listed only when it is a saved skill."""
+    sentences = {skill_key(name) for name in unprintable_skills(saved)}
+    saved_keys = {skill_key(name) for name in saved} - sentences
+    picked = {skill_key(term) for term in approved_picks(confirmed_facts)} - sentences
 
     def allowed(key: str) -> bool:
         if key in saved_keys:
@@ -820,7 +829,7 @@ def listed_skills(resume: dict, saved: list[str], confirmed_facts: list, title: 
             if key and allowed(key):
                 kept.append(item)
                 present.add(key)
-            elif key:
+            elif key and key not in sentences:
                 removed.append(item)
         if kept:
             lines.append(f"{label.strip()}: {', '.join(kept)}" if grouped else ", ".join(kept))
@@ -1039,7 +1048,7 @@ def check_general_resume(resume_data: dict, profile_text: str, role_records: lis
     resume, result["claims_struck"] = strike_unsupported_claims(resume, [], profile_text)  # figures the profile does not contain
     resume = saved_roles.keep_saved_lines(resume, role_records, printed, drafted)
     result["skills_not_saved"] = []
-    result["saved_skills_not_printed"] = [name for name in saved_skills or [] if reads_as_sentence(name)]  # (#724)
+    result["saved_skills_not_printed"] = unprintable_skills(saved_skills or [])  # (#724)
     if saved_skills is not None:
         resume, removed = listed_skills(resume, saved_skills, [])  # (#724)
         result["skills_not_saved"] = result["provenance"]["unlisted"] + removed
@@ -1079,7 +1088,7 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
     result = job_match.build_tailored_resume(
         profile_text, job_description, confirmed_facts, name, contact, term_plan=terms, denials=denials
     )
-    result["saved_skills_not_printed"] = [name for name in saved_skills or [] if reads_as_sentence(name)]  # (#724)
+    result["saved_skills_not_printed"] = unprintable_skills(saved_skills or [])  # (#724)
     records = role_records or []
     drafted = saved_roles.drafted_lines(result["resume_data"], records)
     held_answers = [{"text": c["fact"], "question": c["denied_question"]} for c in conflicts]
