@@ -98,3 +98,32 @@ test("a saved job-targeted build whose only content is a service section is fini
   assert.strictEqual(sandbox.__isFinishedBuild(build({ service_sections: [] })), false);
   assert.strictEqual(sandbox.__isFinishedBuild(build({})), false);
 });
+
+// A job that could not be told from a saved record, or records that could not be read, are said on screen.
+for (const prefix of ["job", "general"]) {
+  test(`the ${prefix} notice names the entries the member should check, and hides when there are none`, () => {
+    const source = read("js", "jobMatch.js");
+    const nodes = {};
+    for (const part of ["notice", "service-message", "service"]) {
+      const node = element(`${prefix}-truth-${part}`);
+      node.hidden = true;
+      node.appendChild = (child) => node.children.push(child);
+      Object.defineProperty(node, "textContent", { get() { return this.text || ""; }, set(v) { this.text = v; this.children.length = 0; } });
+      nodes[node.id] = node;
+      assert.ok(HTML.includes(`id="${node.id}"`), node.id);
+    }
+    const sandbox = { document: { getElementById: (id) => nodes[id] || null, createElement: () => ({ textContent: "" }) } };
+    vm.createContext(sandbox);
+    vm.runInContext(source.slice(source.indexOf("function showTruthNotice("), source.indexOf("function resetAppliedBlock()")), sandbox);
+    const message = "We couldn\u2019t tell whether these are the same work.";
+    sandbox.showTruthNotice(`${prefix}-truth`, { count: 0, message: "", service_message: message, service_items: ["Tutor \u2014 City Library"] });
+    assert.strictEqual(nodes[`${prefix}-truth-notice`].hidden, false);
+    assert.strictEqual(nodes[`${prefix}-truth-service-message`].textContent, message);
+    assert.deepStrictEqual(nodes[`${prefix}-truth-service`].children.map((li) => li.textContent), ["Tutor \u2014 City Library"]);
+    assert.strictEqual(nodes[`${prefix}-truth-service`].hidden, false);
+    sandbox.showTruthNotice(`${prefix}-truth`, { count: 0, message: "" });
+    assert.strictEqual(nodes[`${prefix}-truth-notice`].hidden, true);
+    assert.strictEqual(nodes[`${prefix}-truth-service`].hidden, true);
+    assert.deepStrictEqual(nodes[`${prefix}-truth-service`].children, []);
+  });
+}

@@ -158,6 +158,8 @@ class OwnHeadings(Service):
         def check(body):
             self.assertNotIn("service_sections", body["resume_data"])
             self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+            # a table that cannot be read is said, never passed off as "nothing saved"
+            self.assertEqual(body["truth_notice"]["service_message"], service_records.unread_message(["military", "volunteer"]))
 
         self.paths(draft(SAVED_ROLE), check)
 
@@ -296,14 +298,133 @@ class NeverAPaidJob(Service):
                     self.assertNotIn("forklift", document.lower())
 
 
+class OnlyASupportedLink(Service):
+    """A job is moved under a service heading, or left off with it, only when one saved record is clearly the same work."""
+
+    TAUGHT = "Taught the evening math class."
+    FLAG = ["Tutor — City Library"]
+
+    def tutor_job(self, start, end):
+        self.saved_role()
+        self.saved_role(title="Tutor", organization="City Library", start=start, end=end, description=self.TAUGHT)
+        return draft(SAVED_ROLE, role("Tutor", f"City Library — {start} – {end}", self.TAUGHT))
+
+    def kept_a_job(self, written, flagged, choices=({}, {"include_volunteer": False})):
+        """The job stays a job with its own duties whatever is ticked, and no service entry takes them."""
+        for choice in choices:
+            def check(body):
+                self.assertEqual([j[2] for j in self.jobs(body) if j[0] == "Tutor"], [[self.TAUGHT]])
+                for entries in self.sections(body).values():
+                    for entry in entries:
+                        self.assertNotIn(self.TAUGHT, entry["bullets"])
+                for document in self.documents(body):
+                    self.assertEqual(document.count(self.TAUGHT), 1)
+                    self.assertLess(document.index(self.TAUGHT), document.find("SERVICE") % (len(document) + 1))
+                self.assertEqual(body["truth_notice"].get("service_items", []), flagged)
+                self.assertEqual(body["resume_data"]["truth_review"]["truth_notice"].get("service_items", []), flagged)  # saved with it
+
+            with self.subTest(choice=choice):
+                self.paths(written, check, **choice)
+
+    def moved(self, written, heading, subtitle, duties):
+        def check(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+            entry = next(e for e in self.sections(body)[heading] if self.TAUGHT in e["bullets"])
+            self.assertEqual((entry["subtitle"], entry["bullets"]), (subtitle, [duties, self.TAUGHT]))
+            self.assertEqual(body["truth_notice"].get("service_items", []), [])
+
+        self.paths(written, check)
+
+    def test_paid_work_in_other_months_of_the_same_year_stays_a_job(self):
+        self.volunteer(start_date="Sep 2024", end_date="Dec 2024")
+        self.kept_a_job(self.tutor_job("Jan 2024", "Mar 2024"), [])
+
+    def test_a_record_with_no_dates_is_not_matched_to_a_dated_job_and_the_member_is_told(self):
+        self.volunteer(start_date=None, end_date=None)
+        self.kept_a_job(self.tutor_job("Jan 2024", "Mar 2024"), self.FLAG)
+
+    def test_a_missing_end_date_is_not_matched(self):
+        self.volunteer(start_date="Jan 2024", end_date=None)
+        self.kept_a_job(self.tutor_job("Jan 2024", "Mar 2024"), self.FLAG)
+
+    def test_a_year_alone_cannot_tell_two_stints_in_that_year_apart(self):
+        self.volunteer(start_date="Sep 2024", end_date="Dec 2024")
+        self.kept_a_job(self.tutor_job("2024", "2024"), self.FLAG)
+
+    def test_a_military_and_a_volunteer_record_that_both_fit_move_nothing(self):
+        self.military(organization="City Library", role="Tutor", start_date="Jan 2024", end_date="Mar 2024", duties="Ran the study hall.",
+                      achievements="")
+        self.volunteer(start_date="Jan 2024", end_date="Mar 2024")
+        written = self.tutor_job("Jan 2024", "Mar 2024")
+        self.kept_a_job(written, self.FLAG, choices=({}, {"include_volunteer": False}, {"include_military": False},
+                                                     {"include_military": False, "include_volunteer": False}))
+
+    def test_dates_choose_the_record_when_the_matching_one_was_saved_first(self):
+        self.volunteer(start_date="Jan 2024", end_date="Mar 2024", duties="Ran the story hour.")
+        self.volunteer(start_date="Sep 2024", end_date="Dec 2024")
+        self.moved(self.tutor_job("Jan 2024", "Mar 2024"), "VOLUNTEER SERVICE", "City Library — Jan 2024 – Mar 2024", "Ran the story hour.")
+
+    def test_dates_choose_the_record_when_the_matching_one_was_saved_last(self):
+        self.volunteer(start_date="Sep 2024", end_date="Dec 2024")
+        self.volunteer(start_date="Jan 2024", end_date="Mar 2024", duties="Ran the story hour.")
+        self.moved(self.tutor_job("Jan 2024", "Mar 2024"), "VOLUNTEER SERVICE", "City Library — Jan 2024 – Mar 2024", "Ran the story hour.")
+
+    def test_years_against_months_still_match_over_several_years(self):
+        self.volunteer(start_date="Mar 2019", end_date="Aug 2021")
+        self.moved(self.tutor_job("2019", "2021"), "VOLUNTEER SERVICE", "City Library — Mar 2019 – Aug 2021",
+                   "Helped adults practice reading.")
+
+    def test_a_paid_and_a_voluntary_job_with_the_same_dates_are_not_both_taken_for_one_record(self):
+        self.volunteer(start_date="Jan 2024", end_date="Mar 2024")
+        written = self.tutor_job("Jan 2024", "Mar 2024")
+        self.saved_role(title="Volunteer Tutor", organization="City Library", start="Jan 2024", end="Mar 2024", description="Read with adults.")
+        written["experience"].append(role("Volunteer Tutor", "City Library — Jan 2024 – Mar 2024", "Read with adults."))
+
+        def check(body):
+            self.assertEqual([j[2] for j in self.jobs(body) if j[0] == "Tutor"], [[self.TAUGHT]])
+            self.assertEqual([e["title"] for e in self.sections(body)["VOLUNTEER SERVICE"]], ["Tutor", "Volunteer Tutor"])
+            for entry in self.sections(body)["VOLUNTEER SERVICE"]:
+                self.assertNotIn(self.TAUGHT, entry["bullets"])
+            self.assertEqual(sorted(body["truth_notice"]["service_items"]),
+                             ["Tutor — City Library", "Volunteer Tutor — City Library"])
+
+        self.paths(written, check)
+
+    def test_the_same_job_saved_twice_still_matches_its_record(self):
+        self.volunteer(start_date="Jan 2024", end_date="Mar 2024")
+        written = self.tutor_job("Jan 2024", "Mar 2024")
+        self.saved_role(title="Tutor", organization="City Library", start="01/2024", end="March 2024", description=self.TAUGHT)
+        self.moved(written, "VOLUNTEER SERVICE", "City Library — Jan 2024 – Mar 2024", "Helped adults practice reading.")
+
+    def test_an_explicitly_unpaid_title_is_volunteer_service_and_can_be_left_off(self):
+        self.saved_role()
+        self.saved_role(title="Unpaid Tutor", organization="Example Food Bank", start="2019", end="2020", description=self.TAUGHT)
+        written = draft(SAVED_ROLE, role("Unpaid Tutor", "Example Food Bank — 2019 – 2020", self.TAUGHT))
+
+        def check(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+            self.assertEqual([e["title"] for e in self.sections(body)["VOLUNTEER SERVICE"]], ["Unpaid Tutor"])
+
+        def left_off(body):
+            self.assertEqual([j[0] for j in self.jobs(body)], ["Records Clerk"])
+            for document in self.documents(body):
+                self.assertNotIn("Example Food Bank", document)
+
+        self.paths(written, check)
+        self.paths(written, left_off, include_volunteer=False)
+
+
 class Rules(unittest.TestCase):
     def test_which_job_titles_say_the_work_was_voluntary(self):
         for title in ("Volunteer", "Food Bank Volunteer", "Volunteer Tutor", "Volunteer Firefighter", "Tutor (Volunteer)",
-                      "Youth Mentor - Volunteer", "Youth Mentor, volunteer", "Reading Buddy (unpaid)"):
+                      "Youth Mentor - Volunteer", "Youth Mentor, volunteer", "Reading Buddy (unpaid)", "Unpaid Tutor", "Voluntary Tutor",
+                      "Tutor, unpaid", "Tutor (unpaid position)", "Unpaid Volunteer Coordinator"):
             with self.subTest(title=title):
                 self.assertTrue(service_records.says_volunteer(title))
         for title in ("Volunteer Coordinator", "Volunteer Manager", "Volunteer Services Specialist", "Volunteer Program Director",
-                      "Volunteer Recruitment Lead", "Director of Volunteers", "Case Worker", "Tutor", ""):
+                      "Volunteer Recruitment Lead", "Director of Volunteers", "Volunteer Center Receptionist", "Voluntary Services Manager",
+                      "Voluntary Sector Adviser", "Voluntary Benefits Advisor", "Unpaid Claims Clerk", "Unpaid Intern",
+                      "Unpaid Family Caregiver", "Case Worker", "Tutor", ""):
             with self.subTest(title=title):
                 self.assertFalse(service_records.says_volunteer(title))
 

@@ -1718,8 +1718,8 @@ def _saved_skill_names(db: Session, profile: CareerProfile) -> list[str]:
 
 def _resume_service(db: Session, profile: CareerProfile, req) -> dict:
     """(#730) The member's saved military and volunteer records, newest first, and what they chose to leave off this resume. Before its
-    migration is applied a table is missing: that is logged and counts as no records."""
-    service = {"include_military": req.include_military, "include_volunteer": req.include_volunteer}
+    migration is applied a table is missing: that is logged, and the member is told those records could not be read."""
+    service = {"include_military": req.include_military, "include_volunteer": req.include_volunteer, "unread": []}
     for kind, model in (("military", MilitaryService), ("volunteer", VolunteerService)):
         try:
             rows = db.query(model).filter_by(career_profile_id=profile.id).order_by(model.created_at.desc(), model.id.desc()).all()
@@ -1728,6 +1728,7 @@ def _resume_service(db: Session, profile: CareerProfile, req) -> dict:
             if not any(h in str(e).lower() for h in _MISSING_SCHEMA_HINTS):
                 raise
             logger.error("Resume build: %s table missing (run `alembic upgrade head`): %s", model.__tablename__, e.__class__.__name__)
+            service["unread"].append(kind)
             rows = []
         service[kind] = [{"organization": r.organization, "role": r.role, "start_date": r.start_date, "end_date": r.end_date,
                           "duties": r.duties, "achievements": r.achievements} for r in rows]
@@ -1739,7 +1740,10 @@ def _resume_inputs(db: Session, profile: CareerProfile, req) -> tuple[str, list[
     A job that is service of a kind the member left off is in neither the text nor the roles, so nothing is written from it."""
     service = _resume_service(db, profile, req)
     role_records = _bullet_sources(db, profile)  # #720: every job heading on the résumé comes from one of these
+    # which job is which saved record is decided once, on every job, so what is left off and what is moved cannot disagree
+    service["links"], unclear = service_records.match(role_records, service)
     off = {r["id"] for r in service_records.left_off(role_records, service)}
+    service["unclear"] = [r for r in unclear if r["id"] not in off]
     return _build_profile_text(db, profile, without=off), [r for r in role_records if r["id"] not in off], service
 
 
@@ -2065,6 +2069,10 @@ async def job_build_resume(
     except Exception as e:
         raise internal_error(e)
 
+    told = service_records.notice(service)  # (#730) shown, and saved with the rest of the notice
+    if told:
+        result["truth_notice"] = {**(result.get("truth_notice") or {}), **told}
+
     # role_selection is kept with the saved resume so what was left off stays
     # visible later; skills_style "grouped" makes the .docx print the compact
     # "Label: skill, skill" lines. build_resume_bytes() ignores keys it doesn't use.
@@ -2145,6 +2153,7 @@ async def build_general_resume_route(
     credentials_removed = checked["credentials_removed"]
     if credentials_removed:
         logger.warning("general resume: removed %d education or certification line(s) with no saved record", len(credentials_removed))
+    checked["truth_notice"] = {**checked["truth_notice"], **service_records.notice(service)}  # (#730)
     result["truth_notice"] = checked["truth_notice"]
     result["resume_data"] = {**checked["resume_data"], "truth_review": {  # saved with the résumé; the Word file ignores it
         "answer_conflicts": [], "claims_struck": checked["claims_struck"], "verbs_restored": checked["verbs_restored"],

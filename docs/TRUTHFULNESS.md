@@ -203,9 +203,15 @@ Applies to the general and job-targeted builds and their Word files.
 - **Own headings, saved words.** Every saved military and volunteer record prints under MILITARY SERVICE or VOLUNTEER SERVICE with its saved
   organization, role, dates, duties and achievements. Plain code builds these lines after the other checks; the writer never sees or writes
   them, and a section it drafts itself is dropped. A missing date is left missing. A qualification the member answered No to is still struck.
-- **Not listed as a job.** A saved job that is the same work as a saved record (same organization and role, no year that disagrees) prints
-  only under that heading, with anything extra saved on the job. A job whose own title says it was voluntary ("Food Bank Volunteer",
-  "Volunteer Tutor", "(unpaid)") prints under VOLUNTEER SERVICE. "Volunteer Coordinator" and other paid work about volunteers stays a job.
+- **Not listed as a job.** A saved job that is clearly the same work as one saved record prints only under that heading, with anything extra
+  saved on the job. A job whose own title says it was voluntary ("Food Bank Volunteer", "Volunteer Tutor", "Unpaid Tutor", "(unpaid)")
+  prints under VOLUNTEER SERVICE. "Volunteer Coordinator" and other paid work about volunteers stays a job, and so do unpaid placements
+  ("Unpaid Intern") and family care, whose titles already say they were unpaid.
+- **Nothing is moved on a guess.** "Clearly the same work" means the same organization and role, and dates that show it: a start and an end
+  on both, agreeing to the month where both give a month (a year alone matches months only over more than one year). A job titled as
+  voluntary also matches when its dates are saved exactly as the record's are. Exactly one record must fit the job, and no job with other
+  dates (or with the other kind of title) may fit that record too; the same entry saved twice counts once. Otherwise the job is not moved and not left off, the record prints as it is, and the member is asked to check
+  the dates (new wording, awaiting approval). If a service table cannot be read, the member is told those records are not on the resume.
 - **The member chooses.** Both boxes on the build forms start ticked. Unticking one leaves that kind off: no section, and the matching jobs
   are not given to the writer, so the summary is not written from them either. A saved skill tied to one is still listed. The choice applies
   to that build.

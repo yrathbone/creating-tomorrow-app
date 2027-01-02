@@ -1853,7 +1853,21 @@ function showTruthNotice(prefix, notice) {
     }
     provList.hidden = !provMessage;
   }
-  el.hidden = !(message || heldMessage || restoredMessage || provMessage);
+  // (#730) Saved service that could not be matched to a job, or could not be read.
+  const serviceMessage = notice && typeof notice.service_message === "string" ? notice.service_message : "";
+  show(prefix + "-service-message", serviceMessage);
+  const serviceList = document.getElementById(prefix + "-service");
+  if (serviceList) {
+    serviceList.textContent = "";
+    const items = serviceMessage && Array.isArray(notice.service_items) ? notice.service_items.filter((i) => typeof i === "string" && i) : [];
+    for (const item of items) {
+      const li = document.createElement("li");
+      li.textContent = item;
+      serviceList.appendChild(li);
+    }
+    serviceList.hidden = !items.length;
+  }
+  el.hidden = !(message || heldMessage || restoredMessage || provMessage || serviceMessage);
 }
 
 function resetAppliedBlock() {
