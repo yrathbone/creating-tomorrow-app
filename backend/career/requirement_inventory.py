@@ -53,6 +53,11 @@ _LABEL = re.compile(r"^[A-Z][\w &'/-]{0,30}:\s+\S")  # "About us: ..." starts so
 _ELABORATION = re.compile(r"^(?:including|such as|etc|e\.g|like|with|both|especially|plus|as well as)\b", re.I)
 _LEARNING = jf._LEARNING_WORDS | jf._CREDENTIAL_WORDS | {"degree", "degrees", "bachelor", "bachelors", "master", "masters", "diploma", "ged",
                                                          "graduate", "associate", "associates", "major", "coursework"}
+_WATCHED = {"observed", "observing", "observation", "shadowed", "shadowing", "watched", "watching"}
+_STUDY_CONTEXT = jf._LIGHT_WORDS - _WATCHED - {"trained", "training", "progress"}
+_SERVES_ANOTHER = re.compile(r"\b(?:assistant|aide|secretary|intern|apprentice|liaison|advis[eo]r|deputy|reporting|pa|ea)\s+(?:to|for)\b|"
+                             r"\bunder\s+(?:the\s+)?", re.I)
+_STUDY_WORDS = {"degree", "degrees", "diploma", "ged", "bachelor", "bachelors", "coursework", "course", "courses", "education"}
 _MODIFIERS = {"excellent", "strong", "good", "great", "proven", "demonstrated", "solid", "basic", "advanced"}
 _FUTURE = {"will", "intend", "intends", "intending", "hope", "hopes", "hoping", "aim", "aims", "aiming", "aspiring"}
 # Words in a drafted sentence that join its claim together and add nothing to it.
@@ -143,6 +148,34 @@ def posting_items(posting: str) -> list[tuple[str, str]]:
     return items
 
 
+def _kind(requirement) -> str:
+    """"credential" or "study" where the words ask for a certificate, licence or degree, which the scorer's content words leave out."""
+    words = jf._words(jf._norm(str(requirement or "")))
+    return "credential" if words & jf._CREDENTIAL_WORDS else "study" if words & _STUDY_WORDS else ""
+
+
+def _same_requirement(first: dict, second: dict) -> bool:
+    """Two rows are one requirement when they name the same thing in the same way, or quote the same words of the posting. "CPR experience"
+    and "CPR certification" are two."""
+    one, two = _roots(first["requirement"]), _roots(second["requirement"])
+    if not one or not two:
+        return _plain(first["requirement"]) == _plain(second["requirement"])
+    quote = _plain(first.get("source_excerpt"))
+    return one == two and (_kind(first["requirement"]) == _kind(second["requirement"]) or bool(quote) and quote == _plain(second.get("source_excerpt")))
+
+
+def _named_by(items: list[tuple[str, str]]) -> list:
+    """For each posted item, a test of whether a row's requirement names it: it shares the item's telling words, and where the posting asks for
+    the same subject twice (as experience and as a certificate or degree) it asks in the same way."""
+    roots = [frozenset(_roots(text)) for text, _ in items]
+    tests = []
+    for (text, _), own, target in zip(items, roots, _targets(items)):
+        twinned = len({_kind(t) for (t, _), other in zip(items, roots) if other == own}) > 1
+        tests.append(lambda requirement, text=text, target=target, twinned=twinned:
+                     bool(_roots(requirement) & target) and (not twinned or _kind(requirement) == _kind(text)))
+    return tests
+
+
 def _targets(items: list[tuple[str, str]]) -> list[set[str]]:
     """For each item, the words that tell it from the others: "invoice reconciliation" beside "invoice processing" is told by its second word."""
     roots = [_roots(text) for text, _ in items]
@@ -153,8 +186,8 @@ def _targets(items: list[tuple[str, str]]) -> list[set[str]]:
     return out
 
 
-def _profile_lines(profile_text: str) -> list[tuple[str, str]]:
-    """(kind, plain text) for each line of the profile the writer was given: "title" is a role's heading line, "study" an education or
+def _profile_lines(profile_text: str) -> list[tuple[str, str, str]]:
+    """(kind, plain text, text) for each line of the profile the writer was given: "title" is a role's heading line, "study" an education or
     certification line, "line" everything else."""
     out, section = [], ""
     for raw in str(profile_text or "").splitlines():
@@ -169,7 +202,7 @@ def _profile_lines(profile_text: str) -> list[tuple[str, str]]:
             kind = "title"
         elif section.startswith(("EDUCATION", "CERTIFICATIONS")):
             kind = "study"
-        out.append((kind, _plain(line)))
+        out.append((kind, _plain(line), " ".join(line.split())))
     return out
 
 
@@ -189,30 +222,63 @@ def _positive_clauses(texts: list[str], blocks, components: list[str]) -> list[l
     return kept
 
 
-def evidence_level(requirement: str, quote: str, lines: list[tuple[str, str]]) -> str:
-    """"met", "partial" or "missing": the most a quote from the profile can show for this requirement. It is never raised above what the
-    writer proposed; whether the words mean the requirement is the writer's judgement."""
-    plain = _plain(quote)
-    if not plain or f" {plain} " not in f" {' '.join(text for _, text in lines)} ":
-        return "missing"  # the words are not in the profile (words from the posting are not the member's evidence)
+def _says(requirement: str, text: str, light, own_title: bool) -> str:
+    """"met", "partial" or "missing", from the words of one text. `light` says which clauses only watched or studied."""
     need = jf._words(jf._norm(requirement))
     components = jf._components(requirement)
-    kinds = {kind for kind, text in lines if f" {plain} " in f" {text} "}
-    if kinds == {"study"} and not need & _LEARNING:
-        return "missing"  # a course or degree is not work done
-    if kinds == {"title"} and not ({"year", "years"} & need or _roots(requirement) <= _roots(quote)):
-        return "missing"  # a job title alone shows no particular duty or credential
-    learning_named = bool(need & _LEARNING)
-    own = _positive_clauses([quote], lambda words: jf._denied(words, components) or jf._about_someone_else(words)
-                            or jf._light(words, learning_named) or set(words) & (_FUTURE | jf._NOT_CURRENT), components)
+
+    def blocks(words: list[str]) -> bool:  # a heading line is the member's own role, whatever job noun it holds
+        return bool(jf._denied(words, components) or not own_title and jf._about_someone_else(words) or light(words)
+                    or set(words) & (_FUTURE | jf._NOT_CURRENT))
+
+    own = _positive_clauses([text], blocks, components)
     if not own:
         return "missing"
-    year = jf._expiry_for(_ordered(quote), components)[0] if need & jf._CREDENTIAL_WORDS else None
+    year = jf._expiry_for(_ordered(text), components)[0] if need & jf._CREDENTIAL_WORDS else None
     if year is not None and year < datetime.date.today().year:
         return "missing"
     if not need & jf._ASSIST_WORDS and jf.only_helped(own):
         return "partial"
     return "met"
+
+
+def _sentence_level(requirement: str, quote: str, sentence: str, own_title: bool) -> str:
+    """The lower of what the quoted words say and what the sentence around them adds: a denial, watching, studying, helping, an expiry, or a
+    title that serves the person it names ("Assistant to the Office Manager" is not office manager experience)."""
+    served = own_title and _SERVES_ANOTHER.search(sentence)
+    if served and _roots(requirement) <= _roots(sentence[served.end():]):
+        return "missing"
+    learning_named = bool(jf._words(jf._norm(requirement)) & _LEARNING)
+    quoted = _says(requirement, quote, lambda words: jf._light(words, learning_named), own_title)
+    around = _says(requirement, sentence, lambda words: not learning_named and bool(set(words) & _WATCHED), own_title)
+    # a course or study named before the quoted words governs them ("completed a course in ..."), unless they open with a thing done
+    before = f" {_plain(sentence)} ".split(f" {_plain(quote)} ")[0]
+    studied = set(before.split()) & _STUDY_CONTEXT or re.search(r"\btraining (?:in|on)\b", before)
+    if studied and not learning_named and not jf._past_action(_plain(quote).split()[0]):
+        around = "missing"
+    return min(quoted, around, key=("missing", "partial", "met").index)
+
+
+def evidence_level(requirement: str, quote: str, lines: list[tuple[str, str, str]]) -> str:
+    """"met", "partial" or "missing": the most a quote from the profile can show for this requirement. It is never raised above what the
+    writer proposed; whether the words mean the requirement is the writer's judgement. The quoted words are judged inside the sentence they
+    come from: "used Python" out of "Never used Python." shows nothing."""
+    plain = _plain(quote)
+    found = [(kind, text) for kind, plain_line, text in lines if plain and f" {plain} " in f" {plain_line} "]
+    if not found:
+        return "missing"  # no line of the profile holds these words (words from the posting are not the member's evidence)
+    need = jf._words(jf._norm(requirement))
+    kinds = {kind for kind, _ in found}
+    if kinds == {"study"} and not need & _LEARNING:
+        return "missing"  # a course or degree is not work done
+    if kinds == {"title"} and not ({"year", "years"} & need or _roots(requirement) <= _roots(quote)):
+        return "missing"  # a job title alone shows no particular duty or credential
+    levels = []
+    for kind, line in found:
+        sentences = [part for part in re.split(r"(?<=[.!?;])\s+", line) if f" {plain} " in f" {_plain(part)} "]
+        # a quote that runs over two sentences is judged with its whole line
+        levels += [_sentence_level(requirement, quote, part, kind == "title") for part in sentences or [line]]
+    return max(levels, key=("missing", "partial", "met").index)
 
 
 def _better(a: str, b: str) -> str:
@@ -253,9 +319,9 @@ def check(report, posting: str, profile_text: str):
             row["disposition"] = shown
 
     items = posting_items(posting)
-    targets = _targets(items)
+    names_item = _named_by(items)
     for row in rows:
-        named = {kind for (_, kind), target in zip(items, targets) if _roots(row["requirement"]) & target}
+        named = {kind for (_, kind), names in zip(items, names_item) if names(row["requirement"])}
         if len(named) == 1 and row["importance"] not in named:
             row["importance"], corrected = named.pop(), True
 
@@ -272,11 +338,11 @@ def check(report, posting: str, profile_text: str):
             rows.remove(drop)
             corrected = True
 
-    seen: dict[frozenset, dict] = {}
+    seen: list[dict] = []
     for row in list(rows):
-        key = frozenset(_roots(row["requirement"])) or frozenset([_plain(row["requirement"])])
-        first = seen.setdefault(key, row)
-        if first is row:
+        first = next((earlier for earlier in seen if _same_requirement(earlier, row)), None)
+        if first is None:
+            seen.append(row)
             continue
         if first["proposed"] != row["proposed"] or first["importance"] != row["importance"]:
             problems.append("conflict")  # one requirement, two results: keep the lower and grade nothing
@@ -285,13 +351,11 @@ def check(report, posting: str, profile_text: str):
         corrected = True
 
     added = []
-    named = [_roots(row["requirement"]) for row in rows]
-    for (text, kind), target in zip(items, targets):
-        if not any(roots & target for roots in named):
+    for (text, kind), names in zip(items, names_item):
+        if not any(names(row["requirement"]) for row in rows):
             problems.append("omitted")
             text = text[:1].upper() + text[1:]
             rows.append({"requirement": text, "importance": kind, "source_excerpt": text, "disposition": "missing", "proposed": "absent"})
-            named.append(_roots(text))
             added.append(text)
 
     met, gaps, lost = [], [], []

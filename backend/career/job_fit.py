@@ -445,9 +445,12 @@ def _past_action(word: str) -> bool:
 
 
 def _carries(words: list[str], joiner: str, negated: bool) -> bool:
-    """(#623, #734) Whether what blocked the clause before reaches this one: it is joined on and opens no claim of its own. After "never" or
-    "did not" every listed item is denied. After "no errors", "reconciled the drawer" is still a thing the candidate did."""
-    return bool(joiner) and not _starts_predicate(words) and (negated or not (words and _past_action(words[0])))
+    """(#623, #734) Whether what blocked the clause before reaches this one: it is joined on and opens no claim of its own. "Never used Python
+    and SQL" lists two denied things; "never missed a shift and balanced the drawer" goes on to something the candidate did. After "never X or",
+    what follows is denied too."""
+    if not joiner or _starts_predicate(words):
+        return False
+    return joiner == "or" and negated or not (len(words) > 1 and _past_action(words[0]))
 
 
 def clear_clauses(statement: str, blocks) -> tuple[list[list[str]], list[list[str]]]:

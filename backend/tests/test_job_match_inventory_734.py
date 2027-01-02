@@ -322,6 +322,49 @@ class WhatCodexFoundInRoundOne(unittest.TestCase):
         self.assertEqual(gap_fit("Degree or equivalent experience", "Gained equivalent experience."), 0)  # not two choices
 
 
+def shown(requirement, line, quote):
+    return ri.evidence_level(requirement, quote, ri._profile_lines("EXPERIENCE:\n" + line + "\n"))
+
+
+class WhatCodexFoundInRoundTwo(unittest.TestCase):
+    def test_a_certificate_is_not_the_same_requirement_as_experience(self):
+        posting = "Requires CPR experience and CPR certification."
+        profile = "EXPERIENCE:\n- Aide at Example (2022)\n  * Gave CPR in two emergencies.\n"
+        experience, certificate = met("CPR experience", "required", "Gave CPR"), gap("CPR certification", "required")
+        checked, fit, _ = graded(report(met_rows=[experience], gaps=[certificate], strengths=[]), posting, profile)
+        self.assertEqual((fit["pct"], checked["inventory"]["problems"]), (50, []))
+        self.assertEqual(names(checked["required_qualification_gaps"]), ["CPR certification"])
+        dropped, none, _ = graded(report(met_rows=[experience], gaps=[], strengths=[]), posting, profile)
+        self.assertIsNone(none)  # one row does not answer for both
+        self.assertEqual(names(dropped["required_qualification_gaps"]), ["CPR certification"])
+
+    def test_a_quote_is_judged_inside_its_sentence(self):
+        for requirement, line, quote, expected in (
+                ("Python", "  * Never used Python.", "used Python", "missing"),
+                ("Volunteer scheduling", "  * Assisted with volunteer scheduling.", "volunteer scheduling", "partial"),
+                ("Billing", "  * Shadowed the billing clerk.", "billing clerk", "missing"),
+                ("Forklift certification", "  * Forklift certification, expired 2023.", "Forklift certification", "missing"),
+                ("Invoice reconciliation", "  * Completed a course in invoice reconciliation.", "invoice reconciliation", "missing"),
+                ("Invoice reconciliation", "  * Completed training in invoice reconciliation.", "invoice reconciliation", "missing"),
+                ("SQL", "  * Never used Python and SQL.", "SQL", "missing"),
+                ("Office manager experience", "- Assistant to the Office Manager at Acme (2022)", "Office Manager", "missing")):
+            with self.subTest(line=line, quote=quote):
+                self.assertEqual(shown(requirement, line, quote), expected)
+
+    def test_work_beside_a_course_a_denial_or_help_still_counts(self):
+        for requirement, line, quote in (
+                ("Invoice reconciliation", "  * Reconciled invoices after completing training.", "Reconciled invoices"),
+                ("Invoice reconciliation", "  * Never missed a shift and reconciled invoices daily.", "reconciled invoices daily"),
+                ("Forklift operation", "  * Completed a forklift course and drove a forklift daily.", "drove a forklift daily"),
+                ("Volunteer scheduling", "  * Helped customers and reconciled the volunteer scheduling board.",
+                 "reconciled the volunteer scheduling board"),
+                ("Staff training", "  * Responsible for training new staff.", "training new staff"),
+                ("Office manager experience", "- Office Manager at Acme (2022)", "Office Manager"),
+                ("SQL", "  * Never used Python, I wrote SQL reports.", "wrote SQL reports")):
+            with self.subTest(line=line, quote=quote):
+                self.assertEqual(shown(requirement, line, quote), "met")
+
+
 class ThroughTheRoutes(OwnershipTestCase):
     def setUp(self):
         super().setUp()

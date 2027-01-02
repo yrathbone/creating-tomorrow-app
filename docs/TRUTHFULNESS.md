@@ -119,8 +119,9 @@ The comparison's requirement lists are the writer's proposal. Plain code checks 
 
 - **Every requirement, once.** Lines under a "Requirements" or "Preferred" heading, and what follows "requires", "must have", "prefers" and the
   like, must each be named by a row. The posting's own word settles required or preferred. A repeated row counts once, and "X or Y" is one
-  requirement that either side meets. An omitted requirement, an invented one, or one listed with two results means **no grade**: the page says it is not graded.
-- **Evidence.** A met or partial row needs words from the member's own profile. A job title alone (unless the requirement is the role itself),
+  requirement that either side meets. Experience and a certificate or degree in the same subject are two requirements. An omitted requirement, an invented one, or one listed with two results means **no grade**: the page says it is not graded.
+- **Evidence.** A met or partial row needs words from the member's own profile, judged inside the sentence they come from ("used Python" out of
+  "Never used Python." shows nothing). A job title alone (unless the requirement is the role itself),
   a course or degree (unless one is asked for), observing, a denial or an expired credential shows nothing. A denial reaches every item listed
   after it ("never used Python, Java and SQL"), also where the scorer reads a confirmed fact. Helping shows part.
 - **Interview answers.** A drafted fact counts, and is offered for printing, only when it names the questions it came from, none was answered
