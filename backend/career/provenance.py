@@ -11,6 +11,8 @@ cover figures, struck qualifications and verb strength, not those two. This modu
             matched to a saved role is kept, named as unverified and not checked.
   summary   a sentence that places the candidate in the posting's role name ("well suited to a customer success environment") when their history
             does not say it, or that states a posting requirement the plan marks "none", is left out.
+  praise    (#728) praise the person never gave (career/praise.py) is taken out of a summary sentence where the rest still reads well, and
+            otherwise the sentence, headline phrase or drafted job line goes. Their own saved words keep it.
   skills    a skill that is a posting term the plan marks "none", is built from posting wording the history never states, or is a transferable term
             whose words are each in the history but never together ("Scheduling Calls"), and that the plan does not back, is removed.
 
@@ -20,6 +22,7 @@ history ("Scheduling Calls"); the term plan and its hedge checks cover that.
 """
 import re
 
+from career import praise
 from career import resume_quality as rq
 
 # The profile text ties a saved skill to its role as "Skill: name - why". That line is evidence for the role. It is the system's own label,
@@ -34,8 +37,6 @@ _CLAIM_PARTS = re.compile(r"\b(?:and|plus|as well as|with|while|after|before|sin
 # Not a claim of work: a later part that names a qualification ("... and certified in welding"), or a part that says it was during study.
 _QUALIFICATION = re.compile(r"\b(?:certified|certificates?|certifications?|coursework|courses?|degree|diploma|licen[cs]ed?|studie[ds]|studying|trained (?:in|on)|holds?)\b", re.I)
 _DURING_STUDY = re.compile(r"\b(?:in|during|through|from)\s+(?:(?:an?|the|my)\s+)?(?:[\w-]+\s+){0,3}?(?:course(?:work)?|class(?:es)?|training|studies|program)\b", re.I)
-# An approved sentence that says what the person has not done ("Never handled cash") vouches for no headline phrase or heading (#724).
-_NEGATED = re.compile(r"\b(?:not|never|cannot)\b|n['\u2019]t\b", re.I)
 # Words any credential title uses. They do not name what was studied, so they never make a duty a "course" claim.
 _CREDENTIAL_WORDS = ("handling handle management manage service services training course class program certificate certification certified "
                      "degree diploma associate bachelor master introduction fundamentals basic basics level studies general national")
@@ -250,12 +251,13 @@ def _restore_summary_sentence(sentence: str, phrase: str, roles: list[dict], who
 
 
 def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_text: str = "", posting_title: str = "", terms: list[dict] | None = None,
-                     own_roles: list[dict] | None = None, picked: list[str] | None = None) -> tuple[dict, dict]:
+                     own_roles: list[dict] | None = None, picked: list[str] | None = None, written: str = "") -> tuple[dict, dict]:
     """Returns (checked resume, report). report = {restored, held, skills_removed, skills_detail, notes, unverified_roles} with plain-language
     reasons; every list is empty when nothing needed to change. The input is not modified. own_roles[i] is the saved role behind job i when
     the caller already knows it (#720): names alone cannot tell "Target" from "Target Optical", or two jobs with one heading. picked (#724): the
     terms the member chose for this resume; given, every headline phrase and Skills group label must also be in the person's own words. A
-    label left off for that reason alone is listed in report["unlisted"], not in the member's notice: it is the writer's heading, not theirs."""
+    label left off for that reason alone is listed in report["unlisted"], not in the member's notice: it is the writer's heading, not theirs.
+    written (#728): other words the person wrote (their saved headline and summary, typed answers). They can keep praise and nothing else."""
     from career.term_pipeline import term_in_text  # imported here: term_pipeline imports this module
 
     roles, general = parse_profile(profile_text)
@@ -272,10 +274,13 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
     posting = stems(posting_text)
     course = _course_only(profile_text, facts_text)
     # (#724) one line of the person's own at a time: a role heading or sentence, a skill, a course, a fact, a term they picked
-    said = general.splitlines() + [x for x in (facts_text or "").splitlines() if not _NEGATED.search(x)]
+    said = general.splitlines() + [x for x in (facts_text or "").splitlines() if not praise.NEGATED.search(x)]
     own_lines = ([stems(line) for r in roles for line in r["text"].splitlines() + r["sentences"]]
                  + [stems(line) for line in said if line.strip()] + [stems(term) for term in picked or []])
     general_words = {r[:5] for r in rq._GENERAL_ROOTS}
+    # (#728) praise prints only where the person said it: their job titles and lines, skills, records, facts, own writing and picks
+    theirs = ([r["title"] for r in roles] + [line for r in roles for line in r["text"].splitlines()[1:]] + general.splitlines()
+              + (facts_text or "").splitlines() + (written or "").splitlines() + list(picked or []))
     report = {"restored": [], "held": [], "skills_removed": [], "skills_detail": [], "labels": [], "notes": [], "unverified_roles": [], "unlisted": []}
     out = {**resume, "experience": [{**j, "bullets": list(j.get("bullets") or [])} for j in resume.get("experience") or []]}
 
@@ -305,15 +310,18 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
             borrowed = new & others
             posting_only = (new & posting) - borrowed
             detail = new - general_stems
+            praised = praise.unsupported(bullet, theirs)
             # Harmless paraphrase: no more than one new word (a different verb) and nothing from another role or the posting. Anything else is
             # a new factual assertion and is never kept as written.
-            if not borrowed and not posting_only and len(detail) < 2 and not (new & course):
+            if not borrowed and not posting_only and len(detail) < 2 and not (new & course) and not praised:
                 if detail:
                     report["notes"].append({"where": where, "text": bullet, "words": _words_for(bullet, detail)})
                 kept.append(bullet)
                 continue
             if borrowed:
                 reason = "uses wording from your " + " and ".join(sorted({names[st] for st in borrowed})) + " role"
+            elif praised:
+                reason = f"states \"{praised.lower()}\", which your history does not establish"
             elif posting_only:
                 reason = "uses the posting's wording, which your " + role["title"] + " entry does not say"
             else:
@@ -352,8 +360,18 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
         # Fix C: a transferable posting phrase stated as fact. Backed only when the saved history or a confirmed fact states it (the same decision as a
         # Skills label or a headline phrase). Otherwise: put back to the candidate's one matching saved sentence, or held. Never reworded.
         phrase = next((t for t in transferable_terms if term_in_text(t, sentence) and not term_in_text(t, history_text)), "")
-        if not phrase:
-            keep_sentences.append(sentence.strip())
+        if not phrase:  # (#728) what is left must still be free of praise the person never gave
+            left, praised = praise.without_praise(sentence.strip(), theirs)
+            why = f"states \"{praised.lower()}\", which your history does not establish"
+            if not praised:
+                keep_sentences.append(left)
+            elif not left:
+                report["held"].append({"where": "summary", "text": sentence.strip(), "problem": why})
+            else:
+                said_already = rq.distinct_roots(left) in [rq.distinct_roots(k) for k in keep_sentences]
+                if not said_already:
+                    keep_sentences.append(left)
+                report["restored"].append({"where": "summary", "before": sentence.strip(), "after": "" if said_already else left, "basis": why})
             continue
         saved = _restore_summary_sentence(sentence, phrase, roles, whole)
         if saved and rq.distinct_roots(saved) in [rq.distinct_roots(k) for k in keep_sentences]:
@@ -410,6 +428,11 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
             # a generic organising heading on a Skills group label is only a category; everything else gets the full evidence decision
             heading = where == "skills group label" and _is_heading(part, [t["term"] for t in terms or []], posting_text, posting_title)
             why = "" if heading else unsupported(part)
+            if not why and praise.unsupported(part, theirs):  # (#728) a praising heading is the writer's, like any other (#724)
+                if where == "skills group label":
+                    unlisted.append(part)
+                    continue
+                why = "not established by your own history"
             # a plain organising heading ("Tools") claims nothing, so a group label made only of such words needs no history
             plain = where == "skills group label" and _vocabulary_ok(_content(_tokens(part)))
             if not why and picked is not None and not plain and not_own_words(part):

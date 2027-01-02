@@ -73,7 +73,7 @@ screen recording is not video editing, mentoring a colleague is not working with
   the same evidence decision as a Skills label: the phrase must be stated in the saved history or a confirmed fact. If it is not, the sentence is put
   back to the candidate's ONE matching saved sentence (their words, never reworded; the phrase's own words cannot create the match, exactly one saved
   sentence must qualify, and it must cover every other word the history contains) or, when that is not safe, held with the confirmed-fact path.
-  The notice says what changed once per sentence. Descriptive, paraphrased and trait-only summaries are not touched. Limit: only exact plan phrases
+  The notice says what changed once per sentence. This rule leaves descriptive and paraphrased summaries alone (praise has its own rule, below). Limit: only exact plan phrases
   are caught, not a synonym ("customer care"), and words in sentences that do not state a plan phrase are not compared.
 - **Skills:** a "none" term, posting wording the history never states, or a transferable term whose words are each in the history but never
   together ("Scheduling Calls") is removed unless the plan backs it. The recombination rule alone leaves a transferable label that has a
@@ -194,3 +194,25 @@ Applies to the general and job-targeted builds and their Word files, after every
 - **Also not covered:** an approved sentence that only mentions a course ("Completed a course in laminating.") still counts as evidence for the
   summary, job duties, headline and headings, because these compare words, not meaning. A long duty with no full stop and none of the words
   above is listed as the member saved it.
+
+## No praise the person never gave (#728, `career/praise.py`)
+
+Applies to the general and job-targeted builds and their Word files, to the summary, the headline and every job line.
+
+- **What counts as praise** is a closed list in the code: reputation ("known for"), how someone takes to work ("comfortable in",
+  "thrives on"), traits ("dependable", "detail-oriented", "team player") and words that grade the work ("excellent", "accurately").
+  A posting's praise ("friendly service") counts too: a posting is never a source of facts about the candidate.
+- **It stays only in the person's own words:** one line of theirs (a job title or line, a skill, a school or certificate entry, a
+  confirmed fact, a typed interview answer, their saved headline or summary, a picked term) must say it **of them or their work**:
+  "reliable clerk", "I am reliable", or a skill entry counts; "recommended reliable printers" does not. A line with "not" or "never" says
+  nothing for it. "Known for X" needs X in that same line. A drafted sentence that is the person's own, word for word, is never touched.
+  The saved headline and summary keep praise only; they are not used as facts.
+- **What is taken out:** in a summary, only the praise when what is left still reads as a sentence ("Dependable, detail-oriented cashier"
+  becomes "Cashier with ..."); otherwise the whole sentence, which can leave no summary. The whole sentence also goes whenever taking a
+  word out could change what is left: a comparison ("more accurately than"), a "not" or "never", or a clause that would be left
+  unfinished. Words that are facts where they stand stay ("patient referrals", "flexible schedule"). A headline phrase is left out. A drafted job
+  line is replaced with the person's own sentences for that role, or held. Nothing is added or reworded, and the notice says what changed.
+- **Limits:** praise worded another way is not recognised ("a joy to work with", "never misses a detail"). Word matching is simple, so a
+  synonym does not back a claim ("busy" does not back "fast-paced"). A sentence that is cut can lose a true detail along with the praise.
+  Skills the person saved are theirs and print as saved. A live model's wording is not tested.
+

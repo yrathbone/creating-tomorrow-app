@@ -806,7 +806,7 @@ class F_SavedWithTheResume(OwnershipTestCase):
     def test_the_provenance_report_is_saved_in_the_truth_review_only_when_it_changed_something(self):
         report = {"restored": [{"where": "w", "before": "b", "after": "a", "basis": "x"}], "held": [], "skills_removed": [], "notes": [], "count": 1, "message": "m", "items": []}
 
-        def fake_build(profile_text, job_description, confirmed_facts, name, contact, denials, answers_text="", saved_terms=None, credential_records=None, role_records=None, saved_skills=None):
+        def fake_build(profile_text, job_description, confirmed_facts, name, contact, denials, answers_text="", saved_terms=None, credential_records=None, role_records=None, saved_skills=None, written=""):
             return {"resume_data": copy.deepcopy(WRITER_OUTPUT), "role_selection": [], "term_report": [], "ats_match": None, "provenance": report}
 
         with mock.patch("career.routes.build_checked_resume", fake_build):
@@ -890,6 +890,8 @@ class P_SummaryTransferablePhrases(unittest.TestCase):
     PLAN = [{"term": "customer service", "kind": "skill", "importance": "required", "support": "transferable", "evidence": "assisted customers"},
             {"term": "banking", "kind": "skill", "importance": "required", "support": "none", "evidence": ""}]
     SEARS_DRAFT = "Delivers friendly customer service and handles cash accurately."
+    # (#728) praise the person never gave is taken out of a sentence this rule leaves in place
+    SEARS_PLAIN = "Delivers customer service and handles cash."
 
     def run_audit(self, summary, facts="", profile=None, terms="default", title="Bank Teller"):
         resume = {"summary": summary, "headline": "", "skills": ["Cash Handling"], "education": [], "certifications": [],
@@ -922,14 +924,14 @@ class P_SummaryTransferablePhrases(unittest.TestCase):
     # --- confirmed facts override removal
     def test_a_confirmed_fact_that_states_the_phrase_keeps_the_sentence_unchanged(self):
         out, report = self.run_audit(self.SEARS_DRAFT, facts="- Provided friendly customer service at the register")
-        self.assertEqual(out["summary"], self.SEARS_DRAFT)
-        self.assertEqual(self.summary_items(report), [])
+        self.assertEqual(out["summary"], "Delivers friendly customer service and handles cash.")  # the fact says "friendly", not "accurately"
+        self.assertEqual([x["basis"] for x in self.summary_items(report)], ['states "accurately", which your history does not establish'])
 
     def test_the_candidates_own_saved_words_state_the_phrase_so_nothing_changes(self):
         profile = self.PROFILE + "  * Provided customer service at the counter.\n"
         out, report = self.run_audit(self.SEARS_DRAFT, profile=profile)
-        self.assertEqual(out["summary"], self.SEARS_DRAFT)
-        self.assertEqual(self.summary_items(report), [])
+        self.assertEqual(out["summary"], self.SEARS_PLAIN)
+        self.assertEqual([x["after"] for x in self.summary_items(report)], [self.SEARS_PLAIN])
 
     # --- Marcus unchanged
     def test_marcus_summary_is_exactly_as_before(self):
@@ -959,23 +961,27 @@ class P_SummaryTransferablePhrases(unittest.TestCase):
     # --- legitimate summaries untouched
     def test_descriptive_paraphrased_and_trait_summaries_are_kept_word_for_word(self):
         for text in ("Cashier with five years of experience handling cash payments and assisting customers.",
-                     "Experienced in processing customer purchases and resolving customer concerns.",
-                     "Dependable, detail-oriented professional who values accuracy.",
-                     "Friendly and accurate cashier."):
+                     "Experienced in processing customer purchases and resolving customer concerns."):
             out, report = self.run_audit(text)
             self.assertEqual(out["summary"], text, text)
             self.assertEqual(self.summary_items(report), [], text)
 
+    def test_trait_summaries_the_person_never_gave_are_left_out(self):  # (#728) these were kept before
+        for text in ("Dependable, detail-oriented professional who values accuracy.", "Friendly and accurate cashier."):
+            out, report = self.run_audit(text)
+            self.assertEqual(out["summary"], "", text)
+            self.assertEqual([h["text"] for h in report["held"]], [text])
+
     def test_with_no_plan_the_rule_does_nothing(self):
         for terms in (None, []):
             out, report = self.run_audit(self.SEARS_DRAFT, terms=terms)
-            self.assertEqual(out["summary"], self.SEARS_DRAFT)
+            self.assertEqual(out["summary"], self.SEARS_PLAIN)
 
     def test_a_literal_or_related_plan_term_is_never_touched(self):
         for support in ("literal", "related"):
             plan = [{"term": "customer service", "kind": "skill", "importance": "required", "support": support, "evidence": "x"}]
             out, _ = self.run_audit(self.SEARS_DRAFT, terms=plan)
-            self.assertEqual(out["summary"], self.SEARS_DRAFT, support)
+            self.assertEqual(out["summary"], self.SEARS_PLAIN, support)
 
     # --- safeguards: never a collection, never two roles, never a distorted meaning
     def test_two_matching_saved_sentences_from_different_roles_hold_the_sentence_instead_of_guessing(self):
