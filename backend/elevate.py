@@ -47,8 +47,9 @@ import os
 
 import anthropic
 
-from llm_utils import describe_provider_error, log_usage
+from llm_utils import describe_provider_error, log_usage, with_untrusted_rule
 from question_ids import check_question_batch
+from question_repeats import drop_repeats, restates_record
 
 MODEL = os.environ.get("CT_MODEL", "claude-sonnet-5")
 
@@ -110,11 +111,19 @@ DISCOVER_USER_PROMPT_TEMPLATE = """RESTRUCTURED RESUME:
 INTERVIEW CATEGORIES: {categories}
 
 FULL Q&A HISTORY SO FAR (round {round_number}):
-{history_text}
+{history_text}{record_block}
 
 FORCE FINISH: {force_finish}
 
 Decide the next step as specified in the system prompt."""
+
+# (#736) Added to a round only when the route has the member's saved profile (the job comparison and the skill scan).
+ON_RECORD_TEMPLATE = """
+
+ALREADY ON RECORD (the candidate's saved Career Profile, for context only):
+{on_record}
+
+Never ask about anything already on record above, or anything already answered in the history, even in different words. A "no" covers only that exact question, and a "skip" stays unknown. Never write a discovered fact from it: facts come only from the candidate's answers. If there is nothing new to ask, move to "confirm"."""
 
 FINALIZE_SYSTEM_PROMPT = """You are Nova, an expert executive resume writer and career strategist, finishing an Elevate discovery interview. You are given the candidate's original restructured resume facts AND a list of CONFIRMED FACTS the candidate explicitly approved during the interview - both together are the sole source of truth. Nothing else may be added.
 
@@ -403,26 +412,55 @@ def discover(
     force_finish: bool,
     round_number: int = 1,
     check_question_ids: bool = False,
+    on_record: str | None = None,
 ) -> dict:
-    user_prompt = DISCOVER_USER_PROMPT_TEMPLATE.format(
-        resume_json=json.dumps(resume_data, indent=2),
-        categories=", ".join(categories) if categories else "(none identified)",
-        round_number=round_number,
-        history_text=_format_history(history),
-        force_finish="true" if force_finish else "false",
-    )
+    """One follow-up round. With `on_record` (the saved profile text, possibly empty) the provider is given that record, and a
+    question already answered or already on record is not returned (#736). Without it nothing changes."""
     # The skill-scan page is the only sender of skill_scan: true (#651). The job-comparison and résumé interview routes pass
     # check_question_ids=True (#653). Their question IDs are checked here, at the provider boundary. Other callers are unchanged.
     checks_question_ids = check_question_ids or (isinstance(resume_data, dict) and resume_data.get("skill_scan") is True)
     extract = (lambda response: _extract_checked_discover_input(response, history)) if checks_question_ids else _extract_discover_input
-    return _call_with_retry(
-        "elevate_discover",
-        DISCOVER_SYSTEM_PROMPT,
-        user_prompt,
-        tools=[DISCOVER_QUESTIONS_TOOL, DISCOVER_CONFIRM_TOOL],
-        tool_choice={"type": "any"},
-        extract=extract,
-    )
+
+    def one_round(finish: bool) -> dict:
+        user_prompt = DISCOVER_USER_PROMPT_TEMPLATE.format(
+            resume_json=json.dumps(resume_data, indent=2),
+            categories=", ".join(categories) if categories else "(none identified)",
+            round_number=round_number,
+            history_text=_format_history(history),
+            force_finish="true" if finish else "false",
+            record_block="" if on_record is None else ON_RECORD_TEMPLATE.format(on_record=on_record or "(nothing saved yet)"),
+        )
+        system_prompt = DISCOVER_SYSTEM_PROMPT if on_record is None else with_untrusted_rule(DISCOVER_SYSTEM_PROMPT)
+        return _call_with_retry(
+            "elevate_discover",
+            system_prompt,
+            user_prompt,
+            tools=[DISCOVER_QUESTIONS_TOOL, DISCOVER_CONFIRM_TOOL],
+            tool_choice={"type": "any"},
+            extract=extract,
+        )
+
+    result = one_round(force_finish)
+    if on_record is None:
+        return result
+
+    if result["stage"] == "questions":
+        questions = drop_repeats(result["questions"], history, on_record)
+        if questions:
+            return {**result, "questions": questions}
+        # Nothing new was asked, so the review is finished with what the answers already support. Once only, never a loop.
+        result = one_round(True)
+        if result["stage"] == "questions":
+            questions = drop_repeats(result["questions"], history, on_record)
+            if not questions:
+                _diagnose("only_repeated_questions")
+                raise ElevateError("We couldn’t complete this step right now. Please try again.")
+            return {**result, "questions": questions}
+
+    facts = result.get("discovered_facts")
+    if isinstance(facts, list):
+        facts = [f for f in facts if not (isinstance(f, dict) and restates_record(f.get("bullet_text"), history, on_record))]
+    return {**result, "discovered_facts": facts}
 
 
 def finalize_elevate(resume_data: dict, confirmed_facts: list) -> dict:

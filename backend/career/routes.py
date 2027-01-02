@@ -63,6 +63,7 @@ from abuse_guard import user_ai_guard
 from career import question_speech
 from career.question_speech import SpeechError, synthesize_speech
 from download_names import attachment_headers
+from question_repeats import drop_repeats
 from profile_copy import build_profile_copy_bytes
 from resume_builder import build_match_recap_bytes, build_resume_bytes
 
@@ -1793,6 +1794,8 @@ async def job_compare(
     except Exception as e:
         raise internal_error(e)
 
+    # (#736) Work the profile already holds is not asked about. The saved comparison keeps the same list the person sees.
+    result["questions"] = drop_repeats(result.get("questions") or [], on_record=profile_text)
     job_title = (result.get("job_title") or "").strip() or None
     # Computed in code from the requirement lists (None if the model omitted the met list).
     job_fit = compute_job_fit(result["match_report"])
@@ -1930,11 +1933,14 @@ async def job_discover(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
+    # (#736) The saved profile goes with every round, not only the first: without it a later round asks about work already described.
+    profile_text = _build_profile_text(db, get_career_profile_or_404(db, current_user))
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
         # (#653) Targeted-job follow-up rounds: question IDs are checked at the provider boundary (see elevate.discover).
         result = await run_in_threadpool(
-            discover, req.resume_data, req.categories, req.history, req.force_finish, req.round_number, check_question_ids=True
+            discover, req.resume_data, req.categories, req.history, req.force_finish, req.round_number,
+            check_question_ids=True, on_record=profile_text,
         )
     except ElevateError as e:
         raise ai_failure(e)
@@ -2126,7 +2132,8 @@ async def skill_scan(
         raise internal_error(e)
 
     scan_history_id = None
-    questions = result.get("questions") or []
+    questions = drop_repeats(result.get("questions") or [], on_record=profile_text)  # (#736) as in job_compare
+    result["questions"] = questions
     if not questions:
         # No questions at all means the scan concluded immediately -
         # "nothing new stood out" is itself a real result worth a history
