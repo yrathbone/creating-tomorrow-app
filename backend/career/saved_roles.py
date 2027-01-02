@@ -82,6 +82,13 @@ def _named(records: list[dict], candidates: list[int]) -> list[int]:
     return [r for r in candidates if len(_employer(records[r])) == longest]
 
 
+def _only_inside(record: dict, longer: dict) -> bool:
+    """True when the record's employer was matched only because its name sits inside the longer one. Not when the longer name's extra words are
+    this job's saved location: "Example Archive, North" may be the job at "Example Archive" in North, so its saved dates can still decide."""
+    extra = _employer(longer) - _employer(record)
+    return _employer(record) < _employer(longer) and not extra <= _words(record.get("location"))
+
+
 def as_role(record: dict) -> dict:
     """The saved role as the provenance check reads one: everything saved for it is evidence; only its description lines are printable."""
     lines = [line.strip() for line in (record.get("description") or "").split("\n") if line.strip()] + list(record.get("skill_lines") or [])
@@ -126,11 +133,11 @@ def _tie(jobs: list[dict], records: list[dict]) -> list[int | None]:
         tied[i] = record
         free.remove(record)
 
-    # the same title at the same employer. The employer is settled first, by its full name, so wrong dates never move a job to a shorter one.
-    # Then exact wording claims first, so two close titles are never swapped; then the stint whose dates agree
+    # the same title at the same employer. The employer is settled first: wrong dates never move a job to a name that only sits inside the
+    # one the line gives (_only_inside). Then exact wording claims first, so two close titles are never swapped; then the stint whose dates agree
     at = [[r for r, record in enumerate(records) if _at_employer(job, record)] for job in jobs]
-    employers = [_named(records, found) for found in at]
-    inside = [set(found) - set(named) for found, named in zip(at, employers)]  # matched only because its name sits inside the longer one
+    inside = [{r for r in found if any(_only_inside(records[r], records[other]) for other in found)} for found in at]
+    employers = [[r for r in found if r not in shorter] for found, shorter in zip(at, inside)]
     for same, dated_only in ((_same_wording, True), (_same_wording, False), (_same_title, True), (_same_title, False)):
         for i, job in enumerate(jobs):
             found = [r for r in employers[i] if r in free and tied[i] is None and same(job, records[r])

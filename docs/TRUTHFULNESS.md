@@ -156,7 +156,8 @@ Both build routes, general and job-targeted, tie every drafted job to one of the
   and listed in the notice, and a made-up title is also removed from the headline and summary. The same date written another way (04/21 for
   April 2021) is left as it is. A missing end date is never filled in, and the notice says so. A drafted title or employer stays as written
   only when it uses the saved words in the saved order: "Assistant Manager" is not "Assistant to the Manager", and an added "Inc." is removed.
-  When one saved employer's name sits inside another's ("Target" in "Target Optical"), dates never move a job to the shorter name.
+  When one saved employer's name sits inside another's ("Target" in "Target Optical"), dates never move a job to the shorter name, unless the
+  extra words are the shorter job's saved location.
 - **Jobs the member never saved** are left out and named. A saved job the writer renamed or merged is put back. The general resume prints every
   saved job.
 - **Saved lines are not lost to a check:** when a role ends with fewer lines than were drafted for it, the member's own saved sentences that

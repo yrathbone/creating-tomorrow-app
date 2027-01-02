@@ -307,6 +307,21 @@ class InventedJobs(Builds):
                 self.assertEqual(self.jobs(self.build(path, written)),
                                  [("Records Clerk", "Target Optical — 2021 – 2022", ["Filed customer prescriptions.", "Ordered lenses."])])
 
+    def test_a_location_that_completes_a_longer_employer_name_does_not_move_the_job(self):
+        self.saved_role(organization="Example Archive", location="North", start="2018", end="2019", description="Filed intake cards.")
+        self.saved_role(organization="Example Archive North", start="2021", end="2022", description=CLERK)
+        here = ("Records Clerk", "Example Archive, North — 2018 – 2019", ["Filed intake cards."])
+
+        def check(body):
+            jobs = self.jobs(body)
+            self.assertIn(here, jobs)
+            self.assertNotIn("Filed intake cards.", [b for job in jobs if job != here for b in job[2]])
+
+        for drafted in ("Example Archive, North — 2018 – 2019", "Example Archive, North Region — 2018 – 2019"):
+            written = draft(role("Records Clerk", drafted, "Filed intake cards."), summary="Records clerk.", skills=())
+            with self.subTest(drafted=drafted):
+                self.every_path(written, check)
+
     def test_the_shorter_employer_is_still_found_when_only_it_is_named(self):
         self.saved_role(organization="Target", start="2018", end="2019", description="Filed customer returns.")
         self.saved_role(organization="Target Optical", start="2021", end="2022", description="Filed customer prescriptions.")
