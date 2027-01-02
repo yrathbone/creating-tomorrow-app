@@ -205,6 +205,13 @@ Applies to the summary, headline, group headings and bullets on the general and 
   "Assistant to the Head of Operations" or "Head Chef's Assistant") and what follows "not" or "never" back nothing. Work done during study
   ("Led a team during my degree program") still counts; only the words naming the course do not. A job title about sales leads, lead paint or
   Head Start is not a leading role.
+- **Studying, being trained or watching is not doing it.** Read as the member's own words, these back no claim: what follows "how to", "ways to",
+  "studied", "learned about", "read about", "in training to", "trained in" or "was taught to"; training or coaching they completed, attended or
+  received ("Completed management training"); and what someone else did ("The manager led the team", "Saw how my supervisor managed it"). The member's own activity
+  beside it still counts ("Studied business while leading the closing shift"), and their own sentence can still be printed as they wrote it.
+- **A helper's or learner's title is not the position.** "Head Chef Assistant", "Team Lead Support" or "Trainee Manager" back no leading or
+  managing claim, and the member's own title still prints. A title that puts the word the other way round does ("Assistant Team Lead", "Lead
+  Medical Assistant", "Support Team Lead").
 - **Saved skills named as nouns** back the same kind of claim: "Staff training" or "Classroom instruction" is training others, "Employee
   management" is managing people, "Art direction" is managing. Training they received or arranged is not training others, and in a job
   description "staff training" counts only where the words say they gave it ("Delivered staff training").
@@ -218,9 +225,13 @@ Applies to the summary, headline, group headings and bullets on the general and 
   inventory counts") is not kept. Aspirations ("passionate about leading") and self-management ("manages time well") are not claims.
 - **What happens:** a summary sentence is put back to their one matching saved sentence or left out; a bullet is put back to their sentences for
   that job or left out; a headline phrase or group heading is left off. The existing notice lists each one. No new wording was added to it.
+- **All three build paths** give the same answer. Without a wording plan the older name check (#621) leaves these claim words in the headline and
+  summary to this check, which keeps what the history backs and names what it leaves out.
 - **Limits:** only the listed words are checked. "Ran the desk", "drove results", "expert in" and "knows how banks buy software" are not. Words
-  are compared, not meaning. A job title backs a sales claim only when it says sales, account executive or business development. The path
-  without a wording plan can still drop a true word such as "Leadership" from a headline through its older name check (#621).
+  are compared, not meaning, so some wording is still read wrong either way: "Will lead a team", "Delivered management training",
+  "Apprentice to Head Gardener" and "Assistant, Head of Operations" still count as leading or managing, and "Supported the front desk as shift
+  lead" or "Took over as lead" may not. A job title backs a sales claim
+  only when it says sales, account executive or business development.
 
 ## Military and volunteer service (#730)
 
