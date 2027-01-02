@@ -514,11 +514,12 @@ def only_helped(parts: list[list[str]]) -> bool:
     return not any(part and (part[0] in _IRREGULAR_PAST or part[0].endswith("ed") and part[0] not in _ASSIST_WORDS) for part in parts[1:])
 
 
-def _fact_shows(requirement: str, fact) -> str | None:
+def _fact_shows(requirement: str, fact, asked: str = "") -> str | None:
     """"met", "partial" or None: what one confirmed fact is verified evidence of, for a gap. One of the fact's own clauses must be the
     candidate's positive claim and show every required component, and a credential requirement must name a credential the candidate holds in
     that same clause (#623). A clause can no longer close a gap by borrowing another clause's words. The fact's category must be the
-    requirement (the interview is built from those categories), except where its own words show two or more specific parts of it (#734)."""
+    requirement (the interview is built from those categories), except where its own words show two or more specific parts of it (#734).
+    `asked` is the whole requirement where this one is a side of it: the category names the whole."""
     if not isinstance(fact, dict):
         return None
     need = _norm(requirement)
@@ -532,7 +533,7 @@ def _fact_shows(requirement: str, fact) -> str | None:
     if not components:
         return None  # nothing specific enough to show
     specific = [c for c in components if c not in _GENERIC_ROOTS]
-    if not (cat == need or cat in need or need in cat) and len(specific) < 2:
+    if not any(cat == name or cat in name or name in cat for name in (need, _norm(asked) or need)) and len(specific) < 2:
         return None  # (#734) one word could match by chance in a fact about something else
     required = specific if len(specific) >= 2 else components  # one specific word alone is not the whole requirement
     learning_named = bool(_words(need) & _LEARNING_WORDS)
@@ -583,11 +584,37 @@ def _fact_shows(requirement: str, fact) -> str | None:
 
 # (#734) What follows "or" here does not name a second choice.
 _NOT_A_CHOICE = re.compile(r"^(?:equivalent|related|similar|comparable|other)\b", re.I)
+# (#734) "CPR or first aid certification" and "Certification in CPR or first aid" share the certificate between both sides: doing either
+# thing without it meets neither. A side that names its own kind of thing ("forklift experience", "a degree") takes nothing from the other.
+_SHARED_HEAD = {"certification", "certifications", "certificate", "certificates", "license", "licenses", "licence", "licensure", "permit",
+                "credential", "credentials"}
+_SHARED_LEAD = re.compile(r"^(?:certified|licensed|accredited|(?:certification|certificate|licen[sc]e)s?\s+(?:in|for|as|of))(?=\s)", re.I)
+_OWN_KIND = _CREDENTIAL_WORDS | {"experience", "background", "training", "course", "courses", "coursework", "class", "classes", "degree",
+                                 "degrees", "diploma", "ged", "knowledge", "skill", "skills", "ability", "card", "registration", "clearance",
+                                 "apprentice", "apprenticeship", "trainee", "intern", "student"}
+
+
+def _shared_head(side: str) -> str:
+    """The certificate or licence word a side ends with, or ""."""
+    words = _WORD.findall(side.lower())
+    return words[-1] if words and words[-1] in _SHARED_HEAD else ""
+
+
+def _sides(requirement: str) -> list[str]:
+    """(#734) The sides of "X or Y", each with the certificate or licence word the two share."""
+    sides = [side.strip(" ,") for side in re.split(r"\s+(?:and\s*/\s*or|or)\s+", _PAREN.sub(" ", requirement or "").strip(), flags=re.I)]
+    if len(sides) > 1 and not any(_NOT_A_CHOICE.match(s) for s in sides):
+        head, lead = _shared_head(sides[-1]), _SHARED_LEAD.match(sides[0])
+        if head:
+            sides = [s if _words(s) & _OWN_KIND else f"{s} {head}" for s in sides]
+        if lead:
+            sides = [s if _words(s) & _OWN_KIND else f"{lead.group(0)} {s}" for s in sides]
+    return sides
 
 
 def _choices(requirement: str) -> list[str]:
     """(#734) "Python or SQL" offers a choice: either side meets it. "A degree or equivalent experience" stays one requirement."""
-    sides = [side.strip(" ,") for side in re.split(r"\s+(?:and\s*/\s*or|or)\s+", _PAREN.sub(" ", requirement or "").strip(), flags=re.I)]
+    sides = _sides(requirement)
     if len(sides) == 2 and not any(_NOT_A_CHOICE.match(s) for s in sides) and all(1 <= len(_components(s)) <= 3 for s in sides):
         return sides
     return [requirement]
@@ -595,7 +622,7 @@ def _choices(requirement: str) -> list[str]:
 
 def _confirmed(requirement: str, confirmed_facts: list[dict]) -> str | None:
     """A gap the candidate confirmed in the interview or typed for this resume, judged by the fact's own statement (see _fact_shows)."""
-    shown = {_fact_shows(choice, fact) for choice in _choices(requirement) for fact in confirmed_facts or []}
+    shown = {_fact_shows(choice, fact, requirement) for choice in _choices(requirement) for fact in confirmed_facts or []}
     return "met" if "met" in shown else "partial" if "partial" in shown else None
 
 

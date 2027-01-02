@@ -365,6 +365,205 @@ class WhatCodexFoundInRoundTwo(unittest.TestCase):
                 self.assertEqual(shown(requirement, line, quote), "met")
 
 
+def one_job(*lines):
+    return "EXPERIENCE:\n- Aide at Example (2022)\n" + "".join(f"  * {line}\n" for line in lines)
+
+
+class ACertificateAskedForBelongsToEverySide(unittest.TestCase):
+    """The word for the certificate or licence is shared by both sides of "X or Y": doing the work alone meets neither."""
+
+    def test_experience_alone_meets_neither_side(self):
+        for requirement, statement in (("CPR or first aid certification", "Performed CPR in two emergencies."),
+                                       ("CPR or first aid certification", "Gave first aid at events."),
+                                       ("Certification in CPR or first aid", "Gave first aid at events."),
+                                       ("Licensed RN or LPN", "Worked alongside LPN staff daily.")):
+            with self.subTest(requirement=requirement, statement=statement):
+                self.assertEqual(gap_fit(requirement, statement), 0)
+
+    def test_either_certificate_still_meets_it(self):
+        for requirement, statement in (("CPR or first aid certification", "Holds a CPR certification."),
+                                       ("CPR or first aid certification", "Holds a first aid certification."),
+                                       ("Certification in CPR or first aid", "Earned a certification in first aid."),
+                                       ("Licensed RN or LPN", "I am a licensed LPN."),
+                                       ("Python or SQL", "Used SQL to query customer records."),
+                                       ("Forklift experience or CDL certification", "Operated a forklift daily."),
+                                       ("Licensed plumber or apprentice", "Worked as an apprentice.")):  # an apprentice holds no licence
+            with self.subTest(requirement=requirement, statement=statement):
+                self.assertEqual(gap_fit(requirement, statement), 100)
+
+    def test_a_row_for_a_certificate_needs_words_that_name_one(self):
+        for label, posting, requirement, excerpt in (
+                ("either", "Requires CPR or first aid certification.", "CPR or first aid certification", "CPR or first aid certification"),
+                ("row without the word", "Requires CPR certification.", "CPR", "CPR certification"),
+                ("shared by and", "Requires CPR and AED certification.", "CPR", "CPR and AED certification")):
+            with self.subTest(label):
+                row = met(requirement, "required", "Performed CPR", source_excerpt=excerpt)
+                rows = [row] + ([met("AED certification", "required", "Holds an AED certification", source_excerpt=excerpt)]
+                                if label == "shared by and" else [])
+                profile = one_job("Performed CPR in two emergencies.", "Holds an AED certification.")
+                checked = graded(report(met_rows=rows, gaps=[], strengths=[]), posting, profile)[0]
+                self.assertNotIn(requirement, names(checked["requirements_met"]))
+                self.assertIn(requirement, names(checked["required_qualification_gaps"]))
+
+    def test_what_shows_a_certificate_and_what_does_not_need_one(self):
+        for requirement, profile, quote in (
+                ("CPR certification", one_job("Holds a CPR certification."), "CPR certification"),
+                ("CPR certification", one_job("CPR certification"), "CPR certification"),
+                ("CPR certification", "CERTIFICATIONS:\n- CPR/AED, Example Red Cross\n", "CPR/AED, Example Red Cross"),
+                ("CPR or first aid certification", one_job("I am CPR certified."), "CPR certified"),
+                ("Forklift experience or certification", one_job("Drove a forklift daily."), "Drove a forklift daily"),
+                ("Software license management", one_job("Managed software licenses for 40 users."), "Managed software licenses"),
+                ("CPR certification", one_job("Earned my CPR certification in 2025."), "Earned my CPR certification"),
+                ("CPR certification", one_job("My CPR certification is current."), "My CPR certification"),
+                ("Experience creating certificates for students", one_job("Created certificates for students."), "Created certificates"),
+                ("Experience managing software licenses", one_job("Managed software licenses for 40 users."), "Managed software licenses"),
+                ("Manage software licenses", one_job("Managed software licenses for 40 users."), "Managed software licenses"),
+                ("Commercial driver's license", one_job("Holds a CDL."), "Holds a CDL"),
+                ("PMP certification", one_job("PMP, 2025."), "PMP"),
+                ("Notary license", one_job("Commissioned notary public."), "Commissioned notary public"),
+                ("Preparing certificates", one_job("Prepared certificates for clients."), "Prepared certificates"),
+                ("Experience with forklift certification", one_job("Scheduled forklift certification classes."), "forklift certification")):
+            with self.subTest(requirement=requirement, quote=quote):
+                posting = f"Requires {requirement}."
+                checked = graded(report(met_rows=[met(requirement, "required", quote)], gaps=[], strengths=[]), posting, profile)[0]
+                self.assertEqual(names(checked["requirements_met"]), [requirement])
+
+    def test_keeping_or_holding_a_licence_still_asks_for_it(self):
+        for requirement in ("Maintain a current RN license", "Holds a valid RN license", "Current RN license", "Experience and an RN license"):
+            with self.subTest(requirement=requirement):
+                self.assertEqual(shown(requirement, "  * Worked as an RN on nights.", "Worked as an RN"), "missing")
+
+    def test_having_kept_a_certificate_up_is_holding_it(self):
+        for line in ("Maintained CPR certification throughout employment.", "I renewed CPR certification.", "I received CPR certification.",
+                     "I got CPR certification.", "Completed CPR certification course.", "CPR certification status: active."):
+            with self.subTest(line=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", "CPR certification"), "met")
+
+    def test_a_long_certificate_name_is_read_as_one(self):
+        held = ("I have an American Red Cross CPR certification.", "Holds an American Red Cross CPR certification.",
+                "I currently hold an American Red Cross CPR/AED certification.", "I have also completed a Red Cross CPR certification.",
+                "Maintained an active American Heart Association CPR certification.")
+        for line in held:
+            with self.subTest(held=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", "CPR"), "met")
+        for line in ("Pursuing an American Red Cross CPR certification.", "Studying for the American Heart Association CPR certification.",
+                     "Completed training for staff on American Red Cross CPR certification.",
+                     "Maintained all American Red Cross CPR certifications for staff.",
+                     "Completed coursework for the American Red Cross CPR certification."):
+            with self.subTest(not_held=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", "CPR"), "missing")
+
+    def test_work_on_other_certificates_is_not_holding_one(self):
+        for line, quote in (("Maintained CPR certification records for the office.", "CPR certification records"),
+                            ("Maintained staff CPR certification.", "CPR certification"),
+                            ("Maintained CPR certification database.", "CPR certification database"),
+                            ("Tracked CPR certification renewals.", "CPR certification renewals")):
+            with self.subTest(line=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", quote), "missing")
+
+    def test_a_certificate_not_yet_held_does_not_count(self):
+        for line in ("Pursuing CPR certification.", "Working toward CPR certification.", "Studying for CPR certification.",
+                     "CPR certification (pending).", "CPR certification in progress.", "CPR certification, expected 2027."):
+            with self.subTest(line=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", line), "missing")
+        entry = ri._profile_lines("CERTIFICATIONS:\n- CPR certification (expected 2027)\n")
+        self.assertEqual(ri.evidence_level("CPR certification", "CPR certification", entry), "missing")
+        both = "Holds a CPR certification, pursuing an AED certification."
+        self.assertEqual(shown("CPR certification", f"  * {both}", "Holds a CPR certification"), "met")
+        other = "Holds an AED certification, pursuing CPR certification."
+        self.assertEqual(shown("CPR certification", f"  * {other}", "CPR certification"), "missing")
+        shared = "Pursuing CPR and studying for AED certification."  # the certificate word comes in the next part
+        self.assertEqual(shown("CPR certification", f"  * {shared}", "CPR"), "missing")
+        for line in ("Holds a CPR certification, pending renewal.", "CPR certification, expected to renew in 2028.",
+                     "Holds a CPR certification and is preparing for an AED course.", "Holds a CPR certification; working toward a promotion.",
+                     "Holds a CPR certification and provides training for new hires.", "CPR certification used daily working toward our safety goals."):
+            with self.subTest(held=line):
+                self.assertEqual(shown("CPR certification", f"  * {line}", "CPR certification"), "met")
+
+    def test_a_shared_certificate_word_is_listed_on_each_side_of_and(self):
+        self.assertEqual(ri.posting_items("Requires CPR and AED certification."),
+                         [("CPR certification", "required"), ("AED certification", "required")])
+
+
+class FiguresTellRequirementsApart(unittest.TestCase):
+    TWO = "Requires 2 years of warehouse experience. Prefers 5 years of warehouse experience."
+    PROFILE = one_job("Worked 2 years in the warehouse.")
+    SHORT = met("2 years of warehouse experience", "required", "Worked 2 years in the warehouse")
+    LONG = gap("5 years of warehouse experience", "preferred")
+
+    def test_two_figures_are_two_requirements(self):
+        checked, fit, _ = graded(report(met_rows=[self.SHORT], gaps=[self.LONG], strengths=[]), self.TWO, self.PROFILE)
+        self.assertEqual((fit["pct"], checked["inventory"]["problems"]), (60, []))  # 3 of 5, not "Not graded"
+        self.assertEqual(names(checked["requirements_met"]), ["2 years of warehouse experience"])
+        self.assertEqual(names(checked["required_qualification_gaps"]), ["5 years of warehouse experience"])
+
+    def test_leaving_one_of_them_out_gives_no_grade(self):
+        for first, second in (("2 years of warehouse experience", "5 years of warehouse experience"), ("ISO 9001", "ISO 27001"),
+                              ("Level 2 food hygiene", "Level 3 food hygiene"), ("Class A license", "Class B license"),
+                              ("two years of driving", "five years of driving")):
+            with self.subTest(second):
+                raw = report(met_rows=[], gaps=[gap(first, "required")], strengths=[])
+                checked, fit, _ = graded(raw, f"Requires {first}. Requires {second}.", "")
+                self.assertIsNone(fit)
+                listed = [name.lower() for name in names(checked["required_qualification_gaps"])]  # an added row is capitalized
+                self.assertEqual(listed, [first.lower(), second.lower()])
+
+    def test_rows_that_lost_their_figure_are_told_apart_by_what_they_quote(self):
+        short = met("Warehouse experience", "required", "Worked 2 years in the warehouse", source_excerpt="2 years of warehouse experience")
+        long_ = gap("Warehouse experience", "preferred", source_excerpt="5 years of warehouse experience")
+        checked, fit, _ = graded(report(met_rows=[short], gaps=[long_], strengths=[]), self.TWO, self.PROFILE)
+        self.assertEqual((fit["pct"], checked["inventory"]["problems"]), (60, []))
+
+    def test_a_restatement_that_quotes_only_part_still_counts_once(self):
+        posting = "Requires 2 years of warehouse experience. Requires invoice reconciliation."
+        profile = one_job("Worked 2 years in warehouse experience roles.")
+        full = met("2 years of warehouse experience", "required", "2 years in warehouse experience")
+        for excerpt in ("warehouse experience", ""):
+            with self.subTest(excerpt=excerpt):
+                part = met("Warehouse experience", "required", "warehouse experience roles", source_excerpt=excerpt)
+                checked, fit, _ = graded(report(met_rows=[full, part], gaps=[gap("Invoice reconciliation", "required")], strengths=[]),
+                                         posting, profile)
+                self.assertEqual((fit["pct"], names(checked["requirements_met"])), (50, ["2 years of warehouse experience"]))  # not 67%
+
+    def test_experience_and_a_figure_of_it_are_two_lines_of_a_posting(self):
+        posting = "Requires warehouse experience. Prefers 5 years of warehouse experience."
+        some = met("Warehouse experience", "required", "Worked 2 years in the warehouse")
+        checked, fit, _ = graded(report(met_rows=[some], gaps=[self.LONG], strengths=[]), posting, self.PROFILE)
+        self.assertEqual((fit["pct"], checked["inventory"]["problems"]), (60, []))
+
+    def test_a_figure_the_posting_never_gave_is_not_a_requirement(self):
+        invented = gap("5 years of warehouse experience", "required", source_excerpt="2 years of warehouse experience")
+        checked, fit, _ = graded(report(met_rows=[self.SHORT], gaps=[invented], strengths=[]),
+                                 "Requires 2 years of warehouse experience.", self.PROFILE)
+        self.assertIsNone(fit)
+
+    def test_one_requirement_restated_without_its_figure_still_counts_once(self):
+        posting = "Requires 2 years of warehouse experience."
+        restated = met("Warehouse experience", "required", "Worked 2 years in the warehouse", source_excerpt="2 years of warehouse experience")
+        checked, fit, _ = graded(report(met_rows=[{**self.SHORT, "source_excerpt": "2 years of warehouse experience"}, restated],
+                                        gaps=[], strengths=[]), posting, self.PROFILE)
+        self.assertEqual((fit["pct"], names(checked["requirements_met"])), (100, ["2 years of warehouse experience"]))
+
+
+class NoWordThePersonDidNotSay(unittest.TestCase):
+    FILED = [asked("q2", "Invoice reconciliation", "I filed invoices in folders.", "detail")]
+
+    def test_one_added_word_is_too_many(self):
+        for statement in ("Filed international invoices.", "Filed invoices, certified.", "Filed multiple invoices.",
+                          "Filed invoices in folders for clients.", "Expertly filed invoices."):
+            with self.subTest(statement):
+                self.assertEqual(ri.interview_facts([drafted(statement, "q2")], self.FILED), [])
+
+    def test_saying_about_how_many_claims_nothing_more(self):
+        history = [asked("q1", "Orders", "I processed 50 orders a day.", "detail")]
+        self.assertEqual(len(ri.interview_facts([drafted("Processed about 50 orders daily.", "q1")], history)), 1)
+
+    def test_their_words_joined_differently_are_kept(self):
+        for statement in ("Filed invoices in folders.", "Filed the invoices into their folders."):
+            with self.subTest(statement):
+                self.assertEqual(len(ri.interview_facts([drafted(statement, "q2")], self.FILED)), 1)
+
+
 class ThroughTheRoutes(OwnershipTestCase):
     def setUp(self):
         super().setUp()
@@ -415,7 +614,8 @@ class ThroughTheRoutes(OwnershipTestCase):
         history = [asked("q1", "Invoice reconciliation", "no"), asked("q3", "Volunteer scheduling", "yes"),
                    asked("q4", "Volunteer scheduling", "I scheduled volunteers for weekend events.", "detail", "q3")]
         facts = [drafted("Reconciled invoices.", "q1"),
-                 drafted("Scheduled volunteers for weekend events.", "q4", category="Volunteer scheduling")]
+                 drafted("Scheduled volunteers for weekend events.", "q4", category="Volunteer scheduling"),
+                 drafted("Scheduled international volunteers for weekend events.", "q4", category="Volunteer scheduling")]
         with mock.patch("career.routes.discover", return_value={"stage": "confirm", "discovered_facts": copy.deepcopy(facts)}) as ai:
             res = self.call("POST", "/job-discover", self.a, json={"resume_data": {"job_description": POSTING}, "history": history,
                                                                   "categories": [], "round_number": 2})
