@@ -153,6 +153,8 @@ class WhatCountsAsPraise(unittest.TestCase):
             ("Experienced cashier known for quick, accurate service and a calm approach.", "Experienced cashier."),
             ("Dedicated cashier with experience stocking shelves, known among coworkers for patience.", "Cashier with experience stocking shelves."),
             ("Handles transactions with accuracy and care.", "Handles transactions."),
+            ("Customer friendly cashier with retail experience.", "Cashier with retail experience."),
+            ("Maintains accurate records and provides courteous service.", "Maintains records and provides service."),
             # the whole of a compound goes, never half of it
             ("Customer service oriented cashier with retail experience.", "Cashier with retail experience."),
             ("Highly skilled cashier with retail experience.", "Cashier with retail experience."),
@@ -191,6 +193,11 @@ class WhatCountsAsPraise(unittest.TestCase):
             # no clause boundary, or a negation: what came before is not a sentence
             "Records clerk whose reputation for accuracy is well established.", "Records clerk who is not comfortable with phones.",
             "Cashier who earned a reputation for accuracy.",
+            # a word that only modified the praise cannot be left behind
+            "Provides particularly friendly service.", "Provides genuinely excellent service.", "Offers refreshingly friendly service.",
+            "Gives really great attention to every order.", "Handles cash particularly accurately.", "Keeps a wonderfully organized and calm desk.",
+            # two describing words share a noun: cutting at the "and" or the comma would leave the first one with nothing to describe
+            "Offers a genuinely warm and friendly welcome.", "Offers a warm, friendly welcome.", "Offers a caring and friendly welcome.",
         ):
             with self.subTest(drafted=drafted):
                 self.assertEqual(praise.without_praise(drafted, own)[0], "")
@@ -198,7 +205,7 @@ class WhatCountsAsPraise(unittest.TestCase):
     def test_a_word_that_is_a_fact_there_is_left_alone(self):
         for sentence in ("Coordinated patient referrals.", "Reviewed patient billing and patient discharge papers.",
                          "Able to calm upset customers.", "Organized, filed, and labeled records.", "Available for a flexible schedule.",
-                         "Has reliable transportation.", "Was effectively the shift lead."):
+                         "Has reliable transportation.", "Was effectively the shift lead.", "Wrote user friendly instructions."):
             with self.subTest(sentence=sentence):
                 self.assertEqual(praise.without_praise(sentence, ["Handled cash."]), (sentence, ""))
 

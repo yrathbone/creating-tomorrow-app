@@ -37,7 +37,8 @@ _ORGANIZED = (r"(?:(?<=\bhighly )|(?<=\bvery )|(?<=\bis ))organi[sz]ed|well[- ]o
 # A describing word can be lifted out of a sentence and leave it whole.
 _WORDS = (
     (r"dependable", r"\bdependab"), (r"reliable(?!\s+(?:transportation|transport|vehicle|car|ride|internet)\b)", r"\breliab"), (r"trustworthy", r"\btrustworth"), (r"hard[- ]?working", r"\bhard[- ]?work"),
-    (r"friendly", r"\bfriendl"), (r"approachable", r"\bapproachab"), (r"personable", r"\bpersonab"),
+    (r"(?<!\buser )(?<!\bfamily )(?<!\bkid )(?<!\bpet )friendly", r"\bfriendl"), (r"(?:customer|client|guest|people)[- ]friendly", None),
+    (r"approachable", r"\bapproachab"), (r"personable", r"\bpersonab"),
     # "to calm upset customers" is what they did
     (r"(?<!\bto )(?<!\bcan )(?<!\bcould )(?<!\bwill )(?<!\bwould )(?<!\bhelp )(?<!\bhelps )(?<!\bhelped )calm"
      r"(?!\s+(?:down|upset|angry|frustrated|anxious|customers?|patients?|residents?|children|people|situations?)\b)", r"\bcalm"),
@@ -161,6 +162,20 @@ _COMPARISON_END = re.compile(r"\b(?:than|enough)\b", re.I)
 _DEGREE_BEFORE = re.compile(r"\b(?:more|less|most|least|so|too|how|such|equally|increasingly|rather|twice)\s+(?:[\w-]+\s*(?:,|\band\b)\s*)?$"
                             r"|\bas\s+$", re.I)
 _COMPARED_AFTER = re.compile(r"^\s*(?:(?:and|,)\s*[\w-]+\s+)?(?:than|enough)\b|^\s*as\s+(?:any|anyone|others?|possible|usual|the|my|we)\b", re.I)
+# A describing word comes out only from where its noun can stand without it. After any other word it may carry that word with it
+# ("particularly friendly"), so the sentence is held instead.
+_BARE_NOUN_CAN_FOLLOW = re.compile(
+    r"(?:^|[.!?;:,\u2014\u2013(]|\b(?:a|an|the|this|that|these|those|my|his|her|their|our|each|every|some|all|with|of|for|in|on|at|to|by|from|"
+    r"as|about|into|through|and|or|but|experienced|former|current|recent|veteran|bilingual|part-time|full-time|entry-level|has|have|had|"
+    r"provid(?:e|es|ed|ing)|deliver(?:s|ed|ing)?|offer(?:s|ed|ing)?|give[sn]?|gave|bring(?:s|ing)?|brought|maintain(?:s|ed|ing)?|"
+    r"keep(?:s|ing)?|kept|ensur(?:e|es|ed|ing)|show(?:s|ed|ing)?|demonstrat(?:e|es|ed|ing)|perform(?:s|ed|ing)?|creat(?:e|es|ed|ing)|"
+    r"support(?:s|ed|ing)?|handl(?:e|es|ed|ing)|manag(?:e|es|ed|ing)|complet(?:e|es|ed|ing)|prepar(?:e|es|ed|ing)))\s*$", re.I)
+# an adverb that something else modifies ("particularly accurately") stays with it
+_MODIFIED = re.compile(r"\b(?:(?!(?:supply|family|assembly|reply)\b)\w+ly|quite|so|too|very|rather|pretty|super|somewhat|even|just|ever|"
+                       r"most|more|less|least|such|how|real)\s+$", re.I)
+# What may be left before a comma or "and" that a cut removes: a noun, so that "a warm, friendly welcome" never becomes "a warm"
+_ENDS_WITH_NOUN = re.compile(r"(?<!\ba )(?<!\ban )(?<!\bthe )(?<!ly )\b(?:%s|%s|\w+(?:ing|tion|sion|ment|ance|ence|ity|ship|ness|er|or|s))$"
+                             % (_ROLE, _WORK), re.I)
 # ---- is a quality in one of the person's lines said of them, or of their work? "Recommended reliable printers" says it of printers
 _SAID_OF_SELF = re.compile(r"\b(?:i am|i['\u2019]m|i was|i have been|i['\u2019]ve been|i remain|am|being|described(?: me)? as|known as|seen as|"
                            r"considered me|(?:praised|recognized|thanked) me for(?: being)?|praised for being|i)\s+"
@@ -240,11 +255,25 @@ def _cut(text: str, found: list[_Found], first: int) -> str:
         if _GLUE.match(gap):
             head = text[:mark.start()].rstrip(" ,;:\u2014\u2013-")
             broken = _UNFINISHED.search(head) or _COMPARISON_END.search(text[mark.start():])  # "more quickly [... than others]"
+            if mark.group().strip() in (",", "and") and not _starts_a_phrase(text, mark.end(), found):
+                broken = broken or not _ENDS_WITH_NOUN.search(head)
             return "" if broken else head + "."
     if found[first].about:  # "Experienced cashier known for ..." needs no comma before it, when a job title stands before it
         head = _TRAILING_GLUE.sub("", text[:start]).rstrip(" ,;:\u2014\u2013-")
         return head + "." if _ENDS_WITH_ROLE.search(head) and not _UNFINISHED.search(head) else ""
     return ""
+
+
+def _starts_a_phrase(text: str, at: int, found: list[_Found]) -> bool:
+    """What follows `at` is a reputation, disposition or quality phrase of its own ("... and strong attention to detail")."""
+    frame = next((f for f in found if f.kind == "frame" and f.start >= at), None)
+    if frame is None:
+        return False
+    between = text[at:frame.start]
+    for other in reversed(found):
+        if other.start >= at and other.end <= frame.start:
+            between = between[:other.start - at] + between[other.end - at:]
+    return bool(_GLUE.match(between))
 
 
 def _chains(text: str, found: list[_Found]) -> list[tuple[int, int, bool]]:
@@ -268,7 +297,9 @@ def _lift(text: str, found: list[_Found]) -> str:
         left, right = text[:start], text[end:]
         if _DEGREE_BEFORE.search(left) or _COMPARED_AFTER.match(right):
             return ""
-        if describing and (_LINKING.search(left) or _NOTHING_NEXT.match(right)):
+        if describing and (_LINKING.search(left) or _NOTHING_NEXT.match(right) or not _BARE_NOUN_CAN_FOLLOW.search(left)):
+            return ""
+        if not describing and _MODIFIED.search(left):
             return ""
         after = _JOIN_START.match(right)
         before = _JOIN_END.search(left)
