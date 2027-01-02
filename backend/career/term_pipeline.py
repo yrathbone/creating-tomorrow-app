@@ -765,6 +765,72 @@ def _final_denial_pass(resume: dict, denied: list[dict], evidence_text: str) -> 
     return resume, struck, skills
 
 
+# ---- (#724) SKILLS lists only what the member saved or approved. The writer may derive a label from their work or copy the posting's words;
+# neither is a skill they saved, so it is left off. Runs after every other step, on the general build and on both job-targeted paths.
+APPROVAL_SOURCES = frozenset({"keyword_check", "typed_term"})  # the page's "for this resume only" choices: the member picked the term itself
+MAX_SAVED_SKILL_WORDS = 8  # a saved name longer than this is a sentence, not a skill; it stays in the profile
+
+
+def skill_key(text: str) -> str:
+    """The words of a skill name, for comparing: case, punctuation and simple plurals ignored, "+" and "#" kept ("C#" is not "C++")."""
+    return " ".join(_stem(w) for w in _TRACE_TOKEN.findall((text or "").lower()))
+
+
+def approved_picks(confirmed_facts: list) -> list[str]:
+    """The terms the member chose themselves to add for this resume only."""
+    return [str(f.get("category", "")) for f in confirmed_facts or [] if str(f.get("source", "")) in APPROVAL_SOURCES and str(f.get("category", "")).strip()]
+
+
+def listed_skills(resume: dict, saved: list[str], confirmed_facts: list, title: str = "", blocked: set[str] = frozenset()) -> tuple[dict, list[str]]:
+    """A drafted skill stays when it is one of the member's saved skills (same words), a term they chose for this resume, or words in a fact
+    they approved; anything else is left off and returned. Every saved skill not already listed is then added in the member's own wording,
+    except a whole sentence and one their No answers rule out for this job (`blocked`, as skill keys). The posting's own job title is listed
+    only when it is a saved skill."""
+    saved_keys = {skill_key(name) for name in saved}
+    picked = {skill_key(term) for term in approved_picks(confirmed_facts)}
+    approved_words = [f" {skill_key(str(f.get('bullet_text', '')))} " for f in confirmed_facts or []]
+
+    def allowed(key: str) -> bool:
+        if key in saved_keys:
+            return True
+        if title and key == skill_key(title):
+            return False
+        return key in picked or any(f" {key} " in words for words in approved_words)
+
+    lines: list[str] = []
+    removed: list[str] = []
+    present: set[str] = set()
+    for line in resume.get("skills") or []:
+        label, sep, rest = str(line).partition(":")
+        grouped = bool(sep) and len(label) <= 40
+        kept = []
+        for item in (_clean_item(i) for i in _split_top_level(rest if grouped else str(line))):
+            key = skill_key(item)
+            if key and allowed(key):
+                kept.append(item)
+                present.add(key)
+            elif key:
+                removed.append(item)
+        if kept:
+            lines.append(f"{label.strip()}: {', '.join(kept)}" if grouped else ", ".join(kept))
+    for name in saved:
+        key = skill_key(name)
+        if key and key not in present and key not in blocked and len(_TRACE_TOKEN.findall(re.sub(r"\([^)]*\)", " ", name))) <= MAX_SAVED_SKILL_WORDS:
+            lines.append(" ".join(name.split()))
+            present.add(key)
+    return {**resume, "skills": lines}, removed
+
+
+def denied_skill_keys(saved: list[str], terms: list[dict] | None, denied: list[dict], evidence_text: str) -> set[str]:
+    """The saved skills the member's No answers rule out for this job, decided as sanitize_skills decides it, so adding saved skills back
+    never undoes a No."""
+    stems = resume_quality._stems(evidence_text)
+    no_terms = [t["term"] for t in terms or [] if t.get("denied")]
+    return {skill_key(name) for name in saved
+            if any(resume_quality.sentence_names_denial(name, found, stems) for found in denied)
+            or any(term_in_text(term, name) or normalize(term) == normalize(name) for term in no_terms)}
+
+
 _NUMBER_WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
     "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
@@ -897,13 +963,13 @@ def truth_notice(struck: list, removed: list, held: list | None = None, restored
 
 
 def check_provenance(result: dict, resume: dict, profile_text: str, job_description: str, confirmed_facts: list, terms: list[dict] | None,
-                     also: dict | None = None, own_roles: list[dict] | None = None) -> dict:
+                     also: dict | None = None, own_roles: list[dict] | None = None, own_headline: bool = False) -> dict:
     """Every bullet is compared with the saved entry of its own role, the summary and Skills with the plan (see career/provenance.py). A line the
     candidate's own history does not state is put back to their own sentence for that role, or left out, and reported in result["provenance"];
     returns the checked resume. `also` adds what role alignment and the answer check changed or held to the same report, and own_roles
     names the saved role behind each job (#720)."""
     checked, report = provenance.audit_and_repair(resume, profile_text, job_description, facts_text_for(confirmed_facts), posting_title(job_description),
-                                                  terms, own_roles)
+                                                  terms, own_roles, approved_picks(confirmed_facts) if own_headline else None)
     extra = dict(also or {})
     report["held"] = report["held"] + extra.pop("titles_held", [])
     report.update(extra)
@@ -945,7 +1011,7 @@ def _final_credential_check(resume: dict, credential_records) -> tuple[dict, lis
     return credential_guard.filter_credentials(resume, credential_records)
 
 
-def check_general_resume(resume_data: dict, profile_text: str, role_records: list, credential_records: list) -> dict:
+def check_general_resume(resume_data: dict, profile_text: str, role_records: list, credential_records: list, saved_skills: list[str] | None = None) -> dict:
     """The general résumé's truth checks (#720), the same plain-code ones the job-targeted résumé gets: every job heading comes from a saved
     role, every saved role is printed, each line traces to its own role, verbs are not upgraded, invented figures are left out, and only
     saved education and certifications print. Nothing here depends on a job posting. Returns the same keys a targeted build reports."""
@@ -957,17 +1023,25 @@ def check_general_resume(resume_data: dict, profile_text: str, role_records: lis
     if emptied:
         print(f"[career.truth] general_roles_without_source={len(emptied)}")
     resume = check_verb_wording(result, resume, profile_text, [], "")
-    resume = check_provenance(result, resume, profile_text, "", [], None, also=alignment, own_roles=[saved_roles.as_role(role_records[r]) for r in printed])
+    resume = check_provenance(result, resume, profile_text, "", [], None, also=alignment, own_roles=[saved_roles.as_role(role_records[r]) for r in printed],
+                              own_headline=saved_skills is not None)
     resume, result["claims_struck"] = strike_unsupported_claims(resume, [], profile_text)  # figures the profile does not contain
-    result["resume_data"] = saved_roles.keep_saved_lines(resume, role_records, printed, drafted)
+    resume = saved_roles.keep_saved_lines(resume, role_records, printed, drafted)
+    result["skills_not_saved"] = []
+    if saved_skills is not None:
+        resume, removed = listed_skills(resume, saved_skills, [])  # (#724)
+        result["skills_not_saved"] = result["provenance"]["unlisted"] + removed
+    result["resume_data"] = resume
     result["truth_notice"] = {**truth_notice(result["claims_struck"], [], result["lines_held"], result["verbs_restored"], result["credentials_removed"]),
                               "provenance": result["provenance"]}
     return result
 
 
 def build_checked_resume(profile_text: str, job_description: str, confirmed_facts: list, name: str, contact: str, denials: list[dict] | None = None, answers_text: str = "", saved_terms: list[dict] | None = None, credential_records: list | None = None,
-                         role_records: list | None = None) -> dict:
-    """credential_records: the member's saved education and certifications (credential_guard.saved_credentials). Given, every education and
+                         role_records: list | None = None, saved_skills: list[str] | None = None) -> dict:
+    """saved_skills: the names of the member's saved skills (#724). Given, SKILLS lists only those and what the member approved for this
+    resume; None skips that (direct callers only; the route always passes it).
+    credential_records: the member's saved education and certifications (credential_guard.saved_credentials). Given, every education and
     certification line is checked against them before placement (#631); None skips that check (direct callers only; the route always passes it).
     role_records: the member's confirmed roles (#720). Given, every job heading comes from one of them and saved lines the checks would lose
     are kept; None skips that (direct callers only; the route always passes it)."""
@@ -1019,7 +1093,8 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
             resume, alignment, printed = saved_roles.align(resume, records, profile_text)
             also.update(alignment)
             own_roles = [saved_roles.as_role(records[r]) for r in printed]
-        resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, None, also=also, own_roles=own_roles)
+        resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, None, also=also, own_roles=own_roles,
+                                  own_headline=saved_skills is not None)
         if role_records is not None:
             resume = saved_roles.keep_saved_lines(resume, records, printed, drafted)
             result["role_selection"] = saved_roles.saved_selection(result.get("role_selection"), records)
@@ -1030,6 +1105,11 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
         # qualification back, in the prose or in SKILLS. With no denials nothing changes; a No answer that names nothing specific is listed
         # in the review, not passed silently.
         denied = resume_quality.denied_subjects(denials)
+        result["skills_not_saved"] = []
+        if saved_skills is not None:  # (#724) before the last denial pass, which still has the final say
+            resume, unsaved = listed_skills(resume, saved_skills, confirmed_facts, posting_title(job_description),
+                                            denied_skill_keys(saved_skills, None, denied, evidence_text))
+            result["skills_not_saved"] = result["provenance"]["unlisted"] + unsaved
         resume, denied_struck, denied_skills = _final_denial_pass(resume, denied, evidence_text)
         struck = struck + denied_struck
         removed = removed + denied_skills
@@ -1079,12 +1159,17 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
         resume, alignment, printed = saved_roles.align(resume, records, profile_text)
         also.update(alignment)
         own_roles = [saved_roles.as_role(records[r]) for r in printed]
-    resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, terms, also=also, own_roles=own_roles)
+    resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, terms, also=also, own_roles=own_roles,
+                              own_headline=saved_skills is not None)
     if role_records is not None:
         resume = saved_roles.keep_saved_lines(resume, records, printed, drafted)
         result["role_selection"] = saved_roles.saved_selection(result.get("role_selection"), records)
     resume, late_removed = _final_credential_check(resume, credential_records)  # #632: after the last revision, before placement and the notice
     result["credentials_removed"] = result["credentials_removed"] + late_removed
+    result["skills_not_saved"] = []
+    if saved_skills is not None:  # (#724) before the last denial pass, which still has the final say
+        resume, unsaved = listed_skills(resume, saved_skills, confirmed_facts, title, denied_skill_keys(saved_skills, terms, denied, evidence_text))
+        result["skills_not_saved"] = result["provenance"]["unlisted"] + unsaved
     # (#677) The last denial pass, after the provenance restore and the credential check, as on the unavailable-plan path.
     resume, denied_struck, denied_skills = _final_denial_pass(resume, denied, evidence_text)
     struck = struck + denied_struck

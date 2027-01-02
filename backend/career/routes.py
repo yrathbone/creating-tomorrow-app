@@ -1709,6 +1709,12 @@ def _linkedin_military_lines(db: Session, profile: CareerProfile) -> list[str]:
     return lines
 
 
+def _saved_skill_names(db: Session, profile: CareerProfile) -> list[str]:
+    """The names a resume may list (#724), oldest first. A skill tied to a role that still needs confirmation is held back with its role."""
+    flagged = _flagged_role_ids(db, profile)
+    return [s.name for s in db.query(Skill).filter_by(career_profile_id=profile.id).order_by(Skill.id).all() if s.experience_id not in flagged]
+
+
 def _role_skill_line(skill: Skill) -> str:
     return f"Skill: {skill.name}" + (f" — {skill.source_text}" if skill.source_text else "")
 
@@ -2010,6 +2016,7 @@ async def job_build_resume(
 
     credential_records = _saved_credentials(db, profile)  # #631: read before the slow AI call, while the session is open
     role_records = _bullet_sources(db, profile)  # #720: every job heading on the résumé comes from one of these
+    saved_skills = _saved_skill_names(db, profile)  # #724: Skills lists only these and what the member approved
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
         result = await run_in_threadpool(
@@ -2019,6 +2026,7 @@ async def job_build_resume(
             saved_terms,
             credential_records=credential_records,
             role_records=role_records,
+            saved_skills=saved_skills,
         )
     except JobMatchError as e:
         raise ai_failure(e)
@@ -2047,6 +2055,8 @@ async def job_build_resume(
             "truth_notice": result.get("truth_notice") or {"count": 0, "message": "", "held": [], "held_message": "", "restored_message": ""},
             # what the provenance check changed (kept only when it changed something), so a reviewer can see it later
             **({"provenance": result["provenance"]} if (result.get("provenance") or {}).get("count") else {}),
+            # #724: labels drafted but never saved or approved, left off Skills; kept only when there were any
+            **({"skills_not_saved": result["skills_not_saved"]} if result.get("skills_not_saved") else {}),
         },
     }
     version = ResumeVersion(
@@ -2086,6 +2096,7 @@ async def build_general_resume_route(
     profile_text = _build_profile_text(db, profile)
     role_records = _bullet_sources(db, profile)  # #720: every job heading on the résumé comes from one of these
     credential_records = _saved_credentials(db, profile)  # #631: read while the session is open, before the slow AI call
+    saved_skills = _saved_skill_names(db, profile)  # #724
 
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
@@ -2096,7 +2107,7 @@ async def build_general_resume_route(
         raise internal_error(e)
 
     # #720 and #631: the same plain-code truth checks as a job-targeted résumé, before anything is kept.
-    checked = check_general_resume(result["resume_data"], profile_text, role_records, credential_records)
+    checked = check_general_resume(result["resume_data"], profile_text, role_records, credential_records, saved_skills)
     credentials_removed = checked["credentials_removed"]
     if credentials_removed:
         logger.warning("general resume: removed %d education or certification line(s) with no saved record", len(credentials_removed))
@@ -2105,6 +2116,7 @@ async def build_general_resume_route(
         "answer_conflicts": [], "claims_struck": checked["claims_struck"], "verbs_restored": checked["verbs_restored"],
         "lines_held": checked["lines_held"], "truth_notice": checked["truth_notice"],
         **({"provenance": checked["provenance"]} if checked["provenance"]["count"] else {}),
+        **({"skills_not_saved": checked["skills_not_saved"]} if checked["skills_not_saved"] else {}),  # #724
     }}
     version = ResumeVersion(
         career_profile_id=profile.id,
