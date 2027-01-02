@@ -2057,6 +2057,7 @@ async def job_build_resume(
             **({"provenance": result["provenance"]} if (result.get("provenance") or {}).get("count") else {}),
             # #724: labels drafted but never saved or approved, left off Skills; kept only when there were any
             **({"skills_not_saved": result["skills_not_saved"]} if result.get("skills_not_saved") else {}),
+            **({"saved_skills_not_printed": result["saved_skills_not_printed"]} if result.get("saved_skills_not_printed") else {}),
         },
     }
     version = ResumeVersion(
@@ -2117,6 +2118,7 @@ async def build_general_resume_route(
         "lines_held": checked["lines_held"], "truth_notice": checked["truth_notice"],
         **({"provenance": checked["provenance"]} if checked["provenance"]["count"] else {}),
         **({"skills_not_saved": checked["skills_not_saved"]} if checked["skills_not_saved"] else {}),  # #724
+        **({"saved_skills_not_printed": checked["saved_skills_not_printed"]} if checked.get("saved_skills_not_printed") else {}),
     }}
     version = ResumeVersion(
         career_profile_id=profile.id,

@@ -768,7 +768,9 @@ def _final_denial_pass(resume: dict, denied: list[dict], evidence_text: str) -> 
 # ---- (#724) SKILLS lists only what the member saved or approved. The writer may derive a label from their work or copy the posting's words;
 # neither is a skill they saved, so it is left off. Runs after every other step, on the general build and on both job-targeted paths.
 APPROVAL_SOURCES = frozenset({"keyword_check", "typed_term"})  # the page's "for this resume only" choices: the member picked the term itself
-MAX_SAVED_SKILL_WORDS = 8  # a saved name longer than this is a sentence, not a skill; it stays in the profile
+MAX_SAVED_SKILL_WORDS = 8  # a saved name this short is always listed; a longer one is too, unless it reads as a sentence
+_PERSON_WORDS = frozenset({"me", "my", "we", "they", "them"})
+_SENTENCE_END = re.compile(r"(?<!\betc)(?<!\b[A-Za-z])[.!?][\"'\u2019\u201d]*$")  # not "etc." or "U.S."
 
 
 def skill_key(text: str) -> str:
@@ -781,21 +783,30 @@ def approved_picks(confirmed_facts: list) -> list[str]:
     return [str(f.get("category", "")) for f in confirmed_facts or [] if str(f.get("source", "")) in APPROVAL_SOURCES and str(f.get("category", "")).strip()]
 
 
+def reads_as_sentence(name: str) -> bool:
+    """A long saved name that is a sentence rather than a skill: it ends like one, speaks of a person ("I ...", "... helped them") or opens
+    "Responsible for". Any other saved skill is listed, however long its name."""
+    plain = " ".join(re.sub(r"\([^)]*\)", " ", name or "").split())
+    words = [w.lower() for w in _TRACE_TOKEN.findall(plain)]
+    if len(words) <= MAX_SAVED_SKILL_WORDS:
+        return False
+    return bool(_SENTENCE_END.search(plain)) or words[0] == "i" or not _PERSON_WORDS.isdisjoint(words) or words[:2] == ["responsible", "for"]
+
+
 def listed_skills(resume: dict, saved: list[str], confirmed_facts: list, title: str = "", blocked: set[str] = frozenset()) -> tuple[dict, list[str]]:
-    """A drafted skill stays when it is one of the member's saved skills (same words), a term they chose for this resume, or words in a fact
-    they approved; anything else is left off and returned. Every saved skill not already listed is then added in the member's own wording,
-    except a whole sentence and one their No answers rule out for this job (`blocked`, as skill keys). The posting's own job title is listed
-    only when it is a saved skill."""
+    """A drafted skill stays when it is one of the member's saved skills (same words) or a term they chose for this resume; anything else is
+    left off and returned. Words inside a sentence they approved are not a skill they chose: "I never handled cash" must not list Cash. Every
+    saved skill not already listed is then added in the member's own wording, except a long sentence and one their No answers rule out for
+    this job (`blocked`, as skill keys). The posting's own job title is listed only when it is a saved skill."""
     saved_keys = {skill_key(name) for name in saved}
     picked = {skill_key(term) for term in approved_picks(confirmed_facts)}
-    approved_words = [f" {skill_key(str(f.get('bullet_text', '')))} " for f in confirmed_facts or []]
 
     def allowed(key: str) -> bool:
         if key in saved_keys:
             return True
         if title and key == skill_key(title):
             return False
-        return key in picked or any(f" {key} " in words for words in approved_words)
+        return key in picked
 
     lines: list[str] = []
     removed: list[str] = []
@@ -815,7 +826,7 @@ def listed_skills(resume: dict, saved: list[str], confirmed_facts: list, title: 
             lines.append(f"{label.strip()}: {', '.join(kept)}" if grouped else ", ".join(kept))
     for name in saved:
         key = skill_key(name)
-        if key and key not in present and key not in blocked and len(_TRACE_TOKEN.findall(re.sub(r"\([^)]*\)", " ", name))) <= MAX_SAVED_SKILL_WORDS:
+        if key and key not in present and key not in blocked and not reads_as_sentence(name):
             lines.append(" ".join(name.split()))
             present.add(key)
     return {**resume, "skills": lines}, removed
@@ -1028,6 +1039,7 @@ def check_general_resume(resume_data: dict, profile_text: str, role_records: lis
     resume, result["claims_struck"] = strike_unsupported_claims(resume, [], profile_text)  # figures the profile does not contain
     resume = saved_roles.keep_saved_lines(resume, role_records, printed, drafted)
     result["skills_not_saved"] = []
+    result["saved_skills_not_printed"] = [name for name in saved_skills or [] if reads_as_sentence(name)]  # (#724)
     if saved_skills is not None:
         resume, removed = listed_skills(resume, saved_skills, [])  # (#724)
         result["skills_not_saved"] = result["provenance"]["unlisted"] + removed
@@ -1067,6 +1079,7 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
     result = job_match.build_tailored_resume(
         profile_text, job_description, confirmed_facts, name, contact, term_plan=terms, denials=denials
     )
+    result["saved_skills_not_printed"] = [name for name in saved_skills or [] if reads_as_sentence(name)]  # (#724)
     records = role_records or []
     drafted = saved_roles.drafted_lines(result["resume_data"], records)
     held_answers = [{"text": c["fact"], "question": c["denied_question"]} for c in conflicts]
