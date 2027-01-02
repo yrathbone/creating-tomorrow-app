@@ -4,8 +4,9 @@ comparison's requirement lists (not an AI opinion).
 Inputs are the match_report's `requirements_met` and `required_qualification_gaps`
 (each with an importance), so the denominator is the whole posting. Required
 requirements weigh more than preferred ones. A "partial" gap earns half credit,
-a gap the candidate confirmed in the interview counts as met, and a missing one
-earns nothing.
+a gap the candidate confirmed in the interview counts as met (half where what they
+said is that they helped), and a missing one earns nothing. A comparison whose
+requirement lists failed the check in career/requirement_inventory.py has no fit.
 
 The result is deliberately a letter and a band, never a 0-100 number to chase:
 a strong honest fit is the goal, not a perfect score. It is separate from the
@@ -132,8 +133,12 @@ _ACTION_VERBS = {"used", "use", "uses", "using", "operated", "operate", "process
                  "oversaw", "configured", "administered", "earned", "obtained", "held", "holds", "wrote", "written", "developed", "built",
                  "designed", "coded", "programmed", "maintained", "authored", "produced", "write", "build", "develop", "design"}
 _PREDICATE_STARTS = _ACTION_VERBS | _FIRST_PERSON | _THIRD_PARTY | _THIRD_PARTY_NOUNS | _DENIAL_WORDS | _BE_WORDS | {"has", "have", "had"}
+# (#734) Helping with a thing shows part of it. "Helped suppliers by reconciling their invoices" is the work itself, with who it helped.
+_ASSIST_WORDS = {"assist", "assists", "assisted", "assisting", "help", "helps", "helped", "helping", "aided", "aiding"}
+_IRREGULAR_PAST = {"built", "drove", "held", "kept", "led", "made", "ran", "sold", "took", "taught", "wrote", "oversaw"}
 # (#624) The first verb-like word that ends a clause's subject. A clause that opens with one has no written subject.
-_SUBJECT_STOP = _ACTION_VERBS | _BE_WORDS | _DENIAL_WORDS | {"has", "have", "had", "hold", "holding", "possess", "possesses", "passed"}
+_SUBJECT_STOP = (_ACTION_VERBS | _ASSIST_WORDS | _BE_WORDS | _DENIAL_WORDS
+                 | {"has", "have", "had", "hold", "holding", "possess", "possesses", "passed"})
 
 
 def _words(text: str) -> set[str]:
@@ -162,6 +167,11 @@ def _root(word: str) -> str:
 _GENERIC_ROOTS = {_root(w) for w in _GENERIC_WORDS}
 # (#622) Evidence that shows a component in other words: "Completed Python scripts" shows Python programming.
 _SYNONYMS = {_root("programming"): {_root(w) for w in ("script", "scripts", "scripting", "code", "coding")}}
+# (#734) The same accounting work in other words ("balanced billing statements against payments" is invoice reconciliation), and noun forms the
+# light stemmer does not meet ("reconciliation" and "reconciled"). A short, reviewable list: anything not on it still needs the same words.
+for _group in (("reconciliation", "reconcile", "reconciled", "reconciling", "balanced", "balancing"), ("invoice", "invoices", "billing", "bill")):
+    for _word in _group[:2]:
+        _SYNONYMS.setdefault(_root(_word), set()).update(_root(w) for w in _group if _root(w) != _root(_word))
 # (#623) An application or app is programming only when the candidate built it: "Developed Python applications" shows Python programming,
 # "Used Python for online applications" does not.
 _PROGRAM_ROOT = _root("programming")
@@ -455,31 +465,48 @@ def _block_reason(words: list[str], components: list[str], learning_named: bool)
     return None
 
 
-def _fact_closes(requirement: str, fact) -> bool:
-    """Whether one confirmed fact is verified evidence for a gap. The fact's category must be the requirement (the interview is built from
-    those categories). One of the fact's own clauses must then be the candidate's positive claim and show every required component, and a
-    credential requirement must name a credential the candidate holds in that same clause (#623). A clause can no longer close a gap by
-    borrowing another clause's words."""
-    if not isinstance(fact, dict):
+def only_helped(parts: list[list[str]]) -> bool:
+    """(#734) The first action of a claim (its clause and what "and" adds to it) is helping, no "by ...ing" says what the candidate did to
+    help, and nothing added opens a past action of its own ("assisted customers and reconciled invoices")."""
+    words = [word for part in parts for word in part]
+    first = next((w for w in words if w in _ASSIST_WORDS or w in _ACTION_VERBS), None)
+    if first not in _ASSIST_WORDS or any(w == "by" and words[i + 1: i + 2] and words[i + 1].endswith("ing") for i, w in enumerate(words)):
         return False
+    return not any(part and (part[0] in _IRREGULAR_PAST or part[0].endswith("ed") and part[0] not in _ASSIST_WORDS) for part in parts[1:])
+
+
+def _fact_shows(requirement: str, fact) -> str | None:
+    """"met", "partial" or None: what one confirmed fact is verified evidence of, for a gap. One of the fact's own clauses must be the
+    candidate's positive claim and show every required component, and a credential requirement must name a credential the candidate holds in
+    that same clause (#623). A clause can no longer close a gap by borrowing another clause's words. The fact's category must be the
+    requirement (the interview is built from those categories), except where its own words show two or more specific parts of it (#734)."""
+    if not isinstance(fact, dict):
+        return None
     need = _norm(requirement)
     cat = _norm(fact.get("category", ""))
-    if not need or not cat or not (cat == need or cat in need or need in cat):
-        return False
+    if not need or not cat:
+        return None
     statement = str(fact.get("bullet_text", "") or "")
     if not _words(statement):
-        return False
+        return None
     components = _components(requirement)
     if not components:
-        return False  # nothing specific enough to show
+        return None  # nothing specific enough to show
     specific = [c for c in components if c not in _GENERIC_ROOTS]
+    if not (cat == need or cat in need or need in cat) and len(specific) < 2:
+        return None  # (#734) one word could match by chance in a fact about something else
     required = specific if len(specific) >= 2 else components  # one specific word alone is not the whole requirement
     learning_named = bool(_words(need) & _LEARNING_WORDS)
     credential_named = bool(_words(need) & _CREDENTIAL_WORDS)
+    helping_named = bool(_words(need) & _ASSIST_WORDS)
+    # (#734) set by the answer check when the member's answer said they helped, and the drafted sentence does not; their own edit ends it
+    limited = fact.get("limited_to") == statement
+    shown = None
     segments = _segments(statement)
     alternatives = _alternative_clauses(segments)  # (#626) clauses of an "or" part show neither alternative
     blocked: str | None = None  # why the clause before an "and" or "or" was not evidence; its coordinated objects inherit that reason
     group: list[str] = []  # (#624) the words of one predicate: its clause and the coordinated objects that add to it
+    parts: list[list[str]] = []  # (#734) the same words, clause by clause
     for index, (words, joiner) in enumerate(segments):
         if index in alternatives:
             continue
@@ -490,27 +517,33 @@ def _fact_closes(requirement: str, fact) -> bool:
         # Python and SQL" carries "never" to "SQL"). It is conservative: "Used Python without errors and SQL" also leaves SQL open.
         blocked = reason or ("denied" if _has_denial(words) else None)
         if reason:
-            group = []
+            group, parts = [], []
             continue
         # (#624) Coordinated objects of one predicate are one claim: "Performed health and safety inspections" shows health and safety. A
         # clause that opens its own predicate ("... and wrote scripts") starts a new claim, so two claims still do not add up.
         # (#625) Only "and" adds to a predicate. An "or" joins alternatives: "Used either Python or SQL" does not show both, so the alternative
         # starts its own claim and cannot complete a requirement that the clause before it began.
-        group = (group + words) if (joiner == "and" and not _starts_predicate(words)) else list(words)
+        added = joiner == "and" and not _starts_predicate(words)
+        group = (group + words) if added else list(words)
+        parts = (parts + [words]) if added else [words]
         roots = {_root(w) for w in group}
         counted = {c for c in required if _covers(roots, c)}
         if _PROGRAM_ROOT in required and roots & _BUILT_PROGRAM_NOUNS and roots & _BUILD_VERBS:
             counted.add(_PROGRAM_ROOT)
         if counted != set(required):
             continue  # every required component must be shown by one predicate's clause and objects; two claims do not add up to one
-        if not credential_named or _credential_shown(group, required):
-            return True
-    return False
+        if credential_named and not _credential_shown(group, required):
+            continue
+        if not limited and (helping_named or not only_helped(parts)):
+            return "met"
+        shown = "partial"
+    return shown
 
 
-def _confirmed(requirement: str, confirmed_facts: list[dict]) -> bool:
-    """A gap the candidate confirmed in the interview or typed for this resume, judged by the fact's own statement (see _fact_closes)."""
-    return any(_fact_closes(requirement, fact) for fact in confirmed_facts or [])
+def _confirmed(requirement: str, confirmed_facts: list[dict]) -> str | None:
+    """A gap the candidate confirmed in the interview or typed for this resume, judged by the fact's own statement (see _fact_shows)."""
+    shown = {_fact_shows(requirement, fact) for fact in confirmed_facts or []}
+    return "met" if "met" in shown else "partial" if "partial" in shown else None
 
 
 def _weight(importance: str) -> int:
@@ -522,6 +555,9 @@ def compute_job_fit(match_report: dict, confirmed_facts: list[dict] | None = Non
     requirements already met (nothing honest to divide by)."""
     if not isinstance(match_report, dict) or "requirements_met" not in match_report:
         return None
+    inventory = match_report.get("inventory")
+    if isinstance(inventory, dict) and inventory.get("complete") is False:
+        return None  # (#734) a requirement is missing from the lists, or they contradict each other: no grade rests on them
     met = [m for m in (match_report.get("requirements_met") or []) if isinstance(m, dict)]
     gaps = [g for g in (match_report.get("required_qualification_gaps") or []) if isinstance(g, dict)]
     if not met and not gaps:
@@ -539,12 +575,15 @@ def compute_job_fit(match_report: dict, confirmed_facts: list[dict] | None = Non
     for g in gaps:
         w = _weight(g.get("importance"))
         total += w
-        if _confirmed(g.get("requirement", ""), confirmed_facts or []):
+        shown = _confirmed(g.get("requirement", ""), confirmed_facts or [])
+        if shown == "met":
             earned += w
             counts["met"] += 1
             closed += 1
             continue
         status = g.get("status") if g.get("status") in CREDIT else "missing"
+        if shown == "partial" and status == "missing":
+            status, g = "partial", {**g, "status": "partial"}
         earned += w * CREDIT[status]
         counts[status] += 1
         open_gaps.append(g)

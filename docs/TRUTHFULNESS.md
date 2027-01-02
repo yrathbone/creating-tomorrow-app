@@ -113,6 +113,22 @@ screen recording is not video editing, mentoring a colleague is not working with
 - A **previously saved profile skill** that the candidate later denies for a specific job is overridden for that job's résumé only; it is not
   edited in the profile.
 
+## Job Fit: what a grade rests on (#734, `career/requirement_inventory.py`)
+
+The comparison's requirement lists are the writer's proposal. Plain code checks them before a grade is shown, with no AI.
+
+- **Every requirement, once.** Lines under a "Requirements" or "Preferred" heading, and what follows "requires", "must have", "prefers" and the
+  like, must each be named by a row. The posting's own word settles required or preferred. A repeated row counts once, and "X or Y" is one
+  requirement. An omitted requirement, an invented one, or one listed with two results means **no grade**: the page says it is not graded.
+- **Evidence.** A met or partial row needs words from the member's own profile. A job title alone (unless the requirement is the role itself),
+  a course or degree (unless one is asked for), observing, a denial or an expired credential shows nothing. Helping shows part.
+- **Interview answers.** A drafted fact counts, and is offered for printing, only when it names the questions it came from, none was answered
+  "no" or skipped, and the member's own words say it. Where they said they helped, it earns part, until they reword it themselves.
+- **One result.** The grade, match level and gap list come from the checked lists. The writer's sentence is kept only when it agrees with them.
+- **Limits:** a posting written as plain prose has no requirement line to check, and whether a real quote shows a requirement in other words is
+  the writer's judgement. In the interview, equivalent wording counts only for a short list of word pairs. The three new member-facing strings
+  are not approved wording yet.
+
 ## Fixes from the live Daniel Reyes rerun (2026-11-03)
 The first live run on the deployed code (saved resume version 31) kept every denied claim out and kept the genuine collaboration with fellow
 teachers, but four of OUR checks misfired. Each is fixed and has regression tests built from the live facts, answers and writer output

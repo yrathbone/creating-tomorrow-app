@@ -41,11 +41,13 @@ def _comparison(_prompt):
             "required_qualification_gaps": [
                 {"requirement": "Salesforce", "importance": "required", "status": "missing",
                  "explanation": "The profile does not mention Salesforce.",
-                 "how_to_close": "A short course or hands-on role using Salesforce."},
+                 "how_to_close": "A short course or hands-on role using Salesforce.",
+                 "source_excerpt": "work with Salesforce", "evidence": ""},
             ],
             "requirements_met": [
-                {"requirement": "Team leadership", "importance": "required"},
-                {"requirement": "Zendesk", "importance": "required"},
+                {"requirement": "Team leadership", "importance": "required", "source_excerpt": "team leadership experience",
+                 "evidence": "Led a team of 6 agents handling customer escalations"},
+                {"requirement": "Zendesk", "importance": "required", "source_excerpt": "use Zendesk daily", "evidence": "Zendesk"},
             ],
         },
         "categories": ["Leadership", "Tools"],
