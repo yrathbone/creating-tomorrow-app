@@ -37,6 +37,7 @@ from auth.dependencies import get_current_user, get_verified_claims
 from career.ingestion import IngestionError, discover, ElevateError, start_resume_review
 from career.job_match import JobMatchError, build_general_resume, compare_to_job
 from career.job_fit import compute_job_fit
+from career.role_time import describe_role_time
 from career.linkedin_build import LinkedInBuildError, build_linkedin_draft
 from career.linkedin_compare import compare_roles, compare_skills
 from career.resume_quality import candidate_answers_text, denials_from_history, drop_unsourced_bullets
@@ -1702,9 +1703,11 @@ def _linkedin_military_lines(db: Session, profile: CareerProfile) -> list[str]:
     return lines
 
 
-def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = False) -> str:
+def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = False, role_time_as_of: date | None = None) -> str:
     """The text the AI sees. Roles that still need confirmation, and skills tied to them, are left out until the member confirms them.
-    Volunteer service is added only for the LinkedIn draft (linkedin=True) and only where the member chose it for LinkedIn."""
+    Volunteer service is added only for the LinkedIn draft (linkedin=True) and only where the member chose it for LinkedIn.
+    role_time_as_of adds each role's time as of that day (#743). It is for the job comparison only: the resume tools check figures
+    against this text, so worked-out numbers are not added for them."""
     flagged = _flagged_role_ids(db, profile)
     experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all() if e.id not in flagged]
     education = db.query(Education).filter_by(career_profile_id=profile.id).all()
@@ -1718,11 +1721,14 @@ def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = Fa
         else:
             unassigned_skills.append(s)
 
-    lines = ["EXPERIENCE:"]
+    lines = [f"Dates are counted as of {role_time_as_of:%B %Y}."] if role_time_as_of else []
+    lines.append("EXPERIENCE:")
     if experiences:
         for e in experiences:
             dates = " – ".join(d for d in [e.start_date, e.end_date] if d)
             lines.append(f"- {e.title} at {e.organization}" + (f" ({dates})" if dates else ""))
+            if role_time_as_of:
+                lines.append(f"  * Time in this role: {describe_role_time(e.start_date, e.end_date, role_time_as_of)}")
             if e.description:
                 for bullet in e.description.split("\n"):
                     if bullet.strip():
@@ -1783,7 +1789,7 @@ async def job_compare(
         if owned_opportunity is None:
             raise HTTPException(status_code=404, detail="Saved job not found.")
         opportunity_id = owned_opportunity.id
-    profile_text = _build_profile_text(db, profile)
+    profile_text = _build_profile_text(db, profile, role_time_as_of=date.today())
 
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
