@@ -897,11 +897,13 @@ def truth_notice(struck: list, removed: list, held: list | None = None, restored
 
 
 def check_provenance(result: dict, resume: dict, profile_text: str, job_description: str, confirmed_facts: list, terms: list[dict] | None,
-                     also: dict | None = None) -> dict:
+                     also: dict | None = None, own_roles: list[dict] | None = None) -> dict:
     """Every bullet is compared with the saved entry of its own role, the summary and Skills with the plan (see career/provenance.py). A line the
     candidate's own history does not state is put back to their own sentence for that role, or left out, and reported in result["provenance"];
-    returns the checked resume. `also` adds what role alignment and the answer check changed or held to the same report (#720)."""
-    checked, report = provenance.audit_and_repair(resume, profile_text, job_description, facts_text_for(confirmed_facts), posting_title(job_description), terms)
+    returns the checked resume. `also` adds what role alignment and the answer check changed or held to the same report, and own_roles
+    names the saved role behind each job (#720)."""
+    checked, report = provenance.audit_and_repair(resume, profile_text, job_description, facts_text_for(confirmed_facts), posting_title(job_description),
+                                                  terms, own_roles)
     extra = dict(also or {})
     report["held"] = report["held"] + extra.pop("titles_held", [])
     report.update(extra)
@@ -951,11 +953,11 @@ def check_general_resume(resume_data: dict, profile_text: str, role_records: lis
     result: dict = {"answer_conflicts": []}
     resume, result["credentials_removed"] = credential_guard.filter_credentials(dedupe_skills(resume_data), credential_records)
     resume, alignment, printed = saved_roles.align(resume, role_records, profile_text, complete=True)
-    resume, emptied = resume_quality.drop_unsourced_bullets(resume, role_records)
+    resume, emptied = resume_quality.drop_unsourced_bullets(resume, role_records, own=[role_records[r] for r in printed])
     if emptied:
         print(f"[career.truth] general_roles_without_source={len(emptied)}")
     resume = check_verb_wording(result, resume, profile_text, [], "")
-    resume = check_provenance(result, resume, profile_text, "", [], None, also=alignment)
+    resume = check_provenance(result, resume, profile_text, "", [], None, also=alignment, own_roles=[saved_roles.as_role(role_records[r]) for r in printed])
     resume, result["claims_struck"] = strike_unsupported_claims(resume, [], profile_text)  # figures the profile does not contain
     result["resume_data"] = saved_roles.keep_saved_lines(resume, role_records, printed, drafted)
     result["truth_notice"] = {**truth_notice(result["claims_struck"], [], result["lines_held"], result["verbs_restored"], result["credentials_removed"]),
@@ -1012,11 +1014,12 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
         result["skills_removed"] = removed
         result["claims_struck"] = struck
         resume = check_verb_wording(result, resume, profile_text, confirmed_facts, answers_text)
-        also, printed = {"conflicts": held_answers}, []
+        also, printed, own_roles = {"conflicts": held_answers}, [], None
         if role_records is not None:
             resume, alignment, printed = saved_roles.align(resume, records, profile_text)
             also.update(alignment)
-        resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, None, also=also)
+            own_roles = [saved_roles.as_role(records[r]) for r in printed]
+        resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, None, also=also, own_roles=own_roles)
         if role_records is not None:
             resume = saved_roles.keep_saved_lines(resume, records, printed, drafted)
             result["role_selection"] = saved_roles.saved_selection(result.get("role_selection"), records)
@@ -1071,11 +1074,12 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
     result["skills_removed"] = removed
     result["claims_struck"] = struck
     resume = check_verb_wording(result, resume, profile_text, confirmed_facts, answers_text)
-    also, printed = {"conflicts": held_answers}, []
+    also, printed, own_roles = {"conflicts": held_answers}, [], None
     if role_records is not None:
         resume, alignment, printed = saved_roles.align(resume, records, profile_text)
         also.update(alignment)
-    resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, terms, also=also)
+        own_roles = [saved_roles.as_role(records[r]) for r in printed]
+    resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, terms, also=also, own_roles=own_roles)
     if role_records is not None:
         resume = saved_roles.keep_saved_lines(resume, records, printed, drafted)
         result["role_selection"] = saved_roles.saved_selection(result.get("role_selection"), records)

@@ -21,7 +21,6 @@ history ("Scheduling Calls"); the term plan and its hedge checks cover that.
 import re
 
 from career import resume_quality as rq
-from resume_builder import date_key, split_trailing_dates
 
 # The profile text ties a saved skill to its role as "Skill: name - why". That line is evidence for the role. It is the system's own label,
 # never a duty: it is not restored onto a résumé, and a drafted line that carries it is left out.
@@ -58,7 +57,7 @@ def parse_profile(profile_text: str) -> tuple[list[dict], str]:
             continue
         header = _ROLE_HEADER.match(line) if in_experience else None
         if header:
-            current = {"title": header.group(1).strip(), "organization": header.group(2).strip(), "dates": (header.group(3) or "").strip(), "lines": []}
+            current = {"title": header.group(1).strip(), "organization": header.group(2).strip(), "lines": []}
             roles.append(current)
         elif current is not None and line.startswith(" "):
             current["lines"].append(re.sub(r"^\s*[*\-•]\s*", "", line).strip())
@@ -68,7 +67,7 @@ def parse_profile(profile_text: str) -> tuple[list[dict], str]:
     for r in roles:
         body = "\n".join(r["lines"])
         printable = "\n".join(line for line in r["lines"] if not _SKILL_LABEL.match(line))
-        out.append({"title": r["title"], "organization": r["organization"], "dates": r["dates"], "text": f"{r['title']} {r['organization']}\n{body}",
+        out.append({"title": r["title"], "organization": r["organization"], "text": f"{r['title']} {r['organization']}\n{body}",
                     "sentences": [s for s in rq._evidence_sentences(printable) if s]})
     return out, "\n".join(general)
 
@@ -78,16 +77,12 @@ def _same(a: str, b: str) -> bool:
 
 
 def _match_role(job: dict, roles: list[dict]) -> dict | None:
-    """The saved role with this title at this employer. Two stints with the same title are told apart by their dates."""
     title = rq.distinct_roots(job.get("title", ""))
     subtitle = job.get("subtitle", "")
-    found = [role for role in roles
-             if title == rq.distinct_roots(role["title"]) and rq.distinct_roots(role["organization"]) <= rq.distinct_roots(subtitle)]
-    if len(found) > 1:
-        written = split_trailing_dates(subtitle)[1]
-        dated = [role for role in found if [date_key(d) for d in role["dates"].split(" \u2013 ") if d] == written]
-        found = dated or found
-    return found[0] if found else None
+    for role in roles:
+        if title == rq.distinct_roots(role["title"]) and rq.distinct_roots(role["organization"]) <= rq.distinct_roots(subtitle):
+            return role
+    return None
 
 
 def without_skill_labels(text: str) -> str:
@@ -216,9 +211,11 @@ def _restore_summary_sentence(sentence: str, phrase: str, roles: list[dict], who
     return found[0]
 
 
-def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_text: str = "", posting_title: str = "", terms: list[dict] | None = None) -> tuple[dict, dict]:
+def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_text: str = "", posting_title: str = "", terms: list[dict] | None = None,
+                     own_roles: list[dict] | None = None) -> tuple[dict, dict]:
     """Returns (checked resume, report). report = {restored, held, skills_removed, skills_detail, notes, unverified_roles} with plain-language
-    reasons; every list is empty when nothing needed to change. The input is not modified."""
+    reasons; every list is empty when nothing needed to change. The input is not modified. own_roles[i] is the saved role behind job i when
+    the caller already knows it (#720): names alone cannot tell "Target" from "Target Optical", or two jobs with one heading."""
     from career.term_pipeline import term_in_text  # imported here: term_pipeline imports this module
 
     roles, general = parse_profile(profile_text)
@@ -237,8 +234,8 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
     out = {**resume, "experience": [{**j, "bullets": list(j.get("bullets") or [])} for j in resume.get("experience") or []]}
 
     # ---- bullets: the same role only
-    for job in out["experience"]:
-        role = _match_role(job, roles)
+    for i, job in enumerate(out["experience"]):
+        role = own_roles[i] if own_roles is not None else _match_role(job, roles)
         if role is None:
             # Kept (nothing true is deleted) but named: its lines could not be compared with anything the candidate saved.
             report["unverified_roles"].append({"title": job.get("title", ""), "subtitle": job.get("subtitle", ""), "nearest": _nearest_role(job, roles)})

@@ -56,6 +56,25 @@ def _split_heading(job: dict, record: dict) -> tuple[str, bool]:
     return before, False
 
 
+def _drawn_on(job: dict, record: dict) -> int:
+    """How many of the role's saved lines the drafted lines use."""
+    saved = {"sentences": saved_lines(record)}
+    return len({s for bullet in job.get("bullets") or [] for s in provenance._own_sentences_for(str(bullet), saved)})
+
+
+def _named(records: list[dict], candidates: list[int]) -> list[int]:
+    """Of roles whose employer a line names, those with the longest name: a line naming "Target Optical" also contains "Target"."""
+    longest = max((len(_employer(records[r])) for r in candidates), default=0)
+    return [r for r in candidates if len(_employer(records[r])) == longest]
+
+
+def as_role(record: dict) -> dict:
+    """The saved role as the provenance check reads one: everything saved for it is evidence; only its description lines are printable."""
+    lines = [line.strip() for line in (record.get("description") or "").split("\n") if line.strip()] + list(record.get("skill_lines") or [])
+    return {"title": record["title"], "organization": record["organization"],
+            "text": "\n".join([f"{record['title']} {record['organization']}", *lines]), "sentences": saved_lines(record)}
+
+
 def _dates_match(job: dict, record: dict) -> bool:
     return bool((record.get("start_date") or "").strip() or (record.get("end_date") or "").strip()) and _split_heading(job, record)[1]
 
@@ -96,17 +115,20 @@ def _tie(jobs: list[dict], records: list[dict]) -> list[int | None]:
         for i, job in enumerate(jobs):
             found = [r for r in free if tied[i] is None and _same_title(job, records[r]) and _at_employer(job, records[r])
                      and (not dated_only or _split_heading(job, records[r])[1])]
-            if found:  # "Target Optical" before "Target" when the line names the longer one
-                take(i, max(found, key=lambda r: len(_employer(records[r]))))
+            if found:  # two jobs can share a heading: the one whose saved lines the draft used
+                take(i, max(_named(records, found), key=lambda r: _drawn_on(job, records[r])))
     # then a renamed job or employer: by title, then by employer, and only when exactly one saved role can be meant. When more than one saved
     # role shares that title or employer, the drafted dates must also match.
     for means in (_same_title, _at_employer):
         for i, job in enumerate(jobs):
             if tied[i] is not None:
                 continue
-            found = [r for r in free if means(job, records[r])]
+            every = [r for r, record in enumerate(records) if means(job, record)]
+            if means is _at_employer:
+                every = _named(records, every)
+            found = [r for r in every if r in free]
             dated = [r for r in found if _dates_match(job, records[r])]
-            meant = dated or (found if sum(means(job, record) for record in records) == 1 else [])
+            meant = dated or (found if len(every) == 1 else [])
             if len(meant) == 1:
                 take(i, meant[0])
     return tied
@@ -160,8 +182,9 @@ def align(resume: dict, records: list[dict], profile_text: str, complete: bool =
     split: dict[int, list] = {}  # a saved job the writer split in two: the second entry's lines join the first
     second: set[int] = set()
     for i, (job, r) in enumerate(zip(jobs, tied)):
-        twin = next((p for p in tied if r is None and p is not None and _same_title(job, records[p]) and _at_employer(job, records[p])), None)
-        if twin is not None:
+        twins = [p for p in tied if r is None and p is not None and _same_title(job, records[p]) and _at_employer(job, records[p])]
+        if twins:
+            twin = _named(records, twins)[0]
             split.setdefault(twin, []).extend(job.get("bullets") or [])
             second.add(i)
 
@@ -198,8 +221,8 @@ def align(resume: dict, records: list[dict], profile_text: str, complete: bool =
         report["roles_held"].append({"text": _label(title, line)})
         if not any(_same_title(job, record) for record in records):
             made_up.append(title)
-        for other, record in enumerate(records):
-            if other not in used and _at_employer(job, record):
+        for other in _named(records, [n for n, record in enumerate(records) if _at_employer(job, record)]):
+            if other not in used:
                 add_saved(other)
     if complete:
         for other in range(len(records)):

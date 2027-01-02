@@ -298,18 +298,20 @@ def skill_claim_issues(text: str, evidence_text: str) -> list[str]:
     return problems
 
 
-def drop_unsourced_bullets(resume: dict, sources: list[dict]) -> tuple[dict, list[str]]:
+def drop_unsourced_bullets(resume: dict, sources: list[dict], own: list[dict] | None = None) -> tuple[dict, list[str]]:
     """A role the candidate gave no description (and no skills) for may not carry bullets: any the AI wrote are invented duties.
 
     sources: [{"title", "organization", "has_source"}] for each profile role. A resume role is matched by its title and by the
-    organization named in its subtitle; a role that matches nothing is left alone. Returns a copy of the resume with those bullets
-    emptied, and the titles of the roles that were emptied (for the log). Plain code, no AI."""
+    organization named in its subtitle; a role that matches nothing is left alone. own[i] names the source behind job i when the caller
+    already knows it (#720), so a lookalike employer name never counts. Returns a copy of the resume with those bullets emptied, and the
+    titles of the roles that were emptied (for the log). Plain code, no AI."""
     emptied: list[str] = []
     experience = []
-    for job in resume.get("experience") or []:
+    for i, job in enumerate(resume.get("experience") or []):
         title = str(job.get("title", "")).strip().lower()
         subtitle = str(job.get("subtitle", "")).lower()
-        match = [s for s in sources if str(s.get("title", "")).strip().lower() == title and str(s.get("organization", "")).strip().lower() in subtitle]
+        match = [own[i]] if own is not None else [
+            s for s in sources if str(s.get("title", "")).strip().lower() == title and str(s.get("organization", "")).strip().lower() in subtitle]
         if match and not any(s.get("has_source") for s in match) and job.get("bullets"):
             emptied.append(str(job.get("title", "")))
             job = {**job, "bullets": []}

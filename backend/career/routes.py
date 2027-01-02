@@ -1638,9 +1638,13 @@ def _bullet_sources(db: Session, profile: CareerProfile) -> list[dict]:
     flagged = _flagged_role_ids(db, profile)
     experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all()
                    if e.id not in flagged]
-    tied = {s.experience_id for s in db.query(Skill).filter_by(career_profile_id=profile.id).all() if s.experience_id}
+    tied: dict[int, list[str]] = {}
+    for s in db.query(Skill).filter_by(career_profile_id=profile.id).all():
+        if s.experience_id:
+            tied.setdefault(s.experience_id, []).append(_role_skill_line(s))
     return [{"title": e.title, "organization": e.organization, "location": e.location, "start_date": e.start_date, "end_date": e.end_date,
-             "description": e.description, "has_source": bool((e.description or "").strip()) or e.id in tied} for e in experiences]
+             "description": e.description, "skill_lines": tied.get(e.id, []), "has_source": bool((e.description or "").strip()) or e.id in tied}
+            for e in experiences]
 
 
 def _linkedin_volunteer_lines(db: Session, profile: CareerProfile) -> list[str]:
@@ -1705,6 +1709,10 @@ def _linkedin_military_lines(db: Session, profile: CareerProfile) -> list[str]:
     return lines
 
 
+def _role_skill_line(skill: Skill) -> str:
+    return f"Skill: {skill.name}" + (f" — {skill.source_text}" if skill.source_text else "")
+
+
 def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = False) -> str:
     """The text the AI sees. Roles that still need confirmation, and skills tied to them, are left out until the member confirms them.
     Volunteer service is added only for the LinkedIn draft (linkedin=True) and only where the member chose it for LinkedIn."""
@@ -1731,7 +1739,7 @@ def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = Fa
                     if bullet.strip():
                         lines.append(f"  * {bullet.strip()}")
             for s in skills_by_experience.get(e.id, []):
-                lines.append(f"  * Skill: {s.name}" + (f" — {s.source_text}" if s.source_text else ""))
+                lines.append(f"  * {_role_skill_line(s)}")
     else:
         lines.append("(none recorded yet)")
 

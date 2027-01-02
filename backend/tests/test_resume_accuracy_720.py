@@ -8,6 +8,7 @@ import copy
 import io
 import os
 import unittest
+from datetime import datetime
 from unittest import mock
 
 from docx import Document
@@ -15,6 +16,7 @@ from docx import Document
 import abuse_guard
 import resume_builder
 from career import job_match, resume_quality as rq
+from models import Experience
 from tests.test_ownership import OwnershipTestCase
 
 POSTING = ("Operations Director\nLead our records operation. Requires budget ownership, team leadership and equipment inspections. "
@@ -192,6 +194,41 @@ class InventedJobs(Builds):
         body = self.build("general", draft(SAVED_ROLE))
         self.assertIn(("Page", "City Library — 2019 – 2020", [LIBRARY]), self.jobs(body))
         self.assertIn("Page — City Library — 2019 – 2020", self.told(body))
+
+    def test_each_job_is_checked_against_its_own_saved_role(self):
+        # "Target" must not be read as "Target Optical", whichever of the two the profile lists first
+        optical = self.saved_role(organization="Target Optical", start="2021", end="2022", description="Filed customer prescriptions.")
+        self.saved_role(organization="Target", start="2021", end="2022", description="Filed customer returns.")
+        with self.Session() as s:
+            s.query(Experience).filter_by(id=optical).update({"created_at": datetime(2020, 1, 1)})
+            s.commit()
+        jobs = [role("Records Clerk", "Target Optical — 2021 – 2022", "Filed customer prescriptions."),
+                role("Records Clerk", "Target — 2021 – 2022", "Filed customer returns.")]
+        written = draft(*jobs, summary="Records clerk.", skills=())
+
+        def check(body):
+            self.assertEqual(self.jobs(body), [("Records Clerk", j["subtitle"], j["bullets"]) for j in jobs])
+
+        self.every_path(written, check)
+
+    def test_a_job_with_nothing_saved_gets_no_duty_from_a_lookalike_employer(self):
+        self.saved_role(organization="Target", description="Filed customer returns.")
+        self.saved_role(organization="Target Optical", description="")
+        written = draft(role("Records Clerk", "Target — Apr 2021 – Sep 2022", "Filed customer returns."),
+                        role("Records Clerk", "Target Optical — Apr 2021 – Sep 2022", "Recorded prescriptions."), summary="Records clerk.", skills=())
+        body = self.build("general", written)
+        self.assertEqual({j[1].split(" — ")[0]: j[2] for j in self.jobs(body)}, {"Target": ["Filed customer returns."], "Target Optical": []})
+
+    def test_two_saved_roles_with_one_heading_keep_their_own_duties(self):
+        self.saved_role(description="Filed intake cards.")
+        self.saved_role(description=CLERK)
+        written = draft(SAVED_ROLE, role("Records Clerk", SAVED_ROLE["subtitle"], "Filed intake cards."), summary="Records clerk.", skills=())
+
+        def check(body):
+            self.assertEqual([j[2] for j in self.jobs(body)], [[CLERK], ["Filed intake cards."]])
+            self.assertEqual(self.told(body).strip(), "")  # a truthful draft: nothing is changed, so nothing is reported
+
+        self.every_path(written, check)
 
     def test_two_stints_with_one_title_keep_their_own_dates(self):
         self.saved_role(start="2018", end="2019", description="Filed intake cards.")
