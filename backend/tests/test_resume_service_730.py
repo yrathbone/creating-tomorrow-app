@@ -396,6 +396,23 @@ class OnlyASupportedLink(Service):
         self.saved_role(title="Tutor", organization="City Library", start="01/2024", end="March 2024", description=self.TAUGHT)
         self.moved(written, "VOLUNTEER SERVICE", "City Library — Jan 2024 – Mar 2024", "Helped adults practice reading.")
 
+    def test_titles_and_duties_that_differ_only_by_a_plus_or_sharp_are_not_the_same(self):
+        self.saved_role()
+        self.saved_role(title="C++ Tutor", organization="City Library", start="Jan 2024", end="Mar 2024", description="Taught C++.")
+        self.volunteer(role="C# Tutor", start_date="Jan 2024", end_date="Mar 2024", duties="Taught C#.")
+        written = draft(SAVED_ROLE, role("C++ Tutor", "City Library \u2014 Jan 2024 \u2013 Mar 2024", "Taught C++."))
+
+        def check(body):
+            self.assertEqual([j[2] for j in self.jobs(body) if j[0] == "C++ Tutor"], [["Taught C++."]])
+            self.assertEqual([(e["title"], e["bullets"]) for e in self.sections(body)["VOLUNTEER SERVICE"]], [("C# Tutor", ["Taught C#."])])
+
+        def left_off(body):
+            self.assertEqual([j[2] for j in self.jobs(body) if j[0] == "C++ Tutor"], [["Taught C++."]])
+
+        self.paths(written, check)
+        self.paths(written, left_off, include_volunteer=False)
+        self.assertEqual(service_records._lines("Taught C++.", "Taught C#.", "Taught C."), ["Taught C++.", "Taught C#.", "Taught C."])
+
     def test_an_explicitly_unpaid_title_is_volunteer_service_and_can_be_left_off(self):
         self.saved_role()
         self.saved_role(title="Unpaid Tutor", organization="Example Food Bank", start="2019", end="2020", description=self.TAUGHT)

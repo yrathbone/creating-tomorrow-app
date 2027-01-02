@@ -46,7 +46,8 @@ def says_volunteer(title) -> bool:
 
 
 def _words(text) -> tuple[str, ...]:
-    return tuple(re.findall(r"\w+", str(text or "").casefold()))
+    """The words to compare by. "C++", "C#" and "A+" are not "C" and "A"."""
+    return tuple(re.findall(r"\w+[+#]*", str(text or "").casefold()))
 
 
 def _date(value):
