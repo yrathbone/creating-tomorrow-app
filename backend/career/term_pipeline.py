@@ -17,7 +17,7 @@ fix-up fails or comes back malformed the step-3 resume is kept.
 import json
 import re
 
-from career import credential_guard, job_match, provenance, resume_quality, saved_roles, service_records
+from career import credential_guard, job_match, provenance, resume_quality, role_claims, saved_roles, service_records
 from career.job_match import JobMatchError
 
 MAX_TERMS = 60  # long postings have 40+ distinct terms (one real posting filled 45 of 45); scanners such as Jobscan count them all
@@ -892,7 +892,7 @@ def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], e
     def denied_hit(text: str) -> bool:
         return any(resume_quality.sentence_names_denial(text, found, evidence_stems) for found in denied)
 
-    def reason(text: str, headline_part: bool = False) -> str:
+    def reason(text: str, headline_part: bool = False, claims_follow: bool = False) -> str:
         if denial_only:  # the final denial pass checks nothing else again
             return "denied qualification" if denied_hit(text) else ""
         if unsupported_terms and resume_quality.find_claim_issues({"summary": text, "headline": "", "experience": []}, unsupported_terms, evidence_text):
@@ -901,13 +901,16 @@ def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], e
             return "denied qualification"
         if invented_figures(text, evidence_text):
             return "figure not in the candidate's evidence"
-        # with no term plan there is no list of unsupported terms: a name, tool or skill the evidence never mentions is checked directly
-        if check_names and headline_part and resume_quality.headline_name_issues(text, evidence_text):
+        # with no term plan there is no list of unsupported terms: a name, tool or skill the evidence never mentions is checked directly.
+        # (#732) A word that claims a part in the work ("Leadership" for "Led a team") is left to the claim check that follows, as on the other
+        # paths: it keeps what the history backs and names what it leaves out.
+        known = evidence_text + " " + " ".join(sorted(role_claims.claim_words(text))) if check_names and claims_follow else evidence_text
+        if check_names and headline_part and resume_quality.headline_name_issues(text, known):
             return "a name or tool the candidate's evidence does not mention"
         if check_names and not headline_part and (
-                resume_quality.skill_claim_issues(text, evidence_text)
+                resume_quality.skill_claim_issues(text, known)
                 or any("is not in the candidate's profile" in i["problem"]
-                       for i in resume_quality.find_issues({"summary": text, "headline": "", "experience": []}, evidence_text, [], term_in_text))):
+                       for i in resume_quality.find_issues({"summary": text, "headline": "", "experience": []}, known, [], term_in_text))):
             return "a name or tool the candidate's evidence does not mention"
         return ""
 
@@ -915,7 +918,7 @@ def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], e
         sentences = [x for x in resume_quality._SENTENCE_SPLIT.split(text.strip()) if x.strip()]
         kept = []
         for sentence in sentences:
-            why = reason(sentence)
+            why = reason(sentence, claims_follow=where == "summary")  # the claim check covers every summary; a bullet only with its job
             if why:
                 struck.append({"where": where, "text": sentence.strip(), "reason": why})
             else:
@@ -931,7 +934,7 @@ def strike_unsupported_claims(resume_data: dict, unsupported_terms: list[str], e
         parts = [x.strip() for x in str(out["headline"]).split("|")]
         kept_parts = []
         for x in parts:
-            why = reason(x, headline_part=True)
+            why = reason(x, headline_part=True, claims_follow=True)
             if why:
                 struck.append({"where": "headline", "text": x, "reason": why})
             else:

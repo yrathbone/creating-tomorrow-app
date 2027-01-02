@@ -162,8 +162,8 @@ class TheMemberReallyDid(RoleClaims):
                 self.assertIn(summary, text)
 
         self.every_path(written, check)
-        # Not on the path without a wording plan: its older name check (#621) still drops "Leadership", a word the history never spells.
-        for path in ("general", "targeted with a plan"):
+        # also without a wording plan, where an older name check (#621) used to drop "Leadership", a word the history never spells
+        for path in PATHS:
             with self.subTest(path=path, part="headline"):
                 body = self.build(path, written)
                 self.assertEqual(body["resume_data"]["headline"], "Team Leadership")
@@ -543,8 +543,8 @@ class WhatCodexFoundInRoundThree(RoleClaims):
                     self.assertIn("Brings team leadership experience.", self.told(body))
 
                 self.every_path(written, check)
-                # the notice names the headline word too; the path without a wording plan never has (its older #621 check drops it)
-                for path in ("general", "targeted with a plan"):
+                # the notice names the headline word too, on every path
+                for path in PATHS:
                     items = self.build(path, written)["truth_notice"]["provenance"]["items"]
                     self.assertIn("Leadership", [item["text"] for item in items])
                 self.assertEqual(self.call("DELETE", f"/experiences/{rid}", self.a).status_code, 200)
@@ -555,8 +555,7 @@ class WhatCodexFoundInRoundThree(RoleClaims):
                 rid = self.saved_role(title=title, organization="Hearth Goods", description=line)
                 summary = "Brings team leadership experience."
                 written = self.written(title, line, organization="Hearth Goods", headline="Leadership", summary=summary)
-                # not the path without a wording plan: its older name check (#621) drops "Leadership" for the member who led, too
-                for path in ("general", "targeted with a plan"):
+                for path in PATHS:
                     with self.subTest(path=path):
                         body = self.build(path, written)
                         self.assertEqual((body["resume_data"]["headline"], body["resume_data"]["summary"]), ("Leadership", summary))
@@ -564,3 +563,214 @@ class WhatCodexFoundInRoundThree(RoleClaims):
                             self.assertIn("Leadership", text)
                             self.assertIn(summary, text)
                 self.assertEqual(self.call("DELETE", f"/experiences/{rid}", self.a).status_code, 200)
+
+
+# ---- the third pass: studying, being trained or assisting is not doing, and the same result on all three build paths
+DISHES = "Washed dishes and kept the station clean."
+STUDIED_HOW = "Studied how to manage a team."
+LEARNING_ONLY = (
+    STUDIED_HOW, "Studied how to lead a team.", "Studied ways to supervise staff.", "Studying how to manage staff.",
+    "Studied what it takes to lead a team.", "Studied leadership, coaching and team building.", "Learned about team leadership.",
+    "Read about managing a team.", "Took notes on how the manager led the team.", "Was taught to manage a team.",
+    "Was shown how to supervise staff.", "Training in how to manage a team.", "Attended a workshop on how to lead a team.",
+    "Practiced leading a team in class.", "In training to lead the crew.", "Discussed how to manage a team.",
+    "Wrote a paper on leading teams.", "Hope to lead a team.", "Applied to become a team lead.",
+    "Completed management training.", "Received leadership training.", "Completed supervisor training.", "My manager trained me to lead.",
+    "Plans to lead a team.", "Role-played leading a team in a course.", "Studied for a management exam.",
+    "Attended training on managing a team.", "Received training in supervising staff.", "Completed training on leading teams.",
+    "Trained in team leadership.", "Was trained on supervising volunteers.",
+)
+ANOTHERS_DEED = (
+    "The manager led the team and I filed forms.", "Saw how my supervisor managed the team.",
+    "A team lead trained new staff while I stocked shelves.",
+)
+HELPING_TITLES = (
+    "Head Chef Assistant", "Support to Head Chef", "Helper to Head Chef", "Team Lead Assistant", "Team Lead Support", "Head Chef Support",
+    "Head Teacher Aide", "Head Coach Assistant", "Captain Assistant", "Head Nurse Secretary", "Lead Teacher Assistant", "Lead Cook Helper",
+    "Supervisor Assistant", "Director Support", "Team Lead Trainee", "Shift Lead Trainee", "Trainee Team Lead", "Manager Trainee",
+    "Trainee Manager", "Manager in Training", "Apprentice Foreman", "Team Lead (Trainee)", "Team Lead - Trainee", "Assisting Head Chef",
+)
+LEADING_TITLES = (
+    "Assistant Team Lead", "Assistant Crew Lead", "Assistant Head Chef", "Assistant Head Coach", "Assistant Manager", "Lead Assistant Teacher",
+    "Lead Medical Assistant", "Lead Teaching Assistant", "Lead Office Assistant", "Lead Sales Assistant", "Lead Kitchen Helper",
+    "Lead Support Specialist", "Lead Assistant", "Head Aide", "Support Team Lead", "Customer Support Team Lead", "Team Lead, Customer Support", "Head of Support",
+    "Promoted from Trainee to Team Lead",
+)
+DID_IT = (
+    "Studied at night, leading a team of six by day.", "Studied business while leading the closing shift.",
+    "Studying business and leading the closing shift.", "Wrote a report on the team I led.", "As the shift supervisor managed the closing crew.",
+    "As a team lead trained new staff.", "Was the manager who led the team.", "Being the only supervisor managed the floor.",
+    "Learned the register, then led the closing team.", "Completed the schedule and led the team.", "Was trained to lead the crew and led it.",
+    "Lead teacher assistants in daily planning.", "Our team of five was led by me.", "Trained staff how to close and supervised the floor.",
+    "Had leadership and training duties.", "Trained in CPR and led the swim team.", "Completed training and led a team of five.",
+)
+MANAGEMENT_CLAIMS = ("Brings leadership experience.", "Brings management experience.", "Led a team.", "Managed a team.")
+
+
+class WhatWasStillOpenAfterTheExtraPass(RoleClaims):
+    def test_studying_or_being_trained_is_not_managing(self):
+        for line in LEARNING_ONLY:
+            for claim in MANAGEMENT_CLAIMS:
+                with self.subTest(line=line, claim=claim):
+                    self.assertNotEqual(words(line, title="Clerk").overclaim(claim), "")
+
+    def test_a_line_that_describes_the_member_is_not_read_as_someone_else(self):
+        for line in ("A manager dedicated to service.", "The manager assigned to the night shift.", "A manager experienced in retail."):
+            with self.subTest(line=line):
+                self.assertEqual(words(line, title="Clerk").overclaim("Experienced manager."), "")
+
+    def test_training_another_person_gave_is_not_the_members(self):
+        for line in ("The manager ran training on safety while I filed forms.", "The manager delivered staff training while I filed forms.",
+                     "My supervisor led training for new hires and I made copies.", "The owner provided employee training every spring.",
+                     "My manager had delivered training on returns.", "HR ran training on safety while I filed forms.",
+                     "She delivered training to new hires while I stocked shelves.", "The nurse ran training on hand washing.",
+                     "The trainer gave training on lifting.", "A coach conducted training for the crew."):
+            with self.subTest(line=line):
+                self.assertNotEqual(words(line, title="Clerk").overclaim("Trained new staff."), "")
+        for line in ("The manager was in charge of the team.", "My manager had managed the team for years.",
+                     "The team lead ran training on safety."):
+            with self.subTest(line=line):
+                self.assertNotEqual(words(line, title="Clerk").overclaim("Brings management experience."), "")
+
+    def test_training_the_member_gave_beside_someone_else_still_counts(self):
+        for line in ("I ran training on safety.", "Ran training on safety while the manager was away.", "Weekly, delivered training for the crew.",
+                     "As the manager ran training on safety each week.", "Delivered training for my manager's team.",
+                     "Successfully delivered staff training.", "I had provided training on returns."):
+            with self.subTest(line=line):
+                self.assertEqual(words(line, title="Clerk").overclaim("Trained new staff."), "")
+
+    def test_only_the_training_itself_is_what_was_received(self):
+        # "received" or "got" something else near the word "training" takes no real work away
+        for line, claim in (("Received recognition for leadership and employee training.", "Brings leadership experience."),
+                            ("Received recognition for coaching new staff.", "Trained new staff."),
+                            ("Received praise for training new staff.", "Trained new staff."),
+                            ("Got praise for sales and customer training.", "Brings sales experience."),
+                            ("Received the leadership award after training.", "Brings leadership experience."),
+                            ("Completed management reports and training logs.", "Brings management experience."),
+                            ("Took on leadership and employee training.", "Brings leadership experience.")):
+            with self.subTest(line=line):
+                self.assertEqual(words(line, title="Clerk").overclaim(claim), "")
+        for line, claim in (("Completed sales and service training.", "Brings sales experience."),
+                            ("Attended annual leadership development training.", "Brings leadership experience."),
+                            ("Received management and leadership skills training.", "Brings management experience."),
+                            ("Completed leadership and employee training.", "Brings leadership experience."),
+                            ("Enrolled in management training.", "Brings management experience."),
+                            ("Attended sessions on leadership and employee training.", "Brings leadership experience.")):
+            with self.subTest(line=line):
+                self.assertNotEqual(words(line, title="Clerk").overclaim(claim), "")
+
+    def test_their_own_study_words_can_still_be_printed(self):
+        for line in (STUDIED_HOW, "Completed management training.", "Was taught to manage a team.",
+                     "Showed new hires how to lead a tour."):
+            with self.subTest(line=line):
+                self.assertEqual(words(line, title="Clerk").overclaim(line), "")
+
+    def test_a_resume_cannot_say_what_was_never_said(self):
+        own = words(DISHES, title="Kitchen Assistant")
+        for drafted in ("Knows how to lead a team.", "Learned about team leadership.", "Completed leadership training.",
+                        "Studied how to manage a team.", "Conducted training for new hires."):
+            with self.subTest(drafted=drafted):
+                self.assertNotEqual(own.overclaim(drafted), "")
+
+    def test_the_verb_lead_before_a_helping_word_is_still_leading(self):
+        self.assertEqual(words("Lead support for the new system rollout.", title="Clerk").overclaim("Brings leadership experience."), "")
+
+    def test_what_another_person_did_is_not_the_members(self):
+        for line in ANOTHERS_DEED:
+            for claim in (*MANAGEMENT_CLAIMS, "Trained new staff."):
+                with self.subTest(line=line, claim=claim):
+                    self.assertNotEqual(words(line, title="Clerk").overclaim(claim), "")
+
+    def test_assisting_or_trainee_titles_back_nothing(self):
+        for title in HELPING_TITLES:
+            for claim in MANAGEMENT_CLAIMS:
+                with self.subTest(title=title, claim=claim):
+                    self.assertNotEqual(words(DISHES, title=title).overclaim(claim), "")
+            with self.subTest(title=title, claim="their own title"):
+                self.assertEqual(words(DISHES, title=title).overclaim(title), "")  # their saved title is theirs to print
+
+    def test_training_the_member_gave_still_counts(self):
+        for line in ("Ran training on how to sell memberships.", "Provided training on how to lead safe lifts.", "Led training for new hires."):
+            with self.subTest(line=line):
+                self.assertEqual(words(line, title="Clerk").overclaim("Trained new staff."), "")
+        for line in ("Received training on how to sell memberships.", "Attended training for new hires.", "Received coaching on conflict.",
+                     "Got mentoring from a senior clerk.", "Attended coaching sessions."):
+            with self.subTest(line=line):
+                self.assertNotEqual(words(line, title="Clerk").overclaim("Trained new staff."), "")
+
+    def test_a_title_that_does_lead_still_counts(self):
+        for title in LEADING_TITLES:
+            with self.subTest(title=title):
+                self.assertEqual(words(DISHES, title=title).overclaim("Brings leadership experience."), "")
+
+    def test_work_the_member_did_still_counts(self):
+        for line in DID_IT:
+            with self.subTest(line=line):
+                self.assertEqual(words(line, title="Clerk").overclaim("Brings leadership experience."), "")
+
+    # ---- on every build path, in the response, both Word files and the notice
+    def assert_left_out(self, title, line):
+        written = self.written(title, line, organization="Hearth Goods", headline="Leadership",
+                               summary="Brings team leadership experience. Experienced in managing a team.")
+
+        def check(body):
+            data = body["resume_data"]
+            self.assertEqual(data["headline"], "")
+            self.assertNotRegex(data["summary"], re.compile(r"leadership experience|managing a team", re.I))
+            for text in self.documents(body):
+                self.assertNotRegex(text, re.compile(r"leadership experience|managing a team|^leadership$", re.I | re.M))
+            items = {item["text"]: item["why"] for item in body["truth_notice"]["provenance"]["items"]}
+            self.assertIn("Leadership", items)  # named, not only counted
+            told = self.told(body)
+            self.assertIn("Brings team leadership experience.", told)
+            self.assertIn("Experienced in managing a team.", told)
+
+        self.every_path(written, check)
+
+    def test_study_only_keeps_no_leadership_on_any_path(self):
+        self.saved_role(title="Clerk", organization="Hearth Goods", description=STUDIED_HOW)
+        self.assert_left_out("Clerk", STUDIED_HOW)
+
+    def test_an_assistant_title_with_other_duties_keeps_no_leadership_on_any_path(self):
+        self.saved_role(title="Head Chef Assistant", organization="Hearth Goods", description=DISHES)
+        self.assert_left_out("Head Chef Assistant", DISHES)
+
+    def test_a_person_who_did_lead_keeps_it_on_every_path(self):
+        for title, line in (("Assistant Team Lead", DISHES), ("Clerk", "Managed and trained staff.")):
+            with self.subTest(title=title):
+                rid = self.saved_role(title=title, organization="Hearth Goods", description=line)
+                summary = "Brings team leadership experience. Experienced in leadership."
+                written = self.written(title, line, organization="Hearth Goods", headline="Leadership", summary=summary)
+
+                def check(body):
+                    self.assertEqual((body["resume_data"]["headline"], body["resume_data"]["summary"]), ("Leadership", summary))
+                    for text in self.documents(body):
+                        self.assertRegex(text, re.compile(r"^Leadership$", re.M))
+                        self.assertIn(summary, text)
+
+                self.every_path(written, check)
+                self.assertEqual(self.call("DELETE", f"/experiences/{rid}", self.a).status_code, 200)
+
+    def test_recognition_for_leading_keeps_its_leadership_headline_on_every_path(self):
+        line = "Received recognition for leadership and employee training."
+        self.saved_role(title="Clerk", organization="Hearth Goods", description=line)
+        written = self.written("Clerk", line, organization="Hearth Goods", headline="Leadership", summary="Brings leadership experience.")
+
+        def check(body):
+            self.assertEqual((body["resume_data"]["headline"], body["resume_data"]["summary"]), ("Leadership", "Brings leadership experience."))
+            for text in self.documents(body):
+                self.assertRegex(text, re.compile(r"^Leadership$", re.M))
+
+        self.every_path(written, check)
+
+    def test_a_tool_the_history_never_names_is_still_left_out_beside_a_claim(self):
+        self.saved_role(title="Team Lead", organization="Hearth Goods", description=DISHES)
+        written = self.written("Team Lead", DISHES, organization="Hearth Goods", headline="Leadership | Salesforce",
+                               summary="Experienced in leadership with Salesforce.")
+
+        def check(body):
+            self.assertEqual(body["resume_data"]["headline"], "Leadership")
+            for text in (body["resume_data"]["summary"], *self.documents(body)):
+                self.assertNotIn("Salesforce", text)
+
+        self.every_path(written, check, paths=("targeted without a plan",))

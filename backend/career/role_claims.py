@@ -1,7 +1,7 @@
 """A resume claims no bigger part in the work than the member's own words do (#732). No AI, plain code.
 
-Supporting does not become managing, coaching does not become leading, helping does not become doing it, and working at a bank does not become
-selling to banks. A statement is compared with the member's own words: job titles and descriptions, saved service, saved skills, confirmed facts,
+Supporting does not become managing, coaching does not become leading, helping does not become doing it, studying or being trained does not become
+doing it, and working at a bank does not become selling to banks. A statement is compared with the member's own words: job titles and descriptions, saved service, saved skills, confirmed facts,
 picked terms and interview answers. An employer's or school's name, a course, another person's job and what follows "not" or "never" back nothing.
 
 Two checks, both on closed word lists:
@@ -12,6 +12,7 @@ Two checks, both on closed word lists:
 Limits: only these words are checked. "Ran the desk", "drove results" or "expert in" are not, and words are compared, not meaning.
 """
 import re
+from bisect import bisect_left, bisect_right
 
 from career import resume_quality as rq
 
@@ -42,7 +43,8 @@ _TRAINEES = r"(?:staff|employee|new[- ]hire|new[- ]employee|team|volunteer|user|
 # "Staff training" is training others only where the words say they gave it: received or arranged training is not.
 _GAVE_TRAINING = re.compile(
     rf"\b(?:experienced?\s+(?:in|with)|skilled\s+in|responsible\s+for|in\s+charge\s+of|led|ran|delivered|conducted|provided|gave|handled)\s+"
-    rf"(?:(?:all|the|our|weekly|monthly|new|daily|initial)\s+)*{_TRAINEES}[- ]training\b|\b{_TRAINEES}[- ]training\s+experience\b", re.I)
+    rf"(?:(?:all|the|our|weekly|monthly|new|daily|initial)\s+)*{_TRAINEES}[- ]training\b|\b{_TRAINEES}[- ]training\s+experience\b|"
+    r"\b(?:ran|delivered|conducted|provided|gave|led)\s+(?:(?:all|the|our|weekly|monthly|new|daily|initial)\s+)*training\s+(?:on|in|for|to)\b", re.I)
 # A saved skill is the member's own name for what they can do: "Staff training", "Classroom instruction", "Art direction".
 _TAUGHT_SKILL = re.compile(rf"\s*(?:(?:{_TRAINEES})[- ])?training(?:\s+(?:and|&)\s+development)?\s*|"
                            r"\s*(?!(?:following|taking|accepting|receiving)\b)(?:[\w-]+\s+){0,2}instruction\s*", re.I)
@@ -66,7 +68,8 @@ _HELPING = re.compile(r"\b(?:assist(?:s|ed|ing)?(?!\s+living)|help(?:s|ed|ing)?(
                       r"shadow(?:s|ed|ing)?|observ(?:e|es|ed|ing)|contribut(?:e|es|ed|ing)|participat(?:e|es|ed|ing)|report(?:s|ed|ing)? to|"
                       r"alongside|worked under(?!\s+(?:[\w-]+\s+)?(?:pressure|deadlines?|time|conditions))|under\s+(?:(?:the|a|an|our|my|close|direct|general|store|shift|team|senior)\s+)*"
                       r"(?:supervision|direction|guidance|manager|supervisor|lead)\w*|learn(?:s|ed|ing|t)?\s+(?:to|how)|aspir\w+|seek(?:s|ing)?|"
-                      r"interested in|eager to|ready to|preparing to|want(?:s|ing)? to|hop(?:es|ed|ing) to|trained to|in support of|"
+                      r"interested in|eager to|ready to|preparing to|want(?:s|ing)? to|hop(?:e|es|ed|ing) to|wish(?:es|ed|ing)? to|would like to|aim(?:s|ed|ing)? to|"
+                      r"appl(?:y|ies|ied|ying) to (?:be|become)|^plan(?:s|ning)? to(?= (?:lead|manage|supervise|head|become)\b)|trained to|in support of|"
                       r"passionate about|excited (?:about|to)|keen (?:to|on)|looking to)\b", re.I)
 _COACHING = re.compile(r"\b(?:coach|train|mentor)\w*", re.I)  # showing others how is not leading or managing them
 # Someone else's job named in a sentence ("assisted the store manager", "reported to management") is not the person's own.
@@ -105,6 +108,63 @@ _VERB_FORMS = frozenset("led lead leads managed manage manages taught teach teac
 # A clause that only reports finishing a course: nothing in it is something they did on a job.
 _STUDY = re.compile(r"\b(?:completed|attended|took|taken|finished|studied|studying|enrolled)\b[^.;]{0,60}"
                     r"\b(?:course|class(?:es)?|workshop|seminar|program|degree|diploma|certificate|certification)\b", re.I)
+# Words that may stand between a receiving verb and what was received ("completed the annual ..."). A preposition or "and" ends that:
+# "received recognition for leadership" received recognition.
+_BETWEEN = r"(?:(?!(?:for|of|in|on|to|with|from|about|by|and|or|as)\b)[\w'\u2019-]+\s+)"
+# What follows these names what was studied, read about, shown or hoped for, not what the person did: "studied how to manage a team",
+# "learned about team leadership". "Studied at night, ..." says when, not what.
+_TOPIC = re.compile(
+    r"\b(?:(?:studied|studying|majored in)(?!\s+(?:at|online|part|full|in the|on|evenings?|nights?|mornings?|weekends?)\b)|"
+    r"learn(?:s|ed|ing|t)? (?:about|the basics of)|read(?:s|ing)? (?:about|up on)|(?:took|taking|takes) notes on|discuss(?:es|ed|ing)? (?:how|ways|what)|"
+    r"(?:paper|essay|thesis|report|article|presentation|project|case study) (?:on|about)|in training to|"
+    r"(?:was|were|been|being|got) (?:taught|shown|coached|mentored) (?:how )?to|(?:taught|trained|coached|mentored|showed) me (?:how )?to|"
+    r"how to|ways to|what it takes to|"
+    rf"(?:attended|completed|received|took|had|got|underwent|undergoing) {_BETWEEN}{{0,2}}?(?:training|instruction|orientation|coaching|mentoring|sessions?) (?:on|in|about)|"
+    r"(?:^|(?:was|were|been|being|got|am|is|fully|formally|also) |cross-)trained (?:on|in)|"
+    r"(?:practic(?:e|es|ed|ing)|role[- ]?play(?:s|ed|ing)?)(?= (?:leading|managing|supervising|teaching|selling|negotiating)\b))\b", re.I)
+# Where that stops and the person's own activity starts again: "... while leading the shift", "... and leading the closing shift", "the team I led".
+_ACTIVITY = r"(?=\w+ing (?:the|our|my|a team of|\d+|two|three|four|five|six|seven|eight|nine|ten)\b)"
+_TOPIC_ENDS = re.compile(rf"\b(?:while|whilst|when|during|then|but)\b|(?-i:\bI\b)|(?:,\s*|\band\s+){_ACTIVITY}", re.I)
+# "Completed management training", "received leadership training": training they had. "Delivered staff training" is not this.
+_RECEIVED = re.compile(rf"\b(?:completed|attended|took|finished|enrolled(?:\s+in)?|received|had|got|underwent|undergoing)\s+{_BETWEEN}{{0,3}}$", re.I)
+# the rest of a training's name, such as "skills training" or "and service training", never an award or duty that only stands near one
+_PART = (r"(?!(?:a|an|the|my|our|their|during|while|in|for|at|with|to|of|on|as|and|or|after|before|until|when|since|awards?|roles?|position|duties|"
+         r"reports?|recognition|bonus|prize|goals?|targets?|logs?|records?)\b)[\w'\u2019&-]+")
+_NAMES_TRAINING = re.compile(rf"^(?:\s+{_PART})?(?:\s+(?:and|&)\s+{_PART})?(?:\s+{_PART}){{0,2}}\s+(?:training|orientation)\b"
+                             r"(?!\s+(?:duties|responsibilit|logs?|records?|materials?|room|team))", re.I)
+# "The manager led the team", "my supervisor managed it": the sentence is about someone else. "As a team lead trained ..." is the person.
+_THEIR_DEED = re.compile(
+    r"(?:\b([\w'\u2019-]+)\s+|^\s*)(?:the|a|an|our|their|my|his|her|each|every)\s+(?:(?!(?:and|or)\b)[\w'\u2019-]+\s+){0,2}?"
+    r"(?:manager|supervisor|director|owner|boss|leader|lead|teacher|trainer|coach|mentor|chef|captain|sergeant|principal|foreman)s?\s+"
+    r"(?:(?:also|then|always|usually|often|personally|had|has|have|was|is)\s+){0,2}$", re.I)
+# "A team lead trained new staff": a position that opens the sentence and is followed by what it did, and to whom or what, is the one who did it.
+# "A supervisor dedicated to service" describes the person.
+_AS_SUBJECT = re.compile(r"^\s*(?:the|a|an|our|their|my|his|her|each|every)\s+(?:(?!(?:and|or)\b)[\w'\u2019-]+\s+){0,2}$", re.I)
+_THEN_DID = re.compile(r"\s+(?:(?:also|then|always|usually|often|personally|had|has|have)\s+){0,2}(?:\w{3,}ed|led|ran|sold|taught|took|made|built|wrote|kept|held|"
+                       r"drove|spoke|chose|found|sent|set|gave|oversaw|leads|manages|oversees|supervises|trains|teaches)\b"
+                       r"(?=\s+(?:the|a|an|our|their|my|his|her|new|all|each|every|me|us|them|staff|training|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b)|"
+                       r"\s+(?:was|is)\s+(?:in\s+charge|responsible)\b", re.I)
+_AS_MYSELF = frozenset("as was am be been being became become acting".split())
+_GOT_IT = re.compile(rf"\b(?:received|got|underwent|undergoing|attended)\s+{_BETWEEN}{{0,2}}$", re.I)  # "received coaching"
+_LESSONS = frozenset("coaching mentoring tutoring training".split())
+# "ran staff training", "ran training on safety": one claim of several words, whose first word is what was done. Who did it is checked on that word.
+_TRAINING_VERBS = frozenset("ran delivered conducted provided gave led handled".split())
+# "Ran training on ..." names training the member gave only where nobody else is named as doing it: the line starts with it, or says "I".
+_BY_THE_MEMBER = re.compile(r"(?:^|[,:;(\u2013\u2014-]|\b(?:i|also|and|then|personally|regularly|often|frequently|weekly|monthly|daily|successfully)\b)"
+                            r"\s*(?:(?:have|had)\s+)?$|^\s*as\s+(?:a|an|the)\s+(?:[\w-]+\s+){0,3}$", re.I)
+_DEEDS = _VERB_FORMS | frozenset("supervises oversees mentors directs negotiates".split())
+# "Head Chef Assistant", "Team Lead Support", "Captain Aide": the title names the position the person served. A trainee was learning it.
+_ROLE_NOUN = (r"(?:chef|cook|teacher|cashier|nurse|coach|server|waiter|waitress|lifeguard|custodian|housekeeper|bartender|barista|baker|butcher|"
+              r"gardener|groundskeeper|mechanic|technician|clerk|teller|receptionist|janitor|guard|counselor|instructor|trainer|librarian|hand|"
+              r"officer|executive)")
+_POSITION = re.compile(rf"(?:team|shift|crew|group)[- ]leads?|leads?|leader|manager|supervisor|director|owner|chief|captain|foreman|forewoman|"
+                       rf"sergeant|corporal|lieutenant|petty officer|head(?:\s+{_ROLE_NOUN})?|"
+                       r"(?:department|team|shift|floor|section|unit|program|project)[- ]head", re.I)
+_HELPER_NEXT = re.compile(r"\s+(?:assistant|aide|helper|secretary|support|trainee|intern|apprentice)s?\b", re.I)
+_HELPS_IT = re.compile(rf"(?:\s+{_ROLE_NOUN})?\s+(?:assistant|aide|helper|secretary|support|trainee|intern|apprentice)\b"
+                       r"(?=\s*(?:$|[,;.!?/|()\[\]\u2013\u2014-]|(?:to|for|in|at|of|with|who|that|and)\b))|"
+                       rf"(?:\s+{_ROLE_NOUN})?[\s-]+in[\s-]+training\b|\s*[(\-\u2013\u2014]\s*(?:trainee|apprentice)\b", re.I)
+_LEARNS_IT = re.compile(r"(?<!from )\b(?:trainee|apprentice)\s+(?:(?!to\b)[\w-]+\s+){0,2}$", re.I)
 # Managing or overseeing people (or a shift or floor) is leading them, and the reverse; managing a thing is not.
 _MANAGES_PEOPLE = re.compile(
     r"\b(?:manag(?:e|es|ed|ing)|oversee\w*|oversaw|direct(?:ed|ing))\s+(?:and\s+\w+(?:ed|ing)\s+)?"
@@ -118,7 +178,7 @@ _MANAGES_PEOPLE = re.compile(
 _LEADING_TITLE = re.compile(r"\b(?:lead|head|chief|foreman|forewoman|captain|sergeant|corporal|lieutenant|petty officer)\b", re.I)
 # A title can name a position that is not the person's: "Assistant to the Head of Operations", "Aide to Head Chef", "Head Chef's Assistant".
 # "Cashier to Shift Lead" is the person moving up, so a bare "to" or "for" counts only after a word such as "assistant".
-_SERVING = re.compile(rf"(?:\b(?:under|alongside)\s+{_UNIT}|(?<!from )\b(?:assistant|aide|secretary|liaison|advis[eo]r|deputy|reporting|pa|ea)"
+_SERVING = re.compile(rf"(?:\b(?:under|alongside)\s+{_UNIT}|\b(?:assisting|helping)\s+(?:the\s+)?(?:[\w-]+\s+){{0,2}}|(?:^\s*support|(?<!from )\b(?:assistant|aide|helper|secretary|liaison|advis[eo]r|deputy|reporting|pa|ea))"
                       r"\s+(?:to|for)\s+(?:(?:the|a|an|our|their|my)\s+)?(?:[\w-]+\s+){0,4})$", re.I)
 _THEIR_OWN = re.compile(r"(?:\s+(?:chef|cook|teacher|nurse|coach|executive|officer|instructor))?['\u2019]s\b", re.I)  # "Head Chef's"
 _SOLO_MANAGER = re.compile(r"\b(?:account|case|product|project|program|relationship|portfolio|social media|content|community|brand|data|database|"
@@ -160,6 +220,53 @@ def _someone_elses_title(clause: str, found) -> bool:
     return bool((someone and someone.group(1).lower() not in _MYSELF) or _SERVING.search(before))
 
 
+def _plain(clause: str) -> str:
+    return " ".join(clause.lower().split()).strip(" .,;:!?-")
+
+
+def _helps_or_learns(clause: str, found) -> bool:
+    """A position word the person held only as its helper or while learning it: "Team Lead Assistant", "Trainee Manager"."""
+    if found.group(0).lower() in ("lead", "leads", "head") and not clause[: found.start()].strip() and _HELPER_NEXT.match(clause, found.end()):
+        return False  # "Lead Assistant" and "Head Aide" lead the others; "Lead support for the rollout" is the verb
+    return bool(_POSITION.fullmatch(found.group(0))
+                and (_HELPS_IT.match(clause, found.end()) or _LEARNS_IT.search(clause[max(0, found.start() - 120): found.start()])))
+
+
+def _topics(clause: str) -> list[tuple[int, int]]:
+    """Each stretch of the clause that names what was studied, read about or hoped for, not what was done: (start, stop), in order."""
+    ends = [end.start() for end in _TOPIC_ENDS.finditer(clause)]
+    spans = []
+    for topic in _TOPIC.finditer(clause):
+        at = bisect_left(ends, topic.end())
+        spans.append((topic.end(), ends[at] if at < len(ends) else len(clause)))
+    return spans
+
+
+def _in_a_topic(spans: list[tuple[int, int]], at: int) -> bool:
+    last = bisect_right(spans, (at, float("inf"))) - 1  # stops never run backwards, so the last stretch begun is the one that can hold it
+    return last >= 0 and at < spans[last][1]
+
+
+def _done_by_or_to_another(clause: str, found) -> bool:
+    """Someone else is the one who did it ("my manager led"), or it was done to the person ("taught me")."""
+    word, before, after = found.group(0).lower(), clause[: found.start()], clause[found.end():]
+    before = before[-160:] if len(before) > 160 else before  # only the few words right before can name who did it
+    if _REFERRED.fullmatch(word) and _AS_SUBJECT.match(before) and _THEN_DID.match(after):
+        return True
+    if word in _LESSONS and _GOT_IT.search(before):
+        return True
+    verb, _, rest = word.partition(" ")
+    if verb in _TRAINING_VERBS and "training" in rest:
+        if rest.endswith((" on", " in", " for", " to")) and not _BY_THE_MEMBER.search(before):
+            return True
+    elif word not in _DEEDS and word != "in charge of":
+        return False
+    if re.match(r"\s+me\b", after):
+        return True
+    other = _THEIR_DEED.search(before)
+    return bool(other and (other.group(1) or "").lower() not in _AS_MYSELF)
+
+
 # What a claim is about: the words right before it ("client portfolio management") and after it ("selling to banks").
 _BEFORE_STOP = frozenset("with who as a an the in of to for and or is are was were be bring brings bringing experienced strong proven skilled "
                          "that which while my our their i".split())
@@ -195,11 +302,14 @@ def _action_root(word: str) -> str:
     return w[:-1] if w.endswith("e") and len(w) > 3 else w
 
 
-def _acts(clause: str, is_title: bool = False):
+def _acts(clause: str, is_title: bool = False, own: bool = False):
     """(kind, match) for each claim in the clause that is the person's own: not denied, not something they helped with or were learning, not
-    another person's job, and not done to them ("supervised by")."""
+    another person's job, and not done to them ("supervised by"). own: the clause is the member's, read as evidence. It then backs nothing it only
+    studied, was trained in or saw someone else do; a resume that says such a thing is still checked."""
     helped = None if is_title else _HELPING.search(clause)  # the whole clause: "supports kitchen leadership" needs its next words
     negated = _NEGATED.search(clause)
+    topics = _topics(clause) if own and not is_title else []
+    received = _RECEIVED if own else None
     written = [(kind, found) for kind, pattern in _KIND_RES.items() for found in pattern.finditer(clause)]
     for kind, found in written + [("teach", found) for found in _GAVE_TRAINING.finditer(clause)]:
         word, before, after = found.group(0).lower(), clause[:found.start()], clause[found.end():]
@@ -215,12 +325,25 @@ def _acts(clause: str, is_title: bool = False):
             continue
         if is_title and kind in ("lead", "head", "manage") and _someone_elses_title(clause, found):
             continue
-        if _STUDIED.search(before) or (word not in _VERB_FORMS and (
-                _NAMES_A_COURSE.match(after) or (_ENROLLED.search(before) and _NAMES_A_PROGRAM.match(after)))):
+        if _helps_or_learns(clause, found):
             continue
-        if re.match(r"\s+by\b", after) and word.endswith(("ed", "led", "seen", "ught", "sold")):
+        # "... and leading the closing shift" is something they were doing, whatever was being studied before it
+        activity = word.endswith("ing") and re.search(r"\band\s+$", before) and re.match(r"\s+(?:the|our|my)\b", after)
+        if (_STUDIED.search(before) and not activity) or (word not in _VERB_FORMS and (
+                _NAMES_A_COURSE.match(after) or (_ENROLLED.search(before) and _NAMES_A_PROGRAM.match(after))
+                or (received and received.search(before) and _NAMES_TRAINING.match(after)))):
+            continue
+        if own and not is_title and (_in_a_topic(topics, found.start()) or _done_by_or_to_another(clause, found)):
+            continue
+        if re.match(r"\s+by\b(?!\s+(?:me|myself)\b)", after) and word.endswith(("ed", "led", "seen", "ught", "sold")):
             continue
         yield kind, found
+
+
+def claim_words(text: str) -> set[str]:
+    """The words of `text` that make a claim this module checks, backed or not, so that an older check can leave them to it."""
+    return {w.lower() for clause in _clauses(_NOT_CLAIMS.sub(" ", str(text or ""))) for _, found in _acts(clause)
+            for w in _WORD.findall(found.group(0))}
 
 
 def _modifiers(clause: str, found) -> str:
@@ -254,6 +377,7 @@ class OwnWords:
         self._did: set[str] = set()  # action roots the person used without a helping word
         self._positions: set[str] = set()  # "manager", "director": named in a title, or said of themselves
         self._vocabulary: set[str] = set()  # every word they used at all
+        self._said: set[str] = set()  # every clause of theirs, as written
         self.sentences: list[str] = []  # their own job sentences, to put back
         self._titles = {_action_root(w) for role in roles for w in _WORD.findall(role.get("title", ""))}
         for index, role in enumerate(roles):
@@ -288,6 +412,7 @@ class OwnWords:
         self._places[place] |= words
         self._vocabulary |= rq.distinct_roots(line)
         masked = _spaced(self._mask(line))
+        self._said |= {_plain(clause) for clause in _cut(masked)}
         # where the line manages people ("managed a team", "managed and trained staff", "team management"): only a management word inside such
         # a stretch counts. People named elsewhere on the line, perhaps only helped with or denied, are not its own.
         managed_people = [people.span() for people in _MANAGES_PEOPLE.finditer(masked)]
@@ -295,7 +420,7 @@ class OwnWords:
         for clause in _cut(masked):
             start = masked.index(clause, end)  # each clause is a piece of `masked`, in order
             end = start + len(clause)
-            for kind, found in _acts(clause, is_title):
+            for kind, found in _acts(clause, is_title, own=True):
                 word = found.group(0).lower()
                 self._claims.append((place, kind, words))
                 if word in ("manager", "managers", "director", "directors"):
@@ -307,7 +432,7 @@ class OwnWords:
                     self._claims.append((place, "lead", words))
             if is_title:
                 for found in _LEADING_TITLE.finditer(clause):
-                    if not _someone_elses_title(clause, found):
+                    if not _someone_elses_title(clause, found) and not _helps_or_learns(clause, found):
                         self._claims.append((place, "lead", words))
                         if found.group(0).lower() == "head":
                             self._claims.append((place, "head", words))
@@ -387,6 +512,8 @@ class OwnWords:
     def overclaim(self, text: str) -> str:
         """The words of `text` that claim a bigger part than the member's own words say, or "" when it claims no more than they do."""
         for clause in _clauses(self._mask(text)):
+            if _plain(clause) in self._said:
+                continue  # their own words, said again, claim nothing more
             for kind, found in _acts(clause):
                 if not self._backed(kind, clause, found):
                     return _phrase(clause[found.start():])
