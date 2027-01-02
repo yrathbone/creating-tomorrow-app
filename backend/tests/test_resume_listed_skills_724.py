@@ -1,0 +1,213 @@
+"""#724: a finished resume lists only skills the member saved or approved, on the general build, on both job-targeted paths (with a wording
+plan, and when planning is unavailable) and in the Word file. A course is not shown as work experience, and every saved skill is still there.
+A stand-in writer drafts something wrong; the real routes run. Made-up people and records only; no AI call.
+
+Run from the backend folder:  py -3.12 -m unittest discover -s tests -t .
+"""
+import copy
+import unittest
+from unittest import mock
+
+from career import job_match
+from tests.test_resume_accuracy_720 import CLERK, PATHS, POSTING, SAVED_ROLE, Builds, draft, role
+
+TARGETED = PATHS[1:]
+COURSE = "Spreadsheet Basics course"
+
+
+def listed(body) -> list[str]:
+    """Each skill printed in the Skills section, one by one."""
+    items = []
+    for line in body["resume_data"]["skills"]:
+        label, sep, rest = line.partition(":")
+        items += [i.strip() for i in (rest if sep else label).split(",") if i.strip()]
+    return items
+
+
+class ListedSkills(Builds):
+    def build_with_facts(self, path, written, facts):
+        """A job-targeted build whose approved facts carry the category and source the page sends."""
+        def stand_in(name, *args, **kwargs):
+            if name == "career_term_plan" and path == "targeted with a plan":
+                return {"terms": []}
+            if name == "career_job_build_resume":
+                return {"resume_data": copy.deepcopy(written)}
+            raise job_match.JobMatchError("not available in this test")
+
+        with mock.patch.object(job_match, "_call_with_retry", stand_in):
+            res = self.call("POST", "/job-build-resume", self.a, json={
+                "job_description": POSTING, "name": "Sam Rivera", "contact": "sam@example.com", "confirmed_facts": facts})
+        self.assertEqual(res.status_code, 200, res.text)
+        return res.json()
+
+    def test_a_skill_the_member_never_saved_is_not_listed(self):
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        self.saved_skill("Customer service")
+        written = draft(SAVED_ROLE, skills=["Record keeping, Cash Management, Banking", "Office: Operations Director, Customer service, Folder cataloguing"])
+
+        def check(body):
+            self.assertEqual(sorted(listed(body)), ["Customer service", "Record keeping"])
+            for text in self.documents(body):
+                for unsaved in ("Cash Management", "Banking", "Operations Director", "Folder cataloguing"):  # Operations Director is the posting's title
+                    self.assertNotIn(unsaved, text)
+            # a label derived from their own work is recorded for review with the saved version, not reported as a statement of theirs
+            self.assertIn("Folder cataloguing", body["resume_data"]["truth_review"]["skills_not_saved"])
+            self.assertNotIn("Folder cataloguing", self.told(body))
+
+        self.every_path(written, check)
+
+    def test_a_group_heading_cannot_list_a_skill_the_member_never_saved(self):
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        self.saved_skill("Scheduling")
+        self.saved_skill("Alphabetising")
+        written = draft(SAVED_ROLE, skills=["Banking & Cash Management: Record keeping", "Tools: Scheduling", "Record keeping: Alphabetising"])
+
+        def check(body):
+            self.assertEqual(body["resume_data"]["skills"][:3], ["Record keeping", "Tools: Scheduling", "Record keeping: Alphabetising"])
+            for text in self.documents(body):
+                self.assertNotIn("Banking", text)
+                self.assertNotIn("Cash Management", text)
+            self.assertIn("Banking", body["resume_data"]["truth_review"]["skills_not_saved"])
+            self.assertNotIn("Banking", self.told(body))  # the writer's heading, not a statement of the member's
+
+        self.every_path(written, check)
+
+    def test_every_saved_skill_is_listed_even_when_the_draft_left_it_out(self):
+        role_id = self.saved_role()
+        saved = ["Record keeping", "Scheduling", "Working at heights", "Point of sale system operation", "C#"]
+        for name in saved[:-1]:
+            self.saved_skill(name)
+        self.saved_skill(saved[-1], role_id)  # tied to a role
+        written = draft(SAVED_ROLE, skills=["Records: Scheduling Calls, C++"])
+
+        def check(body):
+            self.assertEqual(sorted(listed(body)), sorted(saved))
+            for text in self.documents(body):
+                for name in saved:
+                    self.assertIn(name, text)
+                self.assertNotIn("C++", text)
+
+        self.every_path(written, check)
+
+    def test_a_skill_saved_as_a_whole_sentence_is_still_not_printed(self):
+        self.saved_role()
+        sentence = "Answered questions from visitors at the front desk and helped them find the right form"
+        self.saved_skill(sentence)
+        self.saved_skill("Record keeping")
+        self.every_path(draft(SAVED_ROLE, skills=[sentence]), lambda body: self.assertEqual(listed(body), ["Record keeping"]))
+
+    def test_with_nothing_saved_there_is_no_skills_section(self):
+        self.saved_role()
+
+        def check(body):
+            self.assertEqual(body["resume_data"]["skills"], [])
+            for text in self.documents(body):
+                self.assertNotIn("CORE SKILLS", text)
+                self.assertNotIn("Banking", text)
+
+        self.every_path(draft(SAVED_ROLE, skills=["Banking"]), check)
+
+    def test_a_course_is_not_work_experience(self):
+        self.saved_role()
+        res = self.call("POST", "/certifications", self.a, json={"name": COURSE})
+        self.assertEqual(res.status_code, 200, res.text)
+        written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], CLERK, "Used spreadsheets daily."),
+                        summary="Records clerk who catalogued incoming folders. Experienced with spreadsheets.",
+                        skills=["Spreadsheets"], certifications=[COURSE])
+        no = [{"question": "Have you used spreadsheets at work?", "type": "yes_no", "answer": "no", "category": "Spreadsheets"}]
+
+        def check(body):
+            self.assertEqual(listed(body), [])
+            self.assertEqual(self.jobs(body), [("Records Clerk", SAVED_ROLE["subtitle"], [CLERK])])
+            self.assertNotIn("spreadsheet", body["resume_data"]["summary"].lower())
+            for text in self.documents(body):
+                self.assertIn(COURSE, text)  # the course itself stays, as a course
+                self.assertEqual(text.lower().count("spreadsheet"), 1)
+
+        for path in PATHS:
+            with self.subTest(path=path):
+                check(self.build(path, written, qa=no if path != "general" else ()))
+            with self.subTest(path=path, asked="no question"):
+                check(self.build(path, written))
+
+    def test_a_qualification_named_after_a_true_claim_does_not_remove_the_sentence(self):
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        res = self.call("POST", "/certifications", self.a, json={"name": "Welding certificate"})
+        self.assertEqual(res.status_code, 200, res.text)
+        kept = ["Experienced with record keeping and certified in welding.", "Skilled in record keeping and holds a welding certificate.",
+                "Experienced with record keeping and a welding certificate.", "Used record keeping software during a welding course."]
+        claimed = ["Experienced with record keeping and welding.", "Experienced with certified welding.",
+                   "Experienced with record keeping, and used welding daily.", "Used welding daily after completing a course."]
+        # Without a wording plan, an older name check already removed the first two before #724 (it reads "certified" and "holds" as new names).
+        for sentence in kept + claimed:
+            written = draft(SAVED_ROLE, summary="Records clerk. " + sentence)
+            expected = "Records clerk. " + sentence if sentence in kept else "Records clerk."
+            with self.subTest(sentence=sentence):
+                self.every_path(written, lambda body: self.assertEqual(body["resume_data"]["summary"], expected),
+                                paths=PATHS[:2] if sentence in kept[:2] else PATHS)
+
+    def test_a_school_name_or_an_empty_list_is_not_a_course_subject(self):
+        # "(none recorded yet)" under Certifications and the school's own name are not things the person studied
+        self.saved_role(description="Filed intake cards.")
+        res = self.call("POST", "/education", self.a, json={"institution": "Riverside College", "degree": "BA", "field_of_study": "Economics"})
+        self.assertEqual(res.status_code, 200, res.text)
+        for bullet in ("Recorded intake cards.", "Filed Riverside intake cards."):
+            written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], bullet), summary="Records clerk.", skills=())
+            with self.subTest(bullet=bullet):
+                self.every_path(written, lambda body: self.assertEqual(self.jobs(body)[0][2], [bullet]))
+
+    def test_the_headline_lists_only_what_is_the_members_own(self):
+        self.saved_role()
+        self.saved_skill("Record keeping")
+        written = draft(SAVED_ROLE, headline="Records Clerk | Record keeping | Cash Management | Banking & Scheduling")
+        res = self.call("POST", "/certifications", self.a, json={"name": COURSE})  # a subject only studied is not a headline strength
+        self.assertEqual(res.status_code, 200, res.text)
+        written["headline"] += " | Spreadsheets"
+
+        def check(body):
+            self.assertEqual(body["resume_data"]["headline"], "Records Clerk | Record keeping")
+            for text in self.documents(body):
+                for unsaved in ("Cash Management", "Banking", "Scheduling"):
+                    self.assertNotIn(unsaved, text)
+
+        self.every_path(written, check)
+
+    def test_a_term_the_member_approved_for_this_resume_is_listed(self):
+        self.saved_role()
+        facts = [{"category": "Label printing", "bullet_text": "I printed shelf labels for the reading room.", "source": "keyword_check"},
+                 {"category": "Microfilm", "bullet_text": "Has real hands-on experience with Microfilm.", "source": "typed_term"},
+                 {"category": "Front desk", "bullet_text": "Covered the visitor sign-in sheet on Fridays.", "source": ["not a name"]}]
+        written = draft(SAVED_ROLE, skills=["Label printing, Microfilm, Visitor sign-in, Front desk"])
+        for path in TARGETED:
+            with self.subTest(path=path):
+                body = self.build_with_facts(path, written, facts)
+                # a topic label the interview wrote ("Front desk") is not the member's approval; words in the approved sentence are
+                self.assertEqual(sorted(listed(body)), ["Label printing", "Microfilm", "Visitor sign-in"])
+
+    def test_a_saved_skill_the_member_said_no_to_for_this_job_stays_off(self):
+        self.saved_role()
+        self.saved_skill("Equipment inspections")
+        self.saved_skill("Record keeping")
+        written = draft(SAVED_ROLE, skills=["Equipment inspections, Record keeping"])
+        no = [{"question": "Did you conduct equipment inspections?", "type": "yes_no", "answer": "no", "category": "Equipment inspections"}]
+        for path in TARGETED:
+            with self.subTest(path=path):
+                self.assertEqual(listed(self.build(path, written, qa=no)), ["Record keeping"])
+        self.assertEqual(sorted(listed(self.build("general", written))), ["Equipment inspections", "Record keeping"])
+
+    def test_a_skill_of_a_role_still_to_be_confirmed_is_not_listed(self):
+        self.saved_role()
+        res = self.call("POST", "/experiences", self.a, json={"title": "Page", "organization": "", "description": "", "needs_confirmation": True,
+                                                             "confirmation_reason": "incomplete"})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.saved_skill("Shelf reading", res.json()["id"])
+        self.saved_skill("Record keeping")
+        self.every_path(draft(SAVED_ROLE, skills=["Shelf reading, Record keeping"]),
+                        lambda body: self.assertEqual(listed(body), ["Record keeping"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
