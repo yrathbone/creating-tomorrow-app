@@ -204,6 +204,9 @@ Applies to the summary, headline, group headings and bullets on the general and 
   An employer's or school's name, a course, another person's job ("assisted the store manager", "told a supervisor") and what follows "not" or
   "never" back nothing. Work done during study ("Led a team during my degree program") still counts; only the words naming the course do not.
   A job title about sales leads, lead paint or Head Start is not a leading role.
+- **Saved skills named as nouns** back the same kind of claim: "Staff training" or "Classroom instruction" is training others, "Employee
+  management" is managing people, "Art direction" is managing. Training they received or arranged is not training others, and in a job
+  description "staff training" counts only where the words say they gave it ("Delivered staff training").
 - **Kinds of claim** (closed word lists): leading or supervising; being a head; managing; teaching or training others; selling; negotiating;
   owning or founding; and broad reach ("global", "strategic"). The member's own words must make the same kind of claim. When the statement names
   something a job is about ("selling to banks"), that job must make it. "Led" or "Supervisor" also backs managing people, and the reverse.

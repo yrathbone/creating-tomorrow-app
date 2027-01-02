@@ -432,3 +432,59 @@ class WhatCodexFoundInRoundOne(RoleClaims):
         written = self.written("Lead Generation Specialist", "Contacted prospective clients.", headline="Leadership",
                                summary="Contacted prospective clients.")
         self.every_path(written, lambda body: self.assertEqual(body["resume_data"]["headline"], ""))
+
+
+def with_skill(skill, *lines):
+    role = {"title": "Cashier", "organization": BANK, "lines": list(lines) or ["Processed payments."]}
+    return role_claims.OwnWords([role], skills=[skill])
+
+
+class WhatCodexFoundInRoundTwo(RoleClaims):
+    def test_a_saved_skill_named_as_a_noun_counts(self):
+        for skill, claim in (("Staff training", "Brings experience training new staff."),
+                             ("Employee training", "Experienced in training new employees."),
+                             ("Training and development", "Trained new hires."), ("Classroom instruction", "Taught students."),
+                             ("Employee management", "Managed a team."), ("Volunteer management", "Led a team of volunteers."),
+                             ("Art direction", "Directed artwork.")):
+            with self.subTest(skill=skill):
+                self.assertEqual(with_skill(skill).overclaim(claim), "")
+                self.assertEqual(words(f"Skill: {skill}", title="Cashier").overclaim(claim), "")
+
+    def test_received_or_arranged_training_is_not_training_others(self):
+        for line in ("Completed annual staff training.", "Scheduled staff training.", "Tracked employee training records.",
+                     "Attended new hire training."):
+            own = words(line, title="Clerk")
+            with self.subTest(line=line):
+                self.assertNotEqual(own.overclaim("Experienced in training new staff."), "")
+                self.assertEqual(own.overclaim(line), "")
+        for skill in ("First aid training", "Safety training"):
+            with self.subTest(skill=skill):
+                self.assertNotEqual(with_skill(skill).overclaim("Trained new staff."), "")
+
+    def test_a_job_line_that_gave_training_counts_and_a_claim_of_it_is_checked(self):
+        for line in ("Responsible for new hire training.", "Delivered staff training."):
+            with self.subTest(line=line):
+                self.assertEqual(words(line, title="Clerk").overclaim("Experienced in training new staff."), "")
+        for claim in ("Experienced in staff training.", "Brings employee training experience."):
+            with self.subTest(claim=claim):
+                self.assertNotEqual(words("Processed payments.").overclaim(claim), "")
+
+    def test_a_saved_skill_covers_colleagues_named_by_their_own_job_title(self):
+        self.assertEqual(with_skill("Staff training").overclaim("Trained new cashiers."), "")
+        self.assertEqual(with_skill("Team leadership").overclaim("Led a team of cashiers."), "")
+        # a skill does not turn an employer or a title into the customers
+        teller = role_claims.OwnWords([{"title": "Bank Teller", "organization": BANK, "lines": [ANSWERED]}], skills=["Sales"])
+        self.assertNotEqual(teller.overclaim("Experienced in selling to banks."), "")
+
+    def test_naming_a_software_tool_is_not_claiming_to_manage(self):
+        own = words("Entered orders.", title="Clerk")
+        self.assertEqual(own.overclaim("Proficient in inventory management software."), "")
+        self.assertEqual(own.overclaim("Used a learning management system."), "")
+        self.assertNotEqual(words("Used the team management app.", title="Clerk").overclaim("Managed a team."), "")
+
+    def test_a_saved_training_skill_keeps_the_summary_on_every_path(self):
+        self.member("Cashier", "Processed payments.")
+        self.saved_skill("Staff training")
+        summary = "Brings experience training new staff."
+        written = self.written("Cashier", "Processed payments.", summary=summary, skills=["Staff training"])
+        self.every_path(written, lambda body: self.assertEqual(body["resume_data"]["summary"], summary))

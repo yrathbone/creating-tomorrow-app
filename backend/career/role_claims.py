@@ -38,6 +38,15 @@ _KINDS = {
              r"(?:senior|executive)[- ]level|strategic(?:ally)?",
 }
 _KIND_RES = {kind: re.compile(rf"\b(?:{words})\b", re.I) for kind, words in _KINDS.items()}
+_TRAINEES = r"(?:staff|employee|new[- ]hire|new[- ]employee|team|volunteer|user|customer|client|peer|crew|trainee|intern|associate|member|personnel)s?"
+# "Staff training" is training others only where the words say they gave it: received or arranged training is not.
+_GAVE_TRAINING = re.compile(
+    rf"\b(?:experienced?\s+(?:in|with)|skilled\s+in|responsible\s+for|in\s+charge\s+of|led|ran|delivered|conducted|provided|gave|handled)\s+"
+    rf"(?:(?:all|the|our|weekly|monthly|new|daily|initial)\s+)*{_TRAINEES}[- ]training\b|\b{_TRAINEES}[- ]training\s+experience\b", re.I)
+# A saved skill is the member's own name for what they can do: "Staff training", "Classroom instruction", "Art direction".
+_TAUGHT_SKILL = re.compile(rf"\s*(?:(?:{_TRAINEES})[- ])?training(?:\s+(?:and|&)\s+development)?\s*|"
+                           r"\s*(?!(?:following|taking|accepting|receiving)\b)(?:[\w-]+\s+){0,2}instruction\s*", re.I)
+_DIRECTED_SKILL = re.compile(r"\s*(?!(?:following|taking|accepting|receiving)\b)(?:[\w-]+\s+){0,2}direction\s*", re.I)
 _KIND_WORDS = re.compile("|".join(p.pattern for p in _KIND_RES.values()), re.I)
 # Phrases that hold one of those words and claim nothing of the kind.
 _NOT_CLAIMS = re.compile(r"\b(?:time|self|stress|anger)[- ]management\b|\bmanaged to\b|"
@@ -47,7 +56,8 @@ _NOT_CLAIMS = re.compile(r"\b(?:time|self|stress|anger)[- ]management\b|\bmanage
                          r"\b(?:industry|market|world)[- ]leading\b|\bnot only\b|(?-i:\bLED\b)|"
                          r"\bled\s+(?:lights?|bulbs?|lamps?|fixtures?|signs?|displays?|strips?|screens?|panels?)\b|"
                          r"\bsales\s+(?:receipts?|reports?|records?|data|invoices?|slips?|paperwork|orders?)\b|"
-                         r"\blead[- ](?:generation|gen|paint|time|abatement|acid|pipes?|qualification|development)\b|\bhead[- ](?:start|office|count)\b", re.I)
+                         r"\blead[- ](?:generation|gen|paint|time|abatement|acid|pipes?|qualification|development)\b|\bhead[- ](?:start|office|count)\b|"
+                         r"\b(?:[\w]+[- ])?management\s+(?:system|software|app|application|tool|platform|portal|database)s?\b", re.I)  # a tool's name
 # Words that say the person helped, watched or was learning. A claim word after one of them in the same clause is not their own act.
 # "Help desk", "assisted living", "remote learning", "supporting documents" and "under pressure" say none of that.
 _HELPING = re.compile(r"\b(?:assist(?:s|ed|ing)?(?!\s+living)|help(?:s|ed|ing)?(?!\s*(?:desk|line))|"
@@ -104,7 +114,7 @@ _MANAGES_PEOPLE = re.compile(
     r"cleaners|stockers|packers|loaders|dishwashers|bussers|hosts|hostesses|greeters|lifeguards|counselors|tutors|assistants|operators|"
     r"mechanics|installers|guards|movers|porters|attendants|nurses|cnas|caregivers|teachers|instructors|laborers|apprentices)\b"
     r"(?!['\u2019]s|\s+(?:records?|calendar|schedules?|inbox|files?|accounts?|data|paperwork|requests?|budgets?|reports?|plans?))|"
-    r"\b(?:team|staff|crew|people)\s+manag\w+", re.I)
+    r"\b(?:team|staff|crew|people|employee|volunteer|personnel|workforce)s?\s+manag\w+", re.I)
 _LEADING_TITLE = re.compile(r"\b(?:lead|head|chief|foreman|forewoman|captain|sergeant|corporal|lieutenant|petty officer)\b", re.I)
 _SOLO_MANAGER = re.compile(r"\b(?:account|case|product|project|program|relationship|portfolio|social media|content|community|brand|data|database|"
                            r"knowledge|wealth|property)\s+managers?\b", re.I)  # a manager who need not lead anyone
@@ -166,25 +176,25 @@ def _acts(clause: str, is_title: bool = False):
     another person's job, and not done to them ("supervised by")."""
     helped = None if is_title else _HELPING.search(clause)  # the whole clause: "supports kitchen leadership" needs its next words
     negated = _NEGATED.search(clause)
-    for kind, pattern in _KIND_RES.items():
-        for found in pattern.finditer(clause):
-            word, before, after = found.group(0).lower(), clause[:found.start()], clause[found.end():]
-            if (helped and helped.start() < found.start()) or (negated and negated.start() < found.start()):
+    written = [(kind, found) for kind, pattern in _KIND_RES.items() for found in pattern.finditer(clause)]
+    for kind, found in written + [("teach", found) for found in _GAVE_TRAINING.finditer(clause)]:
+        word, before, after = found.group(0).lower(), clause[:found.start()], clause[found.end():]
+        if (helped and helped.start() < found.start()) or (negated and negated.start() < found.start()):
+            continue
+        if _REFERRED.fullmatch(word) and not _BECAME.search(before):
+            someone = _SOMEONE.search(before)
+            if (someone and someone.group(1).lower() not in _MYSELF) or (_PERSON_NOUN.fullmatch(word) and _ANOTHERS.search(before)):
                 continue
-            if _REFERRED.fullmatch(word) and not _BECAME.search(before):
-                someone = _SOMEONE.search(before)
-                if (someone and someone.group(1).lower() not in _MYSELF) or (_PERSON_NOUN.fullmatch(word) and _ANOTHERS.search(before)):
-                    continue
-            if _ABSTRACT_NOUN.fullmatch(word) and _ABSTRACT_ELSEWHERE.search(before):
-                continue
-            if after.startswith(("'s", "\u2019s")) or _ANOTHER_WHO.search(before):
-                continue
-            if _STUDIED.search(before) or (word not in _VERB_FORMS and (
-                    _NAMES_A_COURSE.match(after) or (_ENROLLED.search(before) and _NAMES_A_PROGRAM.match(after)))):
-                continue
-            if re.match(r"\s+by\b", after) and word.endswith(("ed", "led", "seen", "ught", "sold")):
-                continue
-            yield kind, found
+        if _ABSTRACT_NOUN.fullmatch(word) and _ABSTRACT_ELSEWHERE.search(before):
+            continue
+        if after.startswith(("'s", "\u2019s")) or _ANOTHER_WHO.search(before):
+            continue
+        if _STUDIED.search(before) or (word not in _VERB_FORMS and (
+                _NAMES_A_COURSE.match(after) or (_ENROLLED.search(before) and _NAMES_A_PROGRAM.match(after)))):
+            continue
+        if re.match(r"\s+by\b", after) and word.endswith(("ed", "led", "seen", "ught", "sold")):
+            continue
+        yield kind, found
 
 
 def _modifiers(clause: str, found) -> str:
@@ -226,13 +236,18 @@ class OwnWords:
             for line in role.get("lines") or []:
                 label = re.match(r"^\s*(?:transferable\s+)?skill\s*:\s*", line, re.I)
                 self._read(index, line[label.end():] if label else line)
-                if not label:
+                if label:
+                    self._read_skill_name(index, line[label.end():])
+                else:
                     self.sentences += [s for s in rq._evidence_sentences(line) if s]
         for index, lines in ((-1, facts), (-2, skills)):
             self._places[index] = set()
             for line in lines:
                 self._read(index, line)
+                if index == -2:
+                    self._read_skill_name(index, line)
         self._jobs = set().union(*(self._places[place] for place in range(len(roles))))
+        self._title_words = set().union(*(rq.distinct_roots(role.get("title", "")) for role in roles))
         self._history = set().union(self._vocabulary, *self._places.values(), rq.distinct_roots(" ".join(named)))
 
     def _mask(self, text: str) -> str:
@@ -277,6 +292,13 @@ class OwnWords:
             if _COACHING.search(said):
                 self._lesser.append((here, {"lead", "manage"}))
 
+    def _read_skill_name(self, place: int, line: str) -> None:
+        """A skill they saved, named as a noun, backs the same kind of claim: "Staff training" is training others."""
+        name = line.split(" \u2014 ")[0]
+        for kind, pattern in (("teach", _TAUGHT_SKILL), ("manage", _DIRECTED_SKILL)):
+            if pattern.fullmatch(name):
+                self._claims.append((place, kind, rq.distinct_roots(name)))
+
     def _holds(self, position: str, clause: str, found) -> bool:
         """A position is backed where a title or their own words name it. "Manager" also by people they led, or by managing the very thing
         ("office manager" after "Managed the office")."""
@@ -305,7 +327,12 @@ class OwnWords:
         if not known:
             return True
         job_words = known & self._jobs  # a word only the Skills list or a fact holds belongs to no job
-        if job_words and not any(job_words <= self._places[place] for place, _ in acts):
+
+        def fits(place: int) -> bool:  # a saved skill or fact may name colleagues by the member's own job title: "trained new cashiers"
+            own_title = self._title_words if place < 0 and kind in ("lead", "teach") else set()
+            return job_words - own_title <= self._places[place]
+
+        if job_words and not any(fits(place) for place, _ in acts):
             return False  # what it is about belongs to another job
         # their words say a smaller part in this very thing, and never this claim about it
         return any(known & words for _, words in acts) or not any(known & words for words, kinds_ in self._lesser if kind in kinds_)
