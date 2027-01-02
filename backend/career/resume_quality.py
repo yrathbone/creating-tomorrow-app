@@ -298,18 +298,20 @@ def skill_claim_issues(text: str, evidence_text: str) -> list[str]:
     return problems
 
 
-def drop_unsourced_bullets(resume: dict, sources: list[dict]) -> tuple[dict, list[str]]:
+def drop_unsourced_bullets(resume: dict, sources: list[dict], own: list[dict] | None = None) -> tuple[dict, list[str]]:
     """A role the candidate gave no description (and no skills) for may not carry bullets: any the AI wrote are invented duties.
 
     sources: [{"title", "organization", "has_source"}] for each profile role. A resume role is matched by its title and by the
-    organization named in its subtitle; a role that matches nothing is left alone. Returns a copy of the resume with those bullets
-    emptied, and the titles of the roles that were emptied (for the log). Plain code, no AI."""
+    organization named in its subtitle; a role that matches nothing is left alone. own[i] names the source behind job i when the caller
+    already knows it (#720), so a lookalike employer name never counts. Returns a copy of the resume with those bullets emptied, and the
+    titles of the roles that were emptied (for the log). Plain code, no AI."""
     emptied: list[str] = []
     experience = []
-    for job in resume.get("experience") or []:
+    for i, job in enumerate(resume.get("experience") or []):
         title = str(job.get("title", "")).strip().lower()
         subtitle = str(job.get("subtitle", "")).lower()
-        match = [s for s in sources if str(s.get("title", "")).strip().lower() == title and str(s.get("organization", "")).strip().lower() in subtitle]
+        match = [own[i]] if own is not None else [
+            s for s in sources if str(s.get("title", "")).strip().lower() == title and str(s.get("organization", "")).strip().lower() in subtitle]
         if match and not any(s.get("has_source") for s in match) and job.get("bullets"):
             emptied.append(str(job.get("title", "")))
             job = {**job, "bullets": []}
@@ -408,6 +410,39 @@ def denied_by(term: str, denials: list[dict]) -> dict | None:
     return None
 
 
+# (#720) "Filed equipment inspection forms" is handling paper, not conducting equipment inspections, so a No about the activity does not
+# hold that true statement back. The exception is narrow: a plain handling verb, the denied words used only to describe the paperwork, and
+# nothing else in the sentence naming them. Anything less clear ("Completed inspection forms", "Managed the inspection files") still counts.
+_HANDLED = (r"(?:filed|filing|routed|routing|sorted|sorting|scanned|scanning|archived|archiving|stored|storing|copied|copying|mailed|mailing|"
+            r"forwarded|forwarding|indexed|indexing|cataloged|cataloging|catalogued|cataloguing|shelved|shelving|delivered|delivering|"
+            r"distributed|distributing)")
+_HANDLE = (r"(?:files?|routes?|sorts?|scans?|archives?|stores?|copy|copies|mails?|forwards?|index(?:es)?|catalogs?|catalogues?|shelves?|"
+           r"delivers?|distributes?)")  # the present tense counts only where a line starts with it: elsewhere these words are usually nouns
+_HANDLED_PAPERWORK = re.compile(
+    rf"(?:\b{_HANDLED}\b|^\W*{_HANDLE}\b)(?:\s+and\s+(?:{_HANDLED}|{_HANDLE})\b)?"
+    r"(?P<about>(?:\s+[\w'\u2019-]+){0,6}?)\s+(?:forms?|records?|reports?|paperwork|documents?|documentation|files?|logs?|checklists?|certificates?)\b",
+    re.I)
+_ANOTHER_CLAUSE = re.compile(r"\b(?:and|or|then|after|before|while|when|from|by)\b", re.I)
+_DOING_STEMS = {"condu", "perfo", "carri", "carry"}  # "conduct inspections": the denied thing is the inspections
+
+
+def handles_paperwork_only(text: str, subject: str) -> bool:
+    """True when every mention of a denied subject in this text only describes paperwork the person handled."""
+    wanted = _stems(subject) - _DOING_STEMS
+    if not wanted:
+        return False
+    described: set[str] = set()
+    rest, last = [], 0
+    for m in _HANDLED_PAPERWORK.finditer(text or ""):
+        if _ANOTHER_CLAUSE.search(m.group("about")):
+            continue
+        described |= _stems(m.group("about"))
+        rest.append(text[last:m.start()])
+        last = m.end()
+    rest.append((text or "")[last:])
+    return wanted <= described and not _stems(" ".join(rest)) & _stems(subject)
+
+
 def find_conflicts(denials: list[dict], confirmed_facts: list) -> list[dict]:
     """A confirmed fact that says again what the candidate denied. Neither statement is silently overridden: the conflict is
     reported so the candidate can clarify.
@@ -427,7 +462,7 @@ def find_conflicts(denials: list[dict], confirmed_facts: list) -> list[dict]:
         fact_roots = distinct_roots(text)
         for denial in denials or []:
             found = denial_subject(denial)
-            if found["mode"] not in ("word", "phrase"):
+            if found["mode"] not in ("word", "phrase") or handles_paperwork_only(text, found["subject"]):
                 continue
             subject = distinct_roots(found["subject"])
             need = min(2, len(subject)) if found["kind"] == "gap" else min(3, len(subject))
@@ -511,6 +546,8 @@ def sentence_names_denial(text: str, found: dict, evidence_stems: set[str]) -> b
     gap-name phrase matches as sentence_claims_term does. A question phrase matches when its words appear in a row, or when the text
     holds every one of its distinctive words, one of them not in the candidate's evidence."""
     subject = found["subject"]
+    if handles_paperwork_only(text, subject):
+        return False
     if found["mode"] == "word":
         root = next(iter(distinct_roots(subject)))
         return any(_root(w) == root for w in _TOKEN.findall((text or "").lower()))
@@ -557,6 +594,8 @@ def sentence_claims_term(sentence: str, term: str, evidence_stems: set[str]) -> 
     (2) a PARAPHRASE: the sentence uses most of the term's distinctive words (at least two, and two thirds of them) and at least one
         of those shared words is NOT in the candidate's own evidence. A sentence made of the candidate's own words is never flagged
         by (2), so genuine adjacent experience that happens to share a word with a denied term is left alone."""
+    if handles_paperwork_only(sentence, term):
+        return False
     words = [_root(w) for w in _TOKEN.findall(term.lower())]
     normalized = " ".join(_root(w) for w in _TOKEN.findall(sentence.lower()))
     if len(distinct_roots(term)) >= 2 and f" {' '.join(words)} " in f" {normalized} ":

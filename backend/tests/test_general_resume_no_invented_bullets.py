@@ -90,8 +90,8 @@ class GeneralResumeRoute(OwnershipTestCase):
         self.assertEqual(res.status_code, 200, res.text)
         return res.json()
 
-    def build(self):
-        with mock.patch("career.routes.build_general_resume", return_value={"resume_data": {k: (list(v) if isinstance(v, list) else v) for k, v in RESUME.items()}}):
+    def build(self, written=RESUME):
+        with mock.patch("career.routes.build_general_resume", return_value={"resume_data": {k: (list(v) if isinstance(v, list) else v) for k, v in written.items()}}):
             res = self.call("POST", "/build-general-resume", self.a, json={"name": "N", "contact": "c@example.com"})
         self.assertEqual(res.status_code, 200, res.text)
         return res.json()["resume_data"]["experience"]
@@ -111,7 +111,11 @@ class GeneralResumeRoute(OwnershipTestCase):
         res = self.call("POST", "/skills", self.a, json={"name": "Group leadership", "experience_id": camp["id"]})
         self.assertEqual(res.status_code, 200, res.text)
         jobs = {j["title"]: j["bullets"] for j in self.build()}
-        self.assertEqual(len(jobs["Summer Camp Counselor"]), 2)  # the candidate gave something to write from
+        # #720: a tied skill is something to write from, but not a licence for duties it does not state, as on the job-targeted resume
+        self.assertEqual(jobs["Summer Camp Counselor"], [])
+        restated = {**RESUME, "experience": [RESUME["experience"][0], {**RESUME["experience"][1], "bullets": ["Group leadership for campers."]}]}
+        jobs = {j["title"]: j["bullets"] for j in self.build(restated)}
+        self.assertEqual(jobs["Summer Camp Counselor"], ["Group leadership for campers."])
 
 
 if __name__ == "__main__":

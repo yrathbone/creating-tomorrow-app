@@ -39,11 +39,11 @@ from career.job_match import JobMatchError, build_general_resume, compare_to_job
 from career.job_fit import compute_job_fit
 from career.linkedin_build import LinkedInBuildError, build_linkedin_draft
 from career.linkedin_compare import compare_roles, compare_skills
-from career.resume_quality import candidate_answers_text, denials_from_history, drop_unsourced_bullets
+from career.resume_quality import candidate_answers_text, denials_from_history
 from career import answer_drafts
 from career import credential_guard
 from career import suggestions
-from career.term_pipeline import build_checked_resume, dedupe_skills, keyword_check_with_plan, suggest_skill_keywords, tidy_candidates
+from career.term_pipeline import build_checked_resume, check_general_resume, keyword_check_with_plan, suggest_skill_keywords, tidy_candidates
 from career.skill_scan import SkillScanError, start_skill_scan
 from career.draft_retention import DRAFT_GONE_MESSAGE, live_draft
 from career.draft_state import INTERVIEW_CHANGED_CODE, INTERVIEW_CHANGED_MESSAGE, interview_state_token, pending_state_token, token_matches
@@ -1632,12 +1632,19 @@ def _saved_credentials(db: Session, profile: CareerProfile) -> list[dict]:
 
 
 def _bullet_sources(db: Session, profile: CareerProfile) -> list[dict]:
-    """For each confirmed profile role: does the candidate's own text (a description, or skills tied to that role) exist for bullets to come from?
-    A role that still needs confirmation is not offered at all, so nothing is written from it."""
+    """The confirmed profile roles as the résumé checks read them, newest first: the saved heading and description of each (#720), and whether the
+    candidate's own text (a description, or skills tied to that role) exists for bullets to come from. A role that still needs confirmation is not
+    offered at all, so nothing is written from it."""
     flagged = _flagged_role_ids(db, profile)
-    experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).all() if e.id not in flagged]
-    tied = {s.experience_id for s in db.query(Skill).filter_by(career_profile_id=profile.id).all() if s.experience_id}
-    return [{"title": e.title, "organization": e.organization, "has_source": bool((e.description or "").strip()) or e.id in tied} for e in experiences]
+    experiences = [e for e in db.query(Experience).filter_by(career_profile_id=profile.id).order_by(Experience.created_at.desc()).all()
+                   if e.id not in flagged]
+    tied: dict[int, list[str]] = {}
+    for s in db.query(Skill).filter_by(career_profile_id=profile.id).all():
+        if s.experience_id:
+            tied.setdefault(s.experience_id, []).append(_role_skill_line(s))
+    return [{"title": e.title, "organization": e.organization, "location": e.location, "start_date": e.start_date, "end_date": e.end_date,
+             "description": e.description, "skill_lines": tied.get(e.id, []), "has_source": bool((e.description or "").strip()) or e.id in tied}
+            for e in experiences]
 
 
 def _linkedin_volunteer_lines(db: Session, profile: CareerProfile) -> list[str]:
@@ -1702,6 +1709,10 @@ def _linkedin_military_lines(db: Session, profile: CareerProfile) -> list[str]:
     return lines
 
 
+def _role_skill_line(skill: Skill) -> str:
+    return f"Skill: {skill.name}" + (f" — {skill.source_text}" if skill.source_text else "")
+
+
 def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = False) -> str:
     """The text the AI sees. Roles that still need confirmation, and skills tied to them, are left out until the member confirms them.
     Volunteer service is added only for the LinkedIn draft (linkedin=True) and only where the member chose it for LinkedIn."""
@@ -1728,7 +1739,7 @@ def _build_profile_text(db: Session, profile: CareerProfile, linkedin: bool = Fa
                     if bullet.strip():
                         lines.append(f"  * {bullet.strip()}")
             for s in skills_by_experience.get(e.id, []):
-                lines.append(f"  * Skill: {s.name}" + (f" — {s.source_text}" if s.source_text else ""))
+                lines.append(f"  * {_role_skill_line(s)}")
     else:
         lines.append("(none recorded yet)")
 
@@ -1998,6 +2009,7 @@ async def job_build_resume(
         saved_terms = saved["terms"]  # same posting, same roles: the keyword step's plan is reused (and re-checked) instead of asked again
 
     credential_records = _saved_credentials(db, profile)  # #631: read before the slow AI call, while the session is open
+    role_records = _bullet_sources(db, profile)  # #720: every job heading on the résumé comes from one of these
     release_db_connection(db)  # don't hold a database connection during the slow AI call
     try:
         result = await run_in_threadpool(
@@ -2006,6 +2018,7 @@ async def job_build_resume(
             candidate_answers_text(req.qa_history),  # what the candidate typed is their own wording, used to check verbs
             saved_terms,
             credential_records=credential_records,
+            role_records=role_records,
         )
     except JobMatchError as e:
         raise ai_failure(e)
@@ -2071,7 +2084,7 @@ async def build_general_resume_route(
 
     profile = get_career_profile_or_404(db, current_user)
     profile_text = _build_profile_text(db, profile)
-    bullet_sources = _bullet_sources(db, profile)
+    role_records = _bullet_sources(db, profile)  # #720: every job heading on the résumé comes from one of these
     credential_records = _saved_credentials(db, profile)  # #631: read while the session is open, before the slow AI call
 
     release_db_connection(db)  # don't hold a database connection during the slow AI call
@@ -2082,14 +2095,17 @@ async def build_general_resume_route(
     except Exception as e:
         raise internal_error(e)
 
-    result["resume_data"] = dedupe_skills(result["resume_data"])
-    result["resume_data"], emptied = drop_unsourced_bullets(result["resume_data"], bullet_sources)
-    if emptied:
-        logger.warning("general resume: dropped bullets written for roles with no description: %s", emptied)
-    # #631: an education or certification line the member did not save is removed before the resume is kept.
-    result["resume_data"], credentials_removed = credential_guard.filter_credentials(result["resume_data"], credential_records)
+    # #720 and #631: the same plain-code truth checks as a job-targeted résumé, before anything is kept.
+    checked = check_general_resume(result["resume_data"], profile_text, role_records, credential_records)
+    credentials_removed = checked["credentials_removed"]
     if credentials_removed:
         logger.warning("general resume: removed %d education or certification line(s) with no saved record", len(credentials_removed))
+    result["truth_notice"] = checked["truth_notice"]
+    result["resume_data"] = {**checked["resume_data"], "truth_review": {  # saved with the résumé; the Word file ignores it
+        "answer_conflicts": [], "claims_struck": checked["claims_struck"], "verbs_restored": checked["verbs_restored"],
+        "lines_held": checked["lines_held"], "truth_notice": checked["truth_notice"],
+        **({"provenance": checked["provenance"]} if checked["provenance"]["count"] else {}),
+    }}
     version = ResumeVersion(
         career_profile_id=profile.id,
         scan_history_id=None,

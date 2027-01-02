@@ -22,10 +22,17 @@ import re
 
 from career import resume_quality as rq
 
+# The profile text ties a saved skill to its role as "Skill: name - why". That line is evidence for the role. It is the system's own label,
+# never a duty: it is not restored onto a résumé, and a drafted line that carries it is left out.
+_SKILL_LABEL = re.compile(r"^\s*(?:[-*\u2022]\s*)?(?:transferable\s+)?skill\s*:\s*", re.I)
 _ROLE_HEADER = re.compile(r"^-\s+(.+?)\s+at\s+(.+?)(?:\s+\(([^)]*)\))?\s*$")
 _SECTION = re.compile(r"^[A-Z][A-Z &()/\-]+(?:\s*\([^)]*\))?:\s*$")
 _PARTS = re.compile(r"\s*(?:&|/|,|\band\b)\s*", re.I)
 _POSITIONING = re.compile(r"\b(?:well|ideally|perfectly|uniquely)\s+suited\b|\b(?:strong|great|good|ideal)\s+(?:fit|candidate|match)\b|\bready\s+to\s+(?:join|contribute|step)\b|\bpassionate\s+about\b", re.I)
+
+
+def is_skill_label(line: str) -> bool:
+    return bool(_SKILL_LABEL.match(str(line or "")))
 
 
 def stems(text: str) -> set[str]:
@@ -59,8 +66,9 @@ def parse_profile(profile_text: str) -> tuple[list[dict], str]:
     out = []
     for r in roles:
         body = "\n".join(r["lines"])
+        printable = "\n".join(line for line in r["lines"] if not _SKILL_LABEL.match(line))
         out.append({"title": r["title"], "organization": r["organization"], "text": f"{r['title']} {r['organization']}\n{body}",
-                    "sentences": [s for s in rq._evidence_sentences(body) if s]})
+                    "sentences": [s for s in rq._evidence_sentences(printable) if s]})
     return out, "\n".join(general)
 
 
@@ -75,6 +83,12 @@ def _match_role(job: dict, roles: list[dict]) -> dict | None:
         if title == rq.distinct_roots(role["title"]) and rq.distinct_roots(role["organization"]) <= rq.distinct_roots(subtitle):
             return role
     return None
+
+
+def without_skill_labels(text: str) -> str:
+    """The text without any sentence that is one of the profile's "Skill:" lines."""
+    kept = [s.strip() for s in rq._SENTENCE_SPLIT.split(str(text or "")) if s.strip() and not _SKILL_LABEL.match(s.strip())]
+    return " ".join(kept)
 
 
 def _own_sentences_for(bullet: str, role: dict) -> list[str]:
@@ -197,9 +211,11 @@ def _restore_summary_sentence(sentence: str, phrase: str, roles: list[dict], who
     return found[0]
 
 
-def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_text: str = "", posting_title: str = "", terms: list[dict] | None = None) -> tuple[dict, dict]:
+def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_text: str = "", posting_title: str = "", terms: list[dict] | None = None,
+                     own_roles: list[dict] | None = None) -> tuple[dict, dict]:
     """Returns (checked resume, report). report = {restored, held, skills_removed, skills_detail, notes, unverified_roles} with plain-language
-    reasons; every list is empty when nothing needed to change. The input is not modified."""
+    reasons; every list is empty when nothing needed to change. The input is not modified. own_roles[i] is the saved role behind job i when
+    the caller already knows it (#720): names alone cannot tell "Target" from "Target Optical", or two jobs with one heading."""
     from career.term_pipeline import term_in_text  # imported here: term_pipeline imports this module
 
     roles, general = parse_profile(profile_text)
@@ -218,8 +234,8 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
     out = {**resume, "experience": [{**j, "bullets": list(j.get("bullets") or [])} for j in resume.get("experience") or []]}
 
     # ---- bullets: the same role only
-    for job in out["experience"]:
-        role = _match_role(job, roles)
+    for i, job in enumerate(out["experience"]):
+        role = own_roles[i] if own_roles is not None else _match_role(job, roles)
         if role is None:
             # Kept (nothing true is deleted) but named: its lines could not be compared with anything the candidate saved.
             report["unverified_roles"].append({"title": job.get("title", ""), "subtitle": job.get("subtitle", ""), "nearest": _nearest_role(job, roles)})
@@ -235,7 +251,10 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
                 names.setdefault(st, other["title"])
         where = f"bullet under \"{job.get('title', '')}\""
         kept: list[str] = []
-        for bullet in job["bullets"]:
+        for drafted in job["bullets"]:
+            bullet = without_skill_labels(drafted) if "skill" in str(drafted).lower() else drafted
+            if not bullet:
+                continue  # only the internal label: nothing the candidate wrote is lost
             new = stems(bullet) - own
             borrowed = new & others
             posting_only = (new & posting) - borrowed
@@ -266,6 +285,8 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
 
     # ---- summary: positioning under the posting's role name, or an unverified requirement stated as fact
     title_core = rq.distinct_roots(posting_title)
+    if "skill" in str(out.get("summary", "")).lower():
+        out["summary"] = without_skill_labels(out["summary"])
     sentences = [s for s in rq._SENTENCE_SPLIT.split(str(out.get("summary", "")).strip()) if s.strip()]
     keep_sentences = []
     history_text = f"{profile_text}\n{facts_text or ''}"  # the saved profile plus the confirmed facts: the two things that can back a statement
@@ -345,6 +366,9 @@ def audit_and_repair(resume: dict, profile_text: str, posting_text: str, facts_t
     new_lines = []
     changed = False
     for line in out.get("skills") or []:
+        if _SKILL_LABEL.match(line):
+            line = _SKILL_LABEL.sub("", line).split(" \u2014 ")[0].strip()
+            changed = True
         label, sep, rest = line.partition(":")
         grouped = bool(sep) and len(label) <= 40
         items = [i.strip() for i in (rest if grouped else line).split(",") if i.strip()]
@@ -388,8 +412,10 @@ def notice_text(report: dict) -> dict:
     restored, held = report.get("restored") or [], report.get("held") or []
     labels = _removed_labels(report)
     notes, roles = report.get("notes") or [], report.get("unverified_roles") or []
+    changed, dropped = report.get("roles_changed") or [], report.get("roles_held") or []
+    added, gaps, conflicts = report.get("roles_added") or [], report.get("date_gaps") or [], report.get("conflicts") or []
     changes = len(restored) + len(held) + len(labels)
-    if not (changes or notes or roles):
+    if not (changes or notes or roles or changed or dropped or added or gaps or conflicts):
         return {"count": 0, "message": "", "items": []}
 
     def places(where: list[str]) -> str:
@@ -401,8 +427,13 @@ def notice_text(report: dict) -> dict:
              + [{"text": l["text"], "change": "left out of your " + places(l["where"]), "why": l["why"]} for l in labels]
              + [{"text": r["title"] + (" \u2014 " + r["subtitle"] if r["subtitle"] else ""), "change": "kept, not checked",
                  "why": "we could not match this role to your saved profile" + (f" (did you mean {r['nearest']}?)" if r["nearest"] else "") + ", so its lines are not verified"} for r in roles]
-             + [{"text": n["text"], "change": "kept, not verified", "why": "wording that is not word for word in your entry (" + ", ".join(n["words"]) + ")"} for n in notes])
-    parts = ["We checked your r\u00e9sum\u00e9 against what you wrote in each role."]
+             + [{"text": n["text"], "change": "kept, not verified", "why": "wording that is not word for word in your entry (" + ", ".join(n["words"]) + ")"} for n in notes]
+             + [{"text": c["before"], "change": "now reads: " + c["after"], "why": "the job title, employer, or dates did not match what you saved"} for c in changed]
+             + [{"text": d["text"], "change": "left out", "why": "this job is not in your saved profile"} for d in dropped]
+             + [{"text": a["text"], "change": "added from your profile", "why": "the draft left out this saved job"} for a in added]
+             + [{"text": g["text"], "change": "start date only", "why": "no end date is saved; add it, or \u201cPresent\u201d if you still work there"} for g in gaps]
+             + [{"text": c["text"], "change": "held until you clarify it", "why": f"you also answered No to \u201c{c['question']}\u201d"} for c in conflicts])
+    parts = ["We checked your resume against what you wrote in each role."]
     if changes:
         noun = "statement" if changes == 1 else "statements"
         parts.append(f"{changes} {noun} {'was' if changes == 1 else 'were'} not in your own words for that role, so we "
@@ -413,4 +444,18 @@ def notice_text(report: dict) -> dict:
                      "Add or correct it in your profile and rebuild.")
     if notes:
         parts.append(f"{len(notes)} {'line was' if len(notes) == 1 else 'lines were'} kept with a word that is not in your entry; {'it is' if len(notes) == 1 else 'they are'} not verified.")
+    if changed:
+        parts.append(f"We corrected {len(changed)} job {'heading' if len(changed) == 1 else 'headings'} to match your saved profile.")
+    if dropped:
+        one = len(dropped) == 1
+        parts.append(f"We left out {len(dropped)} {'job that is' if one else 'jobs that are'} not in your saved profile. "
+                     f"If {'it is' if one else 'they are'} real, add {'it' if one else 'them'} to your profile and rebuild.")
+    if added:
+        parts.append(f"We added {len(added)} saved {'job' if len(added) == 1 else 'jobs'} that the draft had left out.")
+    if gaps:
+        parts.append(f"{len(gaps)} saved {'job has' if len(gaps) == 1 else 'jobs have'} no end date, so only the start date is shown.")
+    if conflicts:
+        one = len(conflicts) == 1
+        parts.append(f"We held {len(conflicts)} {'statement' if one else 'statements'} out because {'it conflicts' if one else 'they conflict'} "
+                     f"with a No answer you gave. If {'it is' if one else 'they are'} true, add {'it' if one else 'them'} to your profile and rebuild.")
     return {"count": len(items), "items": items, "message": " ".join(parts)}

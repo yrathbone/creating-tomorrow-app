@@ -399,6 +399,8 @@ def _supported(line: str, kind: str, saved: list[dict]) -> bool:
 
 def filter_credentials(resume: dict, saved: list[dict]) -> tuple[dict, list[str]]:
     """A copy of the resume whose education and certification lines all trace to a saved record of the same kind, and the lines removed.
+    An extra section (additional_sections) is not part of a career résumé: the builders never ask for one, so a line in it is moved under
+    Education or Certifications when it matches a saved record and removed otherwise, and the section is dropped (#720).
     Other fields are copied unchanged. The input is not changed. Plain code, no AI."""
     out = copy.deepcopy(resume)
     removed: list[str] = []
@@ -412,4 +414,13 @@ def filter_credentials(resume: dict, saved: list[dict]) -> tuple[dict, list[str]
             else:
                 removed.append(entry if isinstance(entry, str) else str(entry))
         out[section] = kept
+    extra = out.pop("additional_sections", None)
+    for block in extra if isinstance(extra, list) else []:
+        for entry in (block.get("items") or []) if isinstance(block, dict) else []:
+            section = next((name for name, kind in (("certifications", "certification"), ("education", "education"))
+                            if isinstance(entry, str) and _supported(entry, kind, saved)), "")
+            if not section:
+                removed.append(entry if isinstance(entry, str) else str(entry))
+            elif entry not in (out.get(section) or []):
+                out[section] = [*(out.get(section) or []), entry]
     return out, removed

@@ -17,7 +17,7 @@ fix-up fails or comes back malformed the step-3 resume is kept.
 import json
 import re
 
-from career import credential_guard, job_match, provenance, resume_quality
+from career import credential_guard, job_match, provenance, resume_quality, saved_roles
 from career.job_match import JobMatchError
 
 MAX_TERMS = 60  # long postings have 40+ distinct terms (one real posting filled 45 of 45); scanners such as Jobscan count them all
@@ -896,11 +896,17 @@ def truth_notice(struck: list, removed: list, held: list | None = None, restored
     return notice
 
 
-def check_provenance(result: dict, resume: dict, profile_text: str, job_description: str, confirmed_facts: list, terms: list[dict] | None) -> dict:
+def check_provenance(result: dict, resume: dict, profile_text: str, job_description: str, confirmed_facts: list, terms: list[dict] | None,
+                     also: dict | None = None, own_roles: list[dict] | None = None) -> dict:
     """Every bullet is compared with the saved entry of its own role, the summary and Skills with the plan (see career/provenance.py). A line the
     candidate's own history does not state is put back to their own sentence for that role, or left out, and reported in result["provenance"];
-    returns the checked resume."""
-    checked, report = provenance.audit_and_repair(resume, profile_text, job_description, facts_text_for(confirmed_facts), posting_title(job_description), terms)
+    returns the checked resume. `also` adds what role alignment and the answer check changed or held to the same report, and own_roles
+    names the saved role behind each job (#720)."""
+    checked, report = provenance.audit_and_repair(resume, profile_text, job_description, facts_text_for(confirmed_facts), posting_title(job_description),
+                                                  terms, own_roles)
+    extra = dict(also or {})
+    report["held"] = report["held"] + extra.pop("titles_held", [])
+    report.update(extra)
     result["provenance"] = {**report, **provenance.notice_text(report)}
     if result["provenance"]["count"]:
         print(f"[career.truth] provenance restored={len(report['restored'])} held={len(report['held'])} skills_removed={len(report['skills_removed'])}")
@@ -939,9 +945,32 @@ def _final_credential_check(resume: dict, credential_records) -> tuple[dict, lis
     return credential_guard.filter_credentials(resume, credential_records)
 
 
-def build_checked_resume(profile_text: str, job_description: str, confirmed_facts: list, name: str, contact: str, denials: list[dict] | None = None, answers_text: str = "", saved_terms: list[dict] | None = None, credential_records: list | None = None) -> dict:
+def check_general_resume(resume_data: dict, profile_text: str, role_records: list, credential_records: list) -> dict:
+    """The general résumé's truth checks (#720), the same plain-code ones the job-targeted résumé gets: every job heading comes from a saved
+    role, every saved role is printed, each line traces to its own role, verbs are not upgraded, invented figures are left out, and only
+    saved education and certifications print. Nothing here depends on a job posting. Returns the same keys a targeted build reports."""
+    drafted = saved_roles.drafted_lines(resume_data, role_records)
+    result: dict = {"answer_conflicts": []}
+    resume, result["credentials_removed"] = credential_guard.filter_credentials(dedupe_skills(resume_data), credential_records)
+    resume, alignment, printed = saved_roles.align(resume, role_records, profile_text, complete=True)
+    resume, emptied = resume_quality.drop_unsourced_bullets(resume, role_records, own=[role_records[r] for r in printed])
+    if emptied:
+        print(f"[career.truth] general_roles_without_source={len(emptied)}")
+    resume = check_verb_wording(result, resume, profile_text, [], "")
+    resume = check_provenance(result, resume, profile_text, "", [], None, also=alignment, own_roles=[saved_roles.as_role(role_records[r]) for r in printed])
+    resume, result["claims_struck"] = strike_unsupported_claims(resume, [], profile_text)  # figures the profile does not contain
+    result["resume_data"] = saved_roles.keep_saved_lines(resume, role_records, printed, drafted)
+    result["truth_notice"] = {**truth_notice(result["claims_struck"], [], result["lines_held"], result["verbs_restored"], result["credentials_removed"]),
+                              "provenance": result["provenance"]}
+    return result
+
+
+def build_checked_resume(profile_text: str, job_description: str, confirmed_facts: list, name: str, contact: str, denials: list[dict] | None = None, answers_text: str = "", saved_terms: list[dict] | None = None, credential_records: list | None = None,
+                         role_records: list | None = None) -> dict:
     """credential_records: the member's saved education and certifications (credential_guard.saved_credentials). Given, every education and
-    certification line is checked against them before placement (#631); None skips that check (direct callers only; the route always passes it)."""
+    certification line is checked against them before placement (#631); None skips that check (direct callers only; the route always passes it).
+    role_records: the member's confirmed roles (#720). Given, every job heading comes from one of them and saved lines the checks would lose
+    are kept; None skips that (direct callers only; the route always passes it)."""
     denials = denials or []
     # A confirmed fact that says again what the candidate denied is NOT silently used, and the denial is not silently dropped:
     # the fact is held back and the conflict is reported so the candidate can clarify.
@@ -964,6 +993,9 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
     result = job_match.build_tailored_resume(
         profile_text, job_description, confirmed_facts, name, contact, term_plan=terms, denials=denials
     )
+    records = role_records or []
+    drafted = saved_roles.drafted_lines(result["resume_data"], records)
+    held_answers = [{"text": c["fact"], "question": c["denied_question"]} for c in conflicts]
     # #631: a degree or certification the member did not save is removed before anything reads the resume, placement included.
     if credential_records is None:
         result["credentials_removed"] = []
@@ -982,7 +1014,15 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
         result["skills_removed"] = removed
         result["claims_struck"] = struck
         resume = check_verb_wording(result, resume, profile_text, confirmed_facts, answers_text)
-        resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, None)
+        also, printed, own_roles = {"conflicts": held_answers}, [], None
+        if role_records is not None:
+            resume, alignment, printed = saved_roles.align(resume, records, profile_text)
+            also.update(alignment)
+            own_roles = [saved_roles.as_role(records[r]) for r in printed]
+        resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, None, also=also, own_roles=own_roles)
+        if role_records is not None:
+            resume = saved_roles.keep_saved_lines(resume, records, printed, drafted)
+            result["role_selection"] = saved_roles.saved_selection(result.get("role_selection"), records)
         resume, late_removed = _final_credential_check(resume, credential_records)  # #632: after the last revision, before the notice
         result["credentials_removed"] = result["credentials_removed"] + late_removed
         # #676/#677: a qualification the candidate answered No to must not reach the saved or downloaded resume, even though no plan named
@@ -1034,7 +1074,15 @@ def build_checked_resume(profile_text: str, job_description: str, confirmed_fact
     result["skills_removed"] = removed
     result["claims_struck"] = struck
     resume = check_verb_wording(result, resume, profile_text, confirmed_facts, answers_text)
-    resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, terms)
+    also, printed, own_roles = {"conflicts": held_answers}, [], None
+    if role_records is not None:
+        resume, alignment, printed = saved_roles.align(resume, records, profile_text)
+        also.update(alignment)
+        own_roles = [saved_roles.as_role(records[r]) for r in printed]
+    resume = check_provenance(result, resume, profile_text, job_description, confirmed_facts, terms, also=also, own_roles=own_roles)
+    if role_records is not None:
+        resume = saved_roles.keep_saved_lines(resume, records, printed, drafted)
+        result["role_selection"] = saved_roles.saved_selection(result.get("role_selection"), records)
     resume, late_removed = _final_credential_check(resume, credential_records)  # #632: after the last revision, before placement and the notice
     result["credentials_removed"] = result["credentials_removed"] + late_removed
     # (#677) The last denial pass, after the provenance restore and the credential check, as on the unavailable-plan path.
