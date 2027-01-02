@@ -192,8 +192,8 @@ Applies to the general and job-targeted builds and their Word files, after every
   become a job duty, a summary claim of experience, or a one-word headline strength. The course itself still prints under Education or
   Certifications. In an approved sentence only what the course was about is set aside ("I took a course on laminating" sets aside "laminating");
   the rest of the sentence still counts. Where something was done in a course ("I used a laminator in a course"), that clause is set aside, and
-  a course named first ("In my course, ...") covers what follows it. A sentence that also says the person does it at work, or ran or taught the
-  course, counts as before.
+  a course named first ("In my course, ...") covers what follows it until the sentence moves on ("then", "after", "while"). A sentence that
+  also says the person does it at work, or ran or taught the course, counts as before.
 - **Limits:** only saved skills count, not the skills of volunteer or military records (neither is on the résumé yet). A summary can still name
   a strength in other words; summaries that overstate a role are separate work. Skill names are matched word for word, so a reworded label is
   left off and the saved wording is listed instead; headline and heading words are matched loosely, by their first five letters.

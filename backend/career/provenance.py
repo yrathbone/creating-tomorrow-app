@@ -38,31 +38,36 @@ _DURING_STUDY = re.compile(r"\b(?:in|during|through|from)\s+(?:(?:an?|the|my)\s+
 # An approved sentence that says what the person has not done ("Never handled cash") vouches for no headline phrase or heading (#724).
 _NEGATED = re.compile(r"\b(?:not|never|cannot)\b|n['\u2019]t\b", re.I)
 # (#724) Where an approved sentence names what a course was about ("a course in laminating", "completed forklift training"). The subject ends
-# at a preposition or a new clause. A pattern that is not here leaves the sentence as it was.
-_NEXT_THOUGHT = r"(?:at|from|with|for|during|through|in|on|to|last|this|next|where|which|that|when|while|because|so|then|i|my|we|they)\b"
-_SUBJECT_WORD = rf"(?!{_NEXT_THOUGHT}|(?:and|&)(?!\w))[\w&'+#/-]+"
-# "laminating and bookkeeping" is two subjects; "laminating and wrote reports" is a subject and then something the person did. Past "and" or a
-# comma, only a word that reads as the name of a subject carries it on: any other word is left as the person's own account. A name written
-# with a capital ("and Excel", "and CPR") counts when nothing but a preposition or the end follows it.
-_ANOTHER_SUBJECT = (r"(?=(?:[a-z]*[aeiouy][a-z]*ing|[a-z]+(?:tion|sion|ship|ness|ity|ics|ogy|aphy|omy)|sales|hygiene|safety|science|"
-                    r"health|maths?|maintenance|compliance|insurance|management|development|delivery|first aid)\b|"
-                    rf"(?-i:[A-Z][\w+#-]*)(?=\s*(?:[.,;!?)]|$)|\s+(?:and\b|{_NEXT_THOUGHT})))")
+# at a preposition, a time or a new clause. A pattern that is not here leaves the sentence as it was.
+_NEXT_THOUGHT = (r"(?:at|from|with|for|during|through|in|on|to|by|into|as|last|this|next|back|where|which|who|that|when|while|whilst|because|so|"
+                 r"then|after|before|until|since|following|prior|alongside|besides|plus|or|using|now|also|earlier|later|recently|previously|"
+                 r"currently|every|each|ago|one|two|three|four|five|six|seven|eight|nine|ten|several|\d+|i|my|we|he|she|they)(?![\w-])")
+_SUBJECT_WORD = rf"(?!{_NEXT_THOUGHT}|(?:and|&)(?!\w))[\w+#][\w&'+#/-]*"
+# "laminating and bookkeeping" is two subjects; "laminating and cleaning floors" is a subject and then something the person did. Past "and" or a
+# comma, only the bare name of a subject carries it on: a word that reads as one (or is written with a capital), with nothing hanging from it.
+_SUBJECT_ENDS = (r"(?=\s*(?:[.,;:!?()]|$)|\s*&|\s+(?:and|skills|techniques|basics|awareness|practice|principles|theory|level|at|from|with|for|"
+                 r"during|through|in|on|last|this|back|where|which|that|ago)(?![\w-]))")
+_ANOTHER_SUBJECT = (r"(?=(?:[a-z]*[aeiouy][a-z]*ing|[a-z]+(?:tion|sion|ship|ness|ity|ics|ogy|aphy|omy)|sales|hygiene|safety|science|health|maths?|"
+                    r"maintenance|compliance|insurance|management|development|delivery|first aid|(?-i:[A-Z][\w+#-]*))(?![\w-])"
+                    + _SUBJECT_ENDS + ")")
 _SUBJECT = (rf"(?P<subject>{_SUBJECT_WORD}(?:(?:\s+|\s*,\s*(?:(?:and|&)\s+)?{_ANOTHER_SUBJECT}|\s+(?:and|&)\s+{_ANOTHER_SUBJECT})"
             rf"{_SUBJECT_WORD}){{0,7}})")
 _NOT_A_COURSE = r"(?!\s+(?:register|attendance|fees?|records?|materials?|schedule|bookings?|list|desk|room|assistant|mail|post|delivery|of)\b)"
 # The words between a study verb and its course noun. A preposition or article means the noun belongs to something else ("checks before class").
 _BEFORE_NOUN = (r"(?P<subject>(?:(?!(?:experience|in|on|of|to|for|with|and|or|at|by|from|before|after|during|near|into|over|under|since|until|"
-                r"than|then|as|per|the|a|an|my|our|up|out|all|every|each)\b)[\w&'+#/-]+\s+){0,5}?)")
+                r"than|then|as|per|the|a|an|my|our|up|out|all|every|each|while|whilst|when|but|so|now|also|requiring|needing|involving|including|"
+                r"using|without|following|prior|alongside|besides|plus|who|which|that|where)\b)[\w+#][\w&'+#/-]*\s+){0,5}?)")
 _STUDY_VERB = r"(?:took|take|taken|taking|completed?|completing|attended|attending|passed|earned|received|obtained|enrolled\s+(?:in|on))"
 _EVERYDAY_VERB = r"(?:finished|got|did|done|holds?|have|has|(?:went|been)\s+on)"
 _NOT_A_TIME = (r"(?!(?:the\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|weekends?|mornings?|evenings?|afternoons?|nights?|summer|winter|"
-               r"spring|fall|autumn)\b|(?:january|february|march|april|may|june|july|august|september|october|november|december)\b|\d)")
+               r"spring|fall|autumn|site|campus|person)\b|(?:january|february|march|april|may|june|july|august|september|october|november|december)\b|\d)")
+_IN_A_PLACE = r"(?!(?:the|a|an|my|our|their|this)\s)"  # "a course in the library", "trained in the kitchen": a place, not a subject
 _COURSE_SUBJECTS = [re.compile(p, re.I) for p in (
     # "a course in laminating"; "a class on Fridays" names a day, not a subject
-    rf"\b(?:course(?:work|s)?|class(?:es)?|workshop|module|lessons|certificate|certification|diploma|degree|certified)\s+(?:in|on|about)\s+"
+    rf"\b(?:course(?:work|s)?|class(?:es)?|workshop|module|lessons|certificate|certification|diploma|degree|certified)\s+(?:in\s+{_IN_A_PLACE}|(?:on|about)\s+)"
     rf"(?:(?:how\s+to|(?:an?\s+)?introduction\s+to)\s+)?{_NOT_A_TIME}{_SUBJECT}",
-    rf"\btrained\s+in\s+(?!(?:\d+\s+)?new\b){_SUBJECT}",
-    rf"\b(?:have|has|had|received|completed|attended|took)\s+(?:(?:some|formal|basic)\s+)?training\s+(?:in|on)\s+{_SUBJECT}",
+    rf"\btrained\s+in\s+{_IN_A_PLACE}(?!(?:\d+\s+)?new\b){_SUBJECT}",
+    rf"\b(?:have|has|had|received|completed|attended|took)\s+(?:(?:some|formal|basic)\s+)?training\s+(?:in\s+{_IN_A_PLACE}|on\s+){_SUBJECT}",
     # study: at a school or on a course, now, or a sentence that says nothing else ("I studied bookkeeping.")
     rf"\bstudied\s+{_SUBJECT}(?=\s+(?:at|in)\s+(?:(?:an?|the|my)\s+)?(?:[\w-]+\s+){{0,3}}?(?:school|college|university|institute|academy|course)\b)",
     rf"(?:\b(?:am|i'm|currently|still)\s+|^(?:i\s+)?)studying\s+(?!(?:the|a|an|my|our|each|all)\b){_SUBJECT}",
@@ -96,8 +101,9 @@ _A_WORD = re.compile(r"\w")
 _CONTRAST = re.compile(r";|\b(?:but|however|although|though)\b", re.I)
 # Where a sentence starts on another thing the person did, how it says it moved on, and "a course where ..." (still the course).
 _CLAUSE_BREAK = re.compile(r"(?:,|\b(?:and|then)\b)\s*(?=(?:i|then|now|also|later|[a-z]+ed|made|wrote|built|sold|sent|ran|kept|took|did|gave|led)\b)"
-                           r"|(?=\bi\b)", re.I)
-_MOVES_ON = re.compile(r"\b(?:then|later|now|since|afterwards?)\b", re.I)
+                           r"|(?=\b(?:i|after|before|until|since|following|while|whilst|when)\b)", re.I)
+_MOVES_ON = re.compile(r"\b(?:then|later|now|since|afterwards?|before|until|while|whilst|when|also|outside|separately|meanwhile|alongside|"
+                       r"(?<!look )(?<!looked )(?<!looking )after)\b", re.I)
 _WHERE = re.compile(r"[\s,]*(?:where|in which)\b", re.I)
 # Words any credential title uses. They do not name what was studied, so they never make a duty a "course" claim.
 _CREDENTIAL_WORDS = ("handling handle management manage service services training course class program certificate certification certified "

@@ -8,7 +8,7 @@ import copy
 import unittest
 from unittest import mock
 
-from career import job_match, term_pipeline
+from career import job_match, provenance, term_pipeline
 from tests.test_resume_accuracy_720 import CLERK, PATHS, POSTING, SAVED_ROLE, Builds, draft, role
 
 TARGETED = PATHS[1:]
@@ -397,13 +397,51 @@ class ListedSkills(Builds):
                  ("After practicing laminating in a course, I cooked meals for residents.", "Cooked meals."),
                  ("I practiced laminating in a course and cook meals for residents.", "Cooked meals."),
                  ("I used a laminator in a course and later sold tickets at the door.", "Sold tickets."),
-                 ("In my course I practiced laminating and then wrote reports for residents.", "Wrote reports.")]
+                 ("In my course I practiced laminating and then wrote reports for residents.", "Wrote reports."),
+                 ("I took a course in laminating after cooking meals for residents.", "Cooked meals."),
+                 ("I took a course in laminating before writing reports for residents.", "Wrote reports.")]
         for fact, bullet in cases:
             written = draft(role("Records Clerk", SAVED_ROLE["subtitle"], CLERK, bullet, "Laminated documents."))
             for path in TARGETED:
                 with self.subTest(path=path, fact=fact):
                     body = self.build_with_facts(path, written, [{"category": "Laminating", "bullet_text": fact}])
                     self.assertEqual(self.jobs(body)[0][2], [CLERK, bullet])
+
+    def test_a_course_subject_does_not_swallow_what_the_person_did(self):
+        # the check alone, so that many ways of going on from a course to real work stay quick to run
+        profile = "EXPERIENCE:\n- Records Clerk at Example Archive (Apr 2021 – Sep 2022)\n  * " + CLERK
+
+        def kept(fact, bullet):
+            resume = {"experience": [role("Records Clerk", SAVED_ROLE["subtitle"], bullet)]}
+            return provenance.audit_and_repair(resume, profile, "", "- " + fact)[0]["experience"][0]["bullets"] == [bullet]
+
+        worked = [("I took a course in laminating since cooking meals every weekend.", "Cooked meals."),
+                  ("I took a course in laminating as a kitchen porter.", "Cleaned kitchens."),
+                  ("I took a course in laminating plus cooking meals.", "Cooked meals."),
+                  ("I took a course in laminating following two years of cooking.", "Cooked meals."),
+                  ("I took a course in laminating, cleaning floors between sessions.", "Cleaned floors."),
+                  ("I took a course in laminating and cleaning floors was my job.", "Cleaned floors."),
+                  ("I took a course in laminating - cooked meals for residents too.", "Cooked meals."),
+                  ("I took a course in laminating now cooking is my job.", "Cooked meals."),
+                  ("I took a course on site and swept the yard.", "Swept the site."),
+                  ("I took a course in the library where I shelve books.", "Shelved library books."),
+                  ("I was trained in the kitchen to cook meals.", "Cooked kitchen meals."),
+                  ("I cooked meals before practicing laminating in a course.", "Cooked meals."),
+                  ("I cooked meals after practicing laminating in a course.", "Cooked meals."),
+                  ("I cooked meals while practicing laminating in a course.", "Cooked meals."),
+                  ("In my course, I practiced laminating after cooking meals for residents.", "Cooked meals."),
+                  ("In my course, I practiced laminating while working as a cleaner.", "Cleaned offices."),
+                  ("I completed delivery runs requiring certification.", "Made delivery runs."),
+                  ("I completed cleaning - forklift course booked next.", "Cleaned floors.")]
+        for fact, bullet in worked:
+            with self.subTest(fact=fact):
+                self.assertTrue(kept(fact, bullet))
+        studied = [("I took a course in filing and bookkeeping.", "Kept bookkeeping records."),
+                   ("I took a course in health and safety.", "Wrote safety reports."),
+                   ("In my course, I learned to look after laminating machines.", "Maintained laminating machines.")]
+        for fact, bullet in studied:
+            with self.subTest(fact=fact):
+                self.assertFalse(kept(fact, bullet))
 
 
 if __name__ == "__main__":
